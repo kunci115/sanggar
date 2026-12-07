@@ -1,24 +1,10 @@
 //! Takes one started job through the engine, surviving the engine's death.
 
+pub use sanggar_core::job::Request;
 use sanggar_core::job::{Failure, State};
-use sanggar_core::queue::{JobId, Queue, QueueError};
+use sanggar_core::queue::{JobId, JobQueue};
 
 use crate::protocol::Report;
-
-/// One image to generate.
-#[derive(Clone, Debug)]
-pub struct Request {
-    /// What to draw.
-    pub prompt: String,
-    /// Width in pixels.
-    pub width: u32,
-    /// Height in pixels.
-    pub height: u32,
-    /// Denoising steps.
-    pub steps: u32,
-    /// Noise seed.
-    pub seed: i64,
-}
 
 /// Why the engine could not answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -77,37 +63,48 @@ pub trait Host {
     fn pause(&mut self);
 }
 
-/// Runs the job returned by [`Queue::start_next`] until it reaches a terminal state.
+/// Why a run stopped before the job reached a terminal state.
+enum Stop<E> {
+    Engine(BackendError),
+    Queue(E),
+}
+
+/// Runs the job returned by [`JobQueue::start_next`] until it reaches a terminal state.
 ///
-/// A lost engine is restarted and the job resubmitted once.
+/// A lost engine is restarted and the job resubmitted once. An error from the queue itself
+/// is returned at once: continuing would lose track of the job.
 ///
 /// # Complexity
 /// O(p log n) for p polls and n jobs in the queue, plus the cost of the images.
-pub fn run(
-    queue: &mut Queue,
+pub fn run<Q: JobQueue>(
+    queue: &mut Q,
     id: JobId,
     request: &Request,
     backend: &mut impl Backend,
     host: &mut impl Host,
-) -> Result<State, QueueError> {
+) -> Result<State, Q::Error> {
     let mut retried = false;
     loop {
-        let started = backend
-            .ensure_running()
-            .and_then(|()| attempt(queue, id, request, backend, host));
+        let started = match backend.ensure_running() {
+            Ok(()) => attempt(queue, id, request, backend, host),
+            Err(error) => Err(Stop::Engine(error)),
+        };
         let end = match started {
             Ok(end) => end,
-            Err(BackendError::Rejected(_)) => State::Failed(Failure::InvalidRequest),
-            Err(BackendError::Unavailable(_)) if !retried => {
+            Err(Stop::Queue(error)) => return Err(error),
+            Err(Stop::Engine(BackendError::Rejected(_))) => State::Failed(Failure::InvalidRequest),
+            Err(Stop::Engine(BackendError::Unavailable(_))) if !retried => {
                 retried = true;
-                queue.recover();
-                queue.start_next();
+                queue.recover()?;
+                queue.start_next()?;
                 match backend.restart() {
                     Ok(()) => continue,
                     Err(_) => State::Failed(Failure::EngineCrashed),
                 }
             }
-            Err(BackendError::Unavailable(_)) => State::Failed(Failure::EngineCrashed),
+            Err(Stop::Engine(BackendError::Unavailable(_))) => {
+                State::Failed(Failure::EngineCrashed)
+            }
         };
         queue.advance(id, end)?;
         return Ok(end);
@@ -121,18 +118,18 @@ const MISSED_POLLS: u32 = 3;
 ///
 /// # Complexity
 /// O(p log n) for p polls and n jobs in the queue.
-fn attempt(
-    queue: &mut Queue,
+fn attempt<Q: JobQueue>(
+    queue: &mut Q,
     id: JobId,
     request: &Request,
     backend: &mut impl Backend,
     host: &mut impl Host,
-) -> Result<State, BackendError> {
-    let job = backend.submit(request)?;
+) -> Result<State, Stop<Q::Error>> {
+    let job = backend.submit(request).map_err(Stop::Engine)?;
     let mut missed = 0;
     let mut cancel_sent = false;
     loop {
-        let state = queue.state(id).unwrap_or(State::Cancelled);
+        let state = current(queue, id)?;
         if host.wants_cancel(state) && !cancel_sent {
             // A refused cancel is retried on the next turn.
             cancel_sent = backend.cancel(&job).is_ok();
@@ -141,13 +138,10 @@ fn attempt(
             Ok(report) => {
                 missed = 0;
                 match report {
-                    Report::Working(Some(next)) => {
-                        // A stage already passed (the VAE load after sampling) is ignored.
-                        let _ = queue.advance(id, next);
-                    }
+                    Report::Working(Some(next)) => follow(queue, id, next)?,
                     Report::Working(None) => {}
                     Report::Completed(images) => {
-                        let _ = queue.advance(id, State::Saving);
+                        follow(queue, id, State::Saving)?;
                         return Ok(match host.save(&images) {
                             Ok(()) => State::Done,
                             Err(_) => State::Failed(Failure::Storage),
@@ -160,7 +154,7 @@ fn attempt(
             Err(error) => {
                 missed += 1;
                 if missed == MISSED_POLLS {
-                    return Err(error);
+                    return Err(Stop::Engine(error));
                 }
             }
         }
@@ -168,9 +162,31 @@ fn attempt(
     }
 }
 
+/// The job's state; a job that vanished counts as cancelled.
+///
+/// # Complexity
+/// O(log n) in the number of jobs.
+fn current<Q: JobQueue>(queue: &Q, id: JobId) -> Result<State, Stop<Q::Error>> {
+    let state = queue.state(id).map_err(Stop::Queue)?;
+    Ok(state.unwrap_or(State::Cancelled))
+}
+
+/// Moves the job forward, ignoring a stage already passed (the VAE load after sampling).
+///
+/// # Complexity
+/// O(log n) in the number of jobs.
+fn follow<Q: JobQueue>(queue: &mut Q, id: JobId, next: State) -> Result<(), Stop<Q::Error>> {
+    if current(queue, id)?.can_become(next) {
+        queue.advance(id, next).map_err(Stop::Queue)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+
+    use sanggar_core::queue::Queue;
 
     use super::*;
 

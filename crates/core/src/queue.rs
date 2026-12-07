@@ -8,6 +8,50 @@ use crate::job::State;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct JobId(u64);
 
+impl JobId {
+    /// An id read back from storage.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// The number behind the id.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// What running a job needs from a queue, wherever the queue lives.
+pub trait JobQueue {
+    /// Why an operation failed.
+    type Error: std::fmt::Debug;
+    /// The state of a job.
+    ///
+    /// # Complexity
+    /// Implementations should be O(log n).
+    fn state(&self, id: JobId) -> Result<Option<State>, Self::Error>;
+    /// Moves the oldest waiting job to preflight, unless one is already running.
+    ///
+    /// # Complexity
+    /// Implementations should be O(log n).
+    fn start_next(&mut self) -> Result<Option<JobId>, Self::Error>;
+    /// Moves a job to `next`; never into preflight.
+    ///
+    /// # Complexity
+    /// Implementations should be O(log n).
+    fn advance(&mut self, id: JobId, next: State) -> Result<(), Self::Error>;
+    /// Puts the interrupted job back in line.
+    ///
+    /// # Complexity
+    /// Implementations should be O(log n).
+    fn recover(&mut self) -> Result<(), Self::Error>;
+}
+
 /// Why a queue operation was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueError {
@@ -99,6 +143,43 @@ impl Queue {
             self.jobs.insert(id, State::Queued);
             self.waiting.insert(id);
         }
+    }
+}
+
+impl JobQueue for Queue {
+    type Error = QueueError;
+
+    /// See [`Queue::state`].
+    ///
+    /// # Complexity
+    /// O(log n).
+    fn state(&self, id: JobId) -> Result<Option<State>, QueueError> {
+        Ok(Queue::state(self, id))
+    }
+
+    /// See [`Queue::start_next`].
+    ///
+    /// # Complexity
+    /// O(log n).
+    fn start_next(&mut self) -> Result<Option<JobId>, QueueError> {
+        Ok(Queue::start_next(self))
+    }
+
+    /// See [`Queue::advance`].
+    ///
+    /// # Complexity
+    /// O(log n).
+    fn advance(&mut self, id: JobId, next: State) -> Result<(), QueueError> {
+        Queue::advance(self, id, next)
+    }
+
+    /// See [`Queue::recover`].
+    ///
+    /// # Complexity
+    /// O(log n).
+    fn recover(&mut self) -> Result<(), QueueError> {
+        Queue::recover(self);
+        Ok(())
     }
 }
 

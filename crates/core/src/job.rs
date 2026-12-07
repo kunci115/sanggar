@@ -1,5 +1,20 @@
 //! The life of one generation job.
 
+/// One image to generate.
+#[derive(Clone, Debug)]
+pub struct Request {
+    /// What to draw.
+    pub prompt: String,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Denoising steps.
+    pub steps: u32,
+    /// Noise seed.
+    pub seed: i64,
+}
+
 /// Why a job failed; it decides how recovery treats it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
