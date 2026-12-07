@@ -7,8 +7,9 @@ The engine is a sidecar, not FFI: its crash or out-of-memory kill must not take 
 
 | Crate | Holds | Status |
 | --- | --- | --- |
-| `sanggar-core` | job state machine, queue | in progress |
-| `engine` | `EngineAdapter`, supervisor | planned |
+| `sanggar-core` | job state machine, queue | done, in memory only |
+| `sanggar-engine` | `Backend` trait, supervisor, `sd-server` client | done for images |
+| `sanggar-cli` | headless generation | spike |
 | `governor` | memory budget, preflight, watchdog | planned |
 | `models` | manifests, downloader | planned |
 | `store` | SQLite (WAL) | planned |
@@ -18,6 +19,21 @@ The engine is a sidecar, not FFI: its crash or out-of-memory kill must not take 
 
 512x512: 44-45 s. 1024x1024: 136 s, then 274 s with swap nearly full (slowdown in sampling,
 VAE decode unchanged at 10 s). On battery with other apps open: repeat in clean conditions.
+
+## How `sd-server` da1c031 behaves
+
+- Warm 512x512 jobs take about 29 s; the first job of a process about 40 s.
+- Progress is polled: sampling is first seen at step 1, the last step may never be seen, and
+  `loading` reappears after sampling (VAE). Job states therefore skip forward but never rewind.
+- Cancelling takes effect at the next step.
+- Killing the engine mid-job: restarted and finished automatically (checked 2026-12-08).
+
+## Known limits
+
+- If the application itself is killed with `SIGKILL`, the engine is left running.
+- Two-pass video sampling restarts its step count; the second pass is currently not shown.
+- The engine gives no failure cause, so a failed generation counts as an engine fault.
+- The HTTP client is blocking (`ureq`) on the runner's thread; tokio arrives with the UI.
 
 ## Roadmap
 
