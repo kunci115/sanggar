@@ -1,0 +1,18 @@
+#!/bin/sh
+# Static gates on the staged content: size, secrets, format, lints, complexity notes.
+set -eu
+. "$(git rev-parse --show-toplevel)/scripts/env.sh"
+
+for file in $(git diff --cached --name-only --diff-filter=AM); do
+    size=$(git cat-file -s ":$file")
+    [ "$size" -le 1048576 ] || { echo "$file is over 1 MiB: keep models and media out of git"; exit 1; }
+done
+if git diff --cached -U0 | grep -qE '^\+.*(BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{34}|sk-[A-Za-z0-9_-]{32,})'; then
+    echo "the staged diff looks like it holds a secret"
+    exit 1
+fi
+
+enter_staged_snapshot
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo xtask complexity

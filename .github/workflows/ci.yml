@@ -1,0 +1,10 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # A `test(red):` tip is expected to fail its tests.
+      - if: ${{ !startsWith(github.event.head_commit.message, 'test(red):') }}
+        run: scripts/check.sh
