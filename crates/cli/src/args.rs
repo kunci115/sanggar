@@ -11,8 +11,10 @@ pub struct Args {
     pub models: PathBuf,
     /// Folder for the images.
     pub out: PathBuf,
-    /// Number of images.
+    /// Number of images to add; 0 only finishes what is waiting.
     pub count: u32,
+    /// Queue database.
+    pub db: PathBuf,
     /// Width and height in pixels.
     pub size: u32,
     /// Loopback port of the engine.
@@ -41,6 +43,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     }
     let required = |value: Option<PathBuf>, name| value.ok_or(format!("{name} is required"));
     Ok(Args {
+        db: PathBuf::new(),
         engine: required(engine, "--engine")?,
         models: required(models, "--models")?,
         out: required(out, "--out")?,
@@ -92,5 +95,13 @@ mod tests {
             let error = parsed(line).unwrap_err();
             assert!(error.contains(word), "{line}: {error}");
         }
+    }
+
+    #[test]
+    fn keeps_the_queue_beside_the_images_unless_told_otherwise() {
+        let args = parsed("--engine e --models m --out o").unwrap();
+        assert_eq!(args.db, PathBuf::from("o/jobs.db"));
+        let args = parsed("--engine e --models m --out o --db q.db").unwrap();
+        assert_eq!(args.db, PathBuf::from("q.db"));
     }
 }
