@@ -1,8 +1,9 @@
 //! Keeps the engine process alive and never leaves it behind.
 
+use std::fs::File;
 use std::path::PathBuf;
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// How to launch the engine.
 #[derive(Clone, Debug)]
@@ -19,15 +20,21 @@ pub struct Launch {
 
 /// Owns at most one engine process.
 #[derive(Debug)]
-pub struct Supervisor {}
+pub struct Supervisor {
+    launch: Launch,
+    child: Option<Child>,
+}
 
 impl Supervisor {
     /// A supervisor that has not started anything yet.
     ///
     /// # Complexity
     /// O(1).
-    pub fn new(_launch: Launch) -> Self {
-        Self {}
+    pub fn new(launch: Launch) -> Self {
+        Self {
+            launch,
+            child: None,
+        }
     }
 
     /// Process id of the running engine.
@@ -35,23 +42,76 @@ impl Supervisor {
     /// # Complexity
     /// O(1).
     pub fn pid(&mut self) -> Option<u32> {
-        None
+        let child = self.child.as_mut()?;
+        match child.try_wait() {
+            Ok(None) => Some(child.id()),
+            _ => {
+                self.child = None;
+                None
+            }
+        }
     }
 
     /// Starts the engine unless it runs, then waits until `ready` answers `true`.
     ///
     /// # Complexity
     /// O(p) for p readiness probes.
-    pub fn ensure_running(&mut self, _ready: impl FnMut() -> bool) -> Result<(), String> {
-        let _ = Command::new("true");
-        Ok(())
+    pub fn ensure_running(&mut self, mut ready: impl FnMut() -> bool) -> Result<(), String> {
+        if self.pid().is_some() {
+            return Ok(());
+        }
+        self.child = Some(
+            self.spawn()
+                .map_err(|e| format!("cannot start engine: {e}"))?,
+        );
+        let deadline = Instant::now() + self.launch.startup_timeout;
+        loop {
+            let answered = ready();
+            // Checked after the probe: another process may be answering on the same port.
+            if self.pid().is_none() {
+                return Err("engine exited during startup".to_owned());
+            }
+            if answered {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                self.stop();
+                return Err("engine did not become ready in time".to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Kills the engine and reaps it.
     ///
     /// # Complexity
     /// O(1).
-    pub fn stop(&mut self) {}
+    pub fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            // Both fail only when the process is already gone.
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    /// Launches the process with its output sent to the log, never to an unread pipe.
+    ///
+    /// # Complexity
+    /// O(a) in the number of arguments.
+    fn spawn(&self) -> std::io::Result<Child> {
+        let mut command = Command::new(&self.launch.program);
+        command.args(&self.launch.args).stdin(Stdio::null());
+        match &self.launch.log {
+            Some(path) => {
+                let log = File::options().create(true).append(true).open(path)?;
+                command.stdout(log.try_clone()?).stderr(log);
+            }
+            None => {
+                command.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+        }
+        command.spawn()
+    }
 }
 
 impl Drop for Supervisor {

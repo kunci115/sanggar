@@ -1,6 +1,6 @@
 //! Takes one started job through the engine, surviving the engine's death.
 
-use sanggar_core::job::State;
+use sanggar_core::job::{Failure, State};
 use sanggar_core::queue::{JobId, Queue, QueueError};
 
 use crate::protocol::Report;
@@ -79,23 +79,98 @@ pub trait Host {
 
 /// Runs the job returned by [`Queue::start_next`] until it reaches a terminal state.
 ///
+/// A lost engine is restarted and the job resubmitted once.
+///
 /// # Complexity
 /// O(p log n) for p polls and n jobs in the queue, plus the cost of the images.
 pub fn run(
-    _queue: &mut Queue,
-    _id: JobId,
-    _request: &Request,
-    _backend: &mut impl Backend,
-    _host: &mut impl Host,
+    queue: &mut Queue,
+    id: JobId,
+    request: &Request,
+    backend: &mut impl Backend,
+    host: &mut impl Host,
 ) -> Result<State, QueueError> {
-    Ok(State::Queued)
+    let mut retried = false;
+    loop {
+        let started = backend
+            .ensure_running()
+            .and_then(|()| attempt(queue, id, request, backend, host));
+        let end = match started {
+            Ok(end) => end,
+            Err(BackendError::Rejected(_)) => State::Failed(Failure::InvalidRequest),
+            Err(BackendError::Unavailable(_)) if !retried => {
+                retried = true;
+                queue.recover();
+                queue.start_next();
+                match backend.restart() {
+                    Ok(()) => continue,
+                    Err(_) => State::Failed(Failure::EngineCrashed),
+                }
+            }
+            Err(BackendError::Unavailable(_)) => State::Failed(Failure::EngineCrashed),
+        };
+        queue.advance(id, end)?;
+        return Ok(end);
+    }
+}
+
+/// Polls in a row that may fail before the engine counts as lost.
+const MISSED_POLLS: u32 = 3;
+
+/// One submission, followed until the engine gives a final answer.
+///
+/// # Complexity
+/// O(p log n) for p polls and n jobs in the queue.
+fn attempt(
+    queue: &mut Queue,
+    id: JobId,
+    request: &Request,
+    backend: &mut impl Backend,
+    host: &mut impl Host,
+) -> Result<State, BackendError> {
+    let job = backend.submit(request)?;
+    let mut missed = 0;
+    let mut cancel_sent = false;
+    loop {
+        let state = queue.state(id).unwrap_or(State::Cancelled);
+        if host.wants_cancel(state) && !cancel_sent {
+            // A refused cancel is retried on the next turn.
+            cancel_sent = backend.cancel(&job).is_ok();
+        }
+        match backend.poll(&job) {
+            Ok(report) => {
+                missed = 0;
+                match report {
+                    Report::Working(Some(next)) => {
+                        // A stage already passed (the VAE load after sampling) is ignored.
+                        let _ = queue.advance(id, next);
+                    }
+                    Report::Working(None) => {}
+                    Report::Completed(images) => {
+                        let _ = queue.advance(id, State::Saving);
+                        return Ok(match host.save(&images) {
+                            Ok(()) => State::Done,
+                            Err(_) => State::Failed(Failure::Storage),
+                        });
+                    }
+                    Report::Failed(failure) => return Ok(State::Failed(failure)),
+                    Report::Cancelled => return Ok(State::Cancelled),
+                }
+            }
+            Err(error) => {
+                missed += 1;
+                if missed == MISSED_POLLS {
+                    return Err(error);
+                }
+            }
+        }
+        host.pause();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-
-    use sanggar_core::job::Failure;
 
     use super::*;
 

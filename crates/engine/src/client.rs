@@ -1,20 +1,47 @@
 //! [`Backend`] over the HTTP API of a supervised `sd-server`.
 
-use crate::protocol::Report;
+use std::time::Duration;
+
+use serde_json::json;
+use ureq::http::Response;
+use ureq::{Agent, Body};
+
+use crate::protocol::{Report, parse_job_id, parse_report};
 use crate::runner::{Backend, BackendError, Request};
 use crate::supervisor::Supervisor;
 
 /// A supervised engine listening on a loopback port.
 #[derive(Debug)]
-pub struct SdServer {}
+pub struct SdServer {
+    base: String,
+    agent: Agent,
+    supervisor: Supervisor,
+}
 
 impl SdServer {
     /// `base` is the server's origin, such as `http://127.0.0.1:1234`.
     ///
     /// # Complexity
     /// O(n) in the length of `base`.
-    pub fn new(_base: &str, _supervisor: Supervisor) -> Self {
-        Self {}
+    pub fn new(base: &str, supervisor: Supervisor) -> Self {
+        let config = Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .http_status_as_error(false)
+            .proxy(None)
+            .build();
+        Self {
+            base: format!("{base}/sdcpp/v1"),
+            agent: config.into(),
+            supervisor,
+        }
+    }
+
+    /// Process id of the engine.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn pid(&mut self) -> Option<u32> {
+        self.supervisor.pid()
     }
 }
 
@@ -24,7 +51,11 @@ impl Backend for SdServer {
     /// # Complexity
     /// O(p) for p readiness probes.
     fn ensure_running(&mut self) -> Result<(), BackendError> {
-        Ok(())
+        let url = format!("{}/capabilities", self.base);
+        let agent = &self.agent;
+        self.supervisor
+            .ensure_running(|| agent.get(&url).call().is_ok_and(|r| r.status() == 200))
+            .map_err(BackendError::Unavailable)
     }
 
     /// Kills the process and starts another.
@@ -32,31 +63,82 @@ impl Backend for SdServer {
     /// # Complexity
     /// O(p) for p readiness probes.
     fn restart(&mut self) -> Result<(), BackendError> {
-        Ok(())
+        self.supervisor.stop();
+        self.ensure_running()
     }
 
     /// Posts to `img_gen`.
     ///
     /// # Complexity
     /// O(n) in the length of the prompt.
-    fn submit(&mut self, _request: &Request) -> Result<String, BackendError> {
-        Ok(String::new())
+    fn submit(&mut self, request: &Request) -> Result<String, BackendError> {
+        let body = json!({
+            "prompt": request.prompt,
+            "width": request.width,
+            "height": request.height,
+            "seed": request.seed,
+            "output_format": "png",
+            "sample_params": {
+                "sample_steps": request.steps,
+                // Turbo checkpoints are distilled: no classifier-free guidance.
+                "guidance": { "txt_cfg": 1.0 },
+            },
+        });
+        let response = self
+            .agent
+            .post(format!("{}/img_gen", self.base))
+            .header("Content-Type", "application/json")
+            .send(body.to_string());
+        parse_job_id(&read(response)?).map_err(BackendError::Rejected)
     }
 
     /// Gets the job.
     ///
     /// # Complexity
     /// O(n) in the size of the answer.
-    fn poll(&mut self, _id: &str) -> Result<Report, BackendError> {
-        Ok(Report::Working(None))
+    fn poll(&mut self, id: &str) -> Result<Report, BackendError> {
+        let response = self.agent.get(format!("{}/jobs/{id}", self.base)).call();
+        // A job the engine no longer knows was lost with a previous process.
+        let body = read(response).map_err(|error| match error {
+            BackendError::Rejected(reason) => BackendError::Unavailable(reason),
+            other => other,
+        })?;
+        parse_report(&body).map_err(BackendError::Unavailable)
     }
 
     /// Posts to the job's cancel route.
     ///
     /// # Complexity
     /// O(1) requests.
-    fn cancel(&mut self, _id: &str) -> Result<(), BackendError> {
-        Ok(())
+    fn cancel(&mut self, id: &str) -> Result<(), BackendError> {
+        let url = format!("{}/jobs/{id}/cancel", self.base);
+        read(self.agent.post(url).send_empty()).map(|_| ())
+    }
+}
+
+/// Largest answer accepted: finished images arrive as base64 inside the job.
+const MAX_BODY: u64 = 256 * 1024 * 1024;
+
+/// The body of a successful answer; 4xx means refused, anything else unavailable.
+///
+/// # Complexity
+/// O(n) in the size of the body.
+fn read(response: Result<Response<Body>, ureq::Error>) -> Result<String, BackendError> {
+    let unavailable = |e: ureq::Error| BackendError::Unavailable(e.to_string());
+    let mut response = response.map_err(unavailable)?;
+    let status = response.status();
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_BODY)
+        .read_to_string()
+        .map_err(unavailable)?;
+    if status.is_success() {
+        Ok(body)
+    } else if status.is_client_error() && status.as_u16() != 429 {
+        Err(BackendError::Rejected(format!("{status}: {body}")))
+    } else {
+        Err(BackendError::Unavailable(format!("{status}: {body}")))
     }
 }
 
@@ -65,7 +147,6 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread::JoinHandle;
-    use std::time::Duration;
 
     use super::*;
     use crate::supervisor::Launch;
