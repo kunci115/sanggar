@@ -113,7 +113,10 @@ pub fn run<Q: JobQueue>(
                 State::Failed(Failure::EngineCrashed)
             }
         };
-        queue.advance(id, end)?;
+        // Not terminal only when the application is closing: the job stays to be resumed.
+        if end.is_terminal() {
+            queue.advance(id, end)?;
+        }
         return Ok(end);
     }
 }
@@ -138,6 +141,9 @@ fn attempt<Q: JobQueue>(
     let mut cancel_sent = false;
     loop {
         let state = current(queue, id)?;
+        if host.quitting() {
+            return Ok(state);
+        }
         if host.wants_cancel(state) && !cancel_sent {
             // A refused cancel is retried on the next turn.
             cancel_sent = backend.cancel(&job).is_ok();

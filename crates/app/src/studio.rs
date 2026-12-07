@@ -1,13 +1,20 @@
 //! Accepts jobs and runs them one at a time on a background thread.
 
+use std::fs::File;
 use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
-use sanggar_core::job::Request;
-use sanggar_core::queue::JobId;
-use sanggar_engine::runner::Backend;
+use sanggar_core::estimate::{Sample, estimate};
+use sanggar_core::job::{Failure, Request, State};
+use sanggar_core::queue::{JobId, JobQueue};
+use sanggar_engine::runner::{Backend, Host, run};
+use sanggar_media::file::write_atomically;
+use sanggar_media::metadata::embed;
+use sanggar_models::download::{self, fetch};
 use sanggar_models::manifest::Manifest;
-use sanggar_store::queue::Job;
+use sanggar_store::queue::{Job, SqliteQueue};
 
 use crate::layout::Layout;
 
@@ -36,15 +43,56 @@ pub struct Download {
 }
 
 /// A running studio. Dropping it stops the engine and leaves unfinished work for next time.
-pub struct Studio {}
+pub struct Studio {
+    layout: Layout,
+    queue: Mutex<SqliteQueue>,
+    shared: Arc<Shared>,
+    worker: Option<JoinHandle<()>>,
+    /// Held for as long as the studio lives.
+    _instance: File,
+}
 
-impl Drop for Studio {
-    /// Stops the worker.
+/// What the studio and its worker both touch.
+#[derive(Default)]
+struct Shared {
+    control: Mutex<Control>,
+    wake: Condvar,
+}
+
+#[derive(Default)]
+struct Control {
+    quitting: bool,
+    running: Option<JobId>,
+    cancel: bool,
+    download: Option<Download>,
+}
+
+impl Shared {
+    /// The shared flags; a panic elsewhere does not make them unusable.
     ///
     /// # Complexity
     /// O(1).
-    fn drop(&mut self) {}
+    fn control(&self) -> MutexGuard<'_, Control> {
+        self.control.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
+
+impl Drop for Studio {
+    /// Stops the worker, which stops the engine.
+    ///
+    /// # Complexity
+    /// O(1), waiting at most one poll.
+    fn drop(&mut self) {
+        self.shared.control().quitting = true;
+        self.shared.wake.notify_all();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Jobs that inform an estimate.
+const HISTORY: u32 = 50;
 
 impl Studio {
     /// Opens the folder, resumes interrupted work and starts the worker.
@@ -52,60 +100,116 @@ impl Studio {
     /// # Complexity
     /// O(log n) in the number of jobs ever stored.
     pub fn start(
-        _layout: Layout,
-        _manifest: Manifest,
-        _backend: impl Backend + Send + 'static,
-        _poll_every: Duration,
+        layout: Layout,
+        manifest: Manifest,
+        backend: impl Backend + Send + 'static,
+        poll_every: Duration,
     ) -> Result<Self, Error> {
-        Err(Error::NotRunnable)
+        for folder in [layout.models(), layout.outputs()] {
+            std::fs::create_dir_all(folder).map_err(storage)?;
+        }
+        let instance = File::create(layout.root().join("instance.lock")).map_err(storage)?;
+        instance.try_lock().map_err(|_| Error::AlreadyRunning)?;
+        let mut queue = SqliteQueue::open(&layout.database()).map_err(database)?;
+        // Holding the lock, nothing else can be running what the database calls running.
+        queue.recover().map_err(database)?;
+        let shared = Arc::new(Shared::default());
+        let worker = Worker {
+            layout: layout.clone(),
+            manifest,
+            queue: SqliteQueue::open(&layout.database()).map_err(database)?,
+            shared: Arc::clone(&shared),
+            poll_every,
+        };
+        let worker = std::thread::Builder::new()
+            .name("sanggar-worker".to_owned())
+            .spawn(move || worker.serve(backend))
+            .map_err(storage)?;
+        Ok(Self {
+            layout,
+            queue: Mutex::new(queue),
+            shared,
+            worker: Some(worker),
+            _instance: instance,
+        })
     }
 
     /// Queues a job.
     ///
     /// # Complexity
     /// O(log n + p) for a prompt of length p.
-    pub fn submit(&self, _request: &Request) -> Result<JobId, Error> {
-        Err(Error::NotRunnable)
+    pub fn submit(&self, request: &Request) -> Result<JobId, Error> {
+        request
+            .check()
+            .map_err(|why| Error::Invalid(why.to_owned()))?;
+        let id = self.queue().submit(request).map_err(database)?;
+        self.shared.wake.notify_all();
+        Ok(id)
     }
 
     /// Cancels a waiting or running job.
     ///
     /// # Complexity
     /// O(log n).
-    pub fn cancel(&self, _id: JobId) -> Result<(), Error> {
-        Err(Error::NotRunnable)
+    pub fn cancel(&self, id: JobId) -> Result<(), Error> {
+        // Holding the flags keeps the worker from starting the job meanwhile.
+        let mut control = self.shared.control();
+        if control.running == Some(id) {
+            control.cancel = true;
+            return Ok(());
+        }
+        self.queue()
+            .advance(id, State::Cancelled)
+            .map_err(|error| match error {
+                sanggar_store::queue::Error::Queue(_) => Error::NotRunnable,
+                other => database(other),
+            })
     }
 
     /// One job.
     ///
     /// # Complexity
     /// O(log n).
-    pub fn job(&self, _id: JobId) -> Result<Option<Job>, Error> {
-        Ok(None)
+    pub fn job(&self, id: JobId) -> Result<Option<Job>, Error> {
+        self.queue().job(id).map_err(database)
     }
 
     /// The newest jobs first.
     ///
     /// # Complexity
     /// O(k + log n) for k jobs.
-    pub fn jobs(&self, _limit: u32) -> Result<Vec<Job>, Error> {
-        Ok(Vec::new())
+    pub fn jobs(&self, limit: u32) -> Result<Vec<Job>, Error> {
+        self.queue().recent(limit).map_err(database)
     }
 
     /// The image of a finished job.
     ///
     /// # Complexity
     /// O(1).
-    pub fn image(&self, _id: JobId) -> Option<PathBuf> {
-        None
+    pub fn image(&self, id: JobId) -> Option<PathBuf> {
+        Some(image_path(&self.layout, id)).filter(|path| path.is_file())
     }
 
     /// Expected seconds for a request, from recent history.
     ///
     /// # Complexity
     /// O(k log k) for the k jobs considered.
-    pub fn estimate(&self, _request: &Request) -> Option<f64> {
-        None
+    pub fn estimate(&self, request: &Request) -> Option<f64> {
+        let pixels = |r: &Request| u64::from(r.width) * u64::from(r.height);
+        let history: Vec<Sample> = self
+            .jobs(HISTORY)
+            .ok()?
+            .iter()
+            .filter(|job| job.state == State::Done)
+            .filter_map(|job| {
+                Some(Sample {
+                    pixels: pixels(&job.request),
+                    steps: job.request.steps,
+                    seconds: job.seconds?,
+                })
+            })
+            .collect();
+        estimate(&history, pixels(request), request.steps)
     }
 
     /// The model file being downloaded, if any.
@@ -113,7 +217,199 @@ impl Studio {
     /// # Complexity
     /// O(1).
     pub fn download(&self) -> Option<Download> {
-        None
+        self.shared.control().download.clone()
+    }
+
+    /// The studio's own connection to the database.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn queue(&self) -> MutexGuard<'_, SqliteQueue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Where the image of a job is kept.
+///
+/// # Complexity
+/// O(n) in the length of the path.
+fn image_path(layout: &Layout, id: JobId) -> PathBuf {
+    layout.outputs().join(format!("image-{}.png", id.get()))
+}
+
+/// A file system failure.
+///
+/// # Complexity
+/// O(n) in the length of the message.
+fn storage(error: std::io::Error) -> Error {
+    Error::Storage(error.to_string())
+}
+
+/// A database failure.
+///
+/// # Complexity
+/// O(n) in the length of the message.
+fn database(error: sanggar_store::queue::Error) -> Error {
+    Error::Storage(format!("{error:?}"))
+}
+
+/// The background thread: one job after another.
+struct Worker {
+    layout: Layout,
+    manifest: Manifest,
+    queue: SqliteQueue,
+    shared: Arc<Shared>,
+    poll_every: Duration,
+}
+
+/// How long an idle worker sleeps before looking at the queue again.
+const IDLE: Duration = Duration::from_millis(500);
+
+impl Worker {
+    /// Runs jobs until the studio closes, then drops the engine.
+    ///
+    /// # Complexity
+    /// O(j p log n) for j jobs of p polls each.
+    fn serve(mut self, mut backend: impl Backend) {
+        while let Some(id) = self.next() {
+            if self.execute(id, &mut backend).is_err() {
+                // The database misbehaved: put the job back rather than leave it stuck.
+                let _ = self.queue.recover();
+                std::thread::sleep(IDLE);
+            }
+            self.shared.control().running = None;
+        }
+    }
+
+    /// Waits for a job; `None` when the studio is closing.
+    ///
+    /// # Complexity
+    /// O(log n) per look at the queue.
+    fn next(&mut self) -> Option<JobId> {
+        let mut control = self.shared.control();
+        loop {
+            if control.quitting {
+                return None;
+            }
+            if let Ok(Some(id)) = self.queue.start_next() {
+                control.running = Some(id);
+                control.cancel = false;
+                return Some(id);
+            }
+            control = self
+                .shared
+                .wake
+                .wait_timeout(control, IDLE)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Fetches what the model lacks, then generates.
+    ///
+    /// # Complexity
+    /// O(b + p log n) for b bytes downloaded and p polls.
+    fn execute(
+        &mut self,
+        id: JobId,
+        backend: &mut impl Backend,
+    ) -> Result<(), sanggar_store::queue::Error> {
+        let Some(request) = self.queue.request(id)? else {
+            return Ok(());
+        };
+        if !self.fetch_models(id)? {
+            return Ok(());
+        }
+        let mut host = Session {
+            path: image_path(&self.layout, id),
+            request: request.clone(),
+            shared: &self.shared,
+            poll_every: self.poll_every,
+        };
+        run(&mut self.queue, id, &request, backend, &mut host)?;
+        Ok(())
+    }
+
+    /// Downloads missing model files; `false` when the job cannot go on.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes downloaded.
+    fn fetch_models(&mut self, id: JobId) -> Result<bool, sanggar_store::queue::Error> {
+        let dir = self.layout.models();
+        let missing = self.manifest.missing(&dir);
+        if missing.is_empty() {
+            return Ok(true);
+        }
+        self.queue.advance(id, State::Downloading)?;
+        let shared = &self.shared;
+        let outcome = missing.into_iter().try_for_each(|file| {
+            fetch(file, &dir, &mut |have| {
+                let mut control = shared.control();
+                control.download = Some(Download {
+                    file: file.name.clone(),
+                    have,
+                    total: file.size,
+                });
+                !(control.cancel || control.quitting)
+            })
+        });
+        let quitting = {
+            let mut control = shared.control();
+            control.download = None;
+            control.quitting
+        };
+        let end = match outcome {
+            Ok(()) => return Ok(!quitting),
+            Err(_) if quitting => return Ok(false),
+            Err(download::Error::Cancelled) => State::Cancelled,
+            Err(_) => State::Failed(Failure::Download),
+        };
+        self.queue.advance(id, end)?;
+        Ok(false)
+    }
+}
+
+/// What the runner needs while one job runs.
+struct Session<'a> {
+    path: PathBuf,
+    request: Request,
+    shared: &'a Shared,
+    poll_every: Duration,
+}
+
+impl Host for Session<'_> {
+    /// Whether the user asked to cancel.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn wants_cancel(&mut self, _: State) -> bool {
+        self.shared.control().cancel
+    }
+
+    /// Writes the image with its settings inside.
+    ///
+    /// # Complexity
+    /// O(n) in the image size.
+    fn save(&mut self, images: &[Vec<u8>]) -> Result<(), String> {
+        let image = images.first().ok_or("the engine returned no image")?;
+        let tagged = embed(image, &self.request)?;
+        write_atomically(&self.path, &tagged).map_err(|e| e.to_string())
+    }
+
+    /// Waits between polls.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn pause(&mut self) {
+        std::thread::sleep(self.poll_every);
+    }
+
+    /// Whether the studio is closing.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn quitting(&self) -> bool {
+        self.shared.control().quitting
     }
 }
 
@@ -121,7 +417,6 @@ impl Studio {
 mod tests {
     use std::time::Instant;
 
-    use sanggar_core::job::{Failure, State};
     use sanggar_engine::protocol::Report;
     use sanggar_engine::runner::BackendError;
 
