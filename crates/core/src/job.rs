@@ -56,6 +56,8 @@ impl State {
 
     /// Whether a job in this state may move to `next`.
     ///
+    /// Progress is polled, so stages may be skipped; they may never be revisited.
+    ///
     /// # Complexity
     /// O(1).
     pub fn can_become(self, next: State) -> bool {
@@ -63,24 +65,40 @@ impl State {
         if self.is_terminal() {
             return false;
         }
+        if let Sampling { step, total } = next
+            && (total == 0 || step > total)
+        {
+            return false;
+        }
         match (self, next) {
             (_, Failed(_) | Cancelled) => true,
-            (Queued, Preflight)
-            | (Preflight, Downloading | Loading)
-            | (Downloading, Loading)
-            | (Loading, Encoding)
-            | (Decoding, Saving)
-            | (Saving, Done) => true,
-            (Encoding, Sampling { step, total }) => step == 0 && total > 0,
+            (Queued, _) => next == Preflight,
             (
                 Sampling { step, total },
                 Sampling {
                     step: next_step,
                     total: next_total,
                 },
-            ) => next_total == total && next_step > step && next_step <= total,
-            (Sampling { step, total }, Decoding) => step == total,
-            _ => false,
+            ) => next_total == total && next_step > step,
+            _ => next.rank() > self.rank(),
+        }
+    }
+
+    /// Position of a state along the pipeline.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn rank(self) -> u8 {
+        match self {
+            State::Queued => 0,
+            State::Preflight => 1,
+            State::Downloading => 2,
+            State::Loading => 3,
+            State::Encoding => 4,
+            State::Sampling { .. } => 5,
+            State::Decoding => 6,
+            State::Saving => 7,
+            State::Done | State::Failed(_) | State::Cancelled => 8,
         }
     }
 }
