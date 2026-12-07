@@ -1,9 +1,14 @@
 //! A job queue that survives the application.
 
 use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use sanggar_core::job::{Request, State};
 use sanggar_core::queue::{JobId, JobQueue, QueueError};
+
+use crate::state::{decode, encode};
 
 /// Why the store refused or failed.
 #[derive(Debug)]
@@ -16,10 +21,33 @@ pub enum Error {
     Corrupt(String),
 }
 
+/// Where a row stands, so that the waiting and running jobs are found through an index.
+const WAITING: u8 = 0;
+const RUNNING: u8 = 1;
+const FINISHED: u8 = 2;
+
+const SCHEMA: &str = "
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = FULL;
+    CREATE TABLE IF NOT EXISTS jobs (
+        id     INTEGER PRIMARY KEY AUTOINCREMENT,
+        phase  INTEGER NOT NULL,
+        state  TEXT    NOT NULL,
+        step   INTEGER,
+        total  INTEGER,
+        prompt TEXT    NOT NULL,
+        width  INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        steps  INTEGER NOT NULL,
+        seed   INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS jobs_by_phase ON jobs (phase, id);
+";
+
 /// Jobs kept in a SQLite file.
 #[derive(Debug)]
 pub struct SqliteQueue {
-    _path: std::path::PathBuf,
+    db: Connection,
 }
 
 impl SqliteQueue {
@@ -28,25 +56,59 @@ impl SqliteQueue {
     /// # Complexity
     /// O(1) for an existing database.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        Ok(Self {
-            _path: path.to_owned(),
-        })
+        let db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch(SCHEMA)?;
+        Ok(Self { db })
     }
 
     /// Adds a job at the back.
     ///
     /// # Complexity
     /// O(log n) in the number of jobs.
-    pub fn submit(&mut self, _request: &Request) -> Result<JobId, Error> {
-        Ok(JobId::new(0))
+    pub fn submit(&mut self, request: &Request) -> Result<JobId, Error> {
+        let (state, ..) = encode(State::Queued);
+        self.db.execute(
+            "INSERT INTO jobs (phase, state, prompt, width, height, steps, seed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                WAITING,
+                state,
+                request.prompt,
+                request.width,
+                request.height,
+                request.steps,
+                request.seed
+            ],
+        )?;
+        let row = self.db.last_insert_rowid();
+        u64::try_from(row)
+            .map(JobId::new)
+            .map_err(|_| Error::Corrupt(format!("row id {row}")))
     }
 
     /// What a job was asked to do.
     ///
     /// # Complexity
     /// O(log n) in the number of jobs.
-    pub fn request(&self, _id: JobId) -> Result<Option<Request>, Error> {
-        Ok(None)
+    pub fn request(&self, id: JobId) -> Result<Option<Request>, Error> {
+        let row = self
+            .db
+            .query_row(
+                "SELECT prompt, width, height, steps, seed FROM jobs WHERE id = ?1",
+                [key(id)?],
+                |row| {
+                    Ok(Request {
+                        prompt: row.get(0)?,
+                        width: row.get(1)?,
+                        height: row.get(2)?,
+                        steps: row.get(3)?,
+                        seed: row.get(4)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
     }
 }
 
@@ -57,8 +119,8 @@ impl JobQueue for SqliteQueue {
     ///
     /// # Complexity
     /// O(log n).
-    fn state(&self, _id: JobId) -> Result<Option<State>, Error> {
-        Ok(None)
+    fn state(&self, id: JobId) -> Result<Option<State>, Error> {
+        read_state(&self.db, id)
     }
 
     /// Picks the oldest waiting row through an index.
@@ -66,14 +128,58 @@ impl JobQueue for SqliteQueue {
     /// # Complexity
     /// O(log n).
     fn start_next(&mut self) -> Result<Option<JobId>, Error> {
-        Ok(None)
+        // Immediate: no other writer may start a job between the check and the update.
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let running: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM jobs WHERE phase = ?1)",
+            [RUNNING],
+            |row| row.get(0),
+        )?;
+        if running {
+            return Ok(None);
+        }
+        let next: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM jobs WHERE phase = ?1 ORDER BY id LIMIT 1",
+                [WAITING],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(row) = next else {
+            return Ok(None);
+        };
+        let id = u64::try_from(row)
+            .map(JobId::new)
+            .map_err(|_| Error::Corrupt(format!("row id {row}")))?;
+        write_state(&tx, id, RUNNING, State::Preflight)?;
+        tx.commit()?;
+        Ok(Some(id))
     }
 
     /// Updates one row.
     ///
     /// # Complexity
     /// O(log n).
-    fn advance(&mut self, _id: JobId, _next: State) -> Result<(), Error> {
+    fn advance(&mut self, id: JobId, next: State) -> Result<(), Error> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let from = read_state(&tx, id)?.ok_or(Error::Queue(QueueError::UnknownJob))?;
+        if next == State::Preflight || !from.can_become(next) {
+            return Err(Error::Queue(QueueError::InvalidTransition {
+                from,
+                to: next,
+            }));
+        }
+        let phase = if next.is_terminal() {
+            FINISHED
+        } else {
+            RUNNING
+        };
+        write_state(&tx, id, phase, next)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -82,8 +188,62 @@ impl JobQueue for SqliteQueue {
     /// # Complexity
     /// O(log n).
     fn recover(&mut self) -> Result<(), Error> {
+        let (state, ..) = encode(State::Queued);
+        self.db.execute(
+            "UPDATE jobs SET phase = ?1, state = ?2, step = NULL, total = NULL WHERE phase = ?3",
+            params![WAITING, state, RUNNING],
+        )?;
         Ok(())
     }
+}
+
+impl From<rusqlite::Error> for Error {
+    /// Wraps a SQLite failure.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn from(error: rusqlite::Error) -> Self {
+        Error::Sql(error)
+    }
+}
+
+/// The row id of a job.
+///
+/// # Complexity
+/// O(1).
+fn key(id: JobId) -> Result<i64, Error> {
+    i64::try_from(id.get()).map_err(|_| Error::Queue(QueueError::UnknownJob))
+}
+
+/// Reads and decodes the state of a row.
+///
+/// # Complexity
+/// O(log n).
+fn read_state(db: &Connection, id: JobId) -> Result<Option<State>, Error> {
+    let row: Option<(String, Option<u32>, Option<u32>)> = db
+        .query_row(
+            "SELECT state, step, total FROM jobs WHERE id = ?1",
+            [key(id)?],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    row.map(|(name, step, total)| {
+        decode(&name, step, total).ok_or(Error::Corrupt(format!("state `{name}`")))
+    })
+    .transpose()
+}
+
+/// Stores the state of a row.
+///
+/// # Complexity
+/// O(log n).
+fn write_state(db: &Connection, id: JobId, phase: u8, state: State) -> Result<(), Error> {
+    let (name, step, total) = encode(state);
+    db.execute(
+        "UPDATE jobs SET phase = ?1, state = ?2, step = ?3, total = ?4 WHERE id = ?5",
+        params![phase, name, step, total, key(id)?],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

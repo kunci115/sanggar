@@ -1,27 +1,62 @@
 //! A job state as three SQLite columns.
 
-use sanggar_core::job::State;
+use sanggar_core::job::{Failure, State};
 
 /// The columns of a state: its name, and the steps while sampling.
 ///
 /// # Complexity
 /// O(1).
-pub fn encode(_state: State) -> (&'static str, Option<u32>, Option<u32>) {
-    ("", None, None)
+pub fn encode(state: State) -> (&'static str, Option<u32>, Option<u32>) {
+    let name = match state {
+        State::Queued => "queued",
+        State::Preflight => "preflight",
+        State::Downloading => "downloading",
+        State::Loading => "loading",
+        State::Encoding => "encoding",
+        State::Sampling { step, total } => return ("sampling", Some(step), Some(total)),
+        State::Decoding => "decoding",
+        State::Saving => "saving",
+        State::Done => "done",
+        State::Cancelled => "cancelled",
+        State::Failed(Failure::EngineCrashed) => "failed:engine",
+        State::Failed(Failure::OutOfMemory) => "failed:memory",
+        State::Failed(Failure::InvalidRequest) => "failed:request",
+        State::Failed(Failure::Download) => "failed:download",
+        State::Failed(Failure::Storage) => "failed:storage",
+    };
+    (name, None, None)
 }
 
 /// The state behind the columns, or `None` when they make no sense.
 ///
 /// # Complexity
 /// O(n) in the length of the name.
-pub fn decode(_name: &str, _step: Option<u32>, _total: Option<u32>) -> Option<State> {
-    None
+pub fn decode(name: &str, step: Option<u32>, total: Option<u32>) -> Option<State> {
+    Some(match name {
+        "queued" => State::Queued,
+        "preflight" => State::Preflight,
+        "downloading" => State::Downloading,
+        "loading" => State::Loading,
+        "encoding" => State::Encoding,
+        "sampling" => State::Sampling {
+            step: step?,
+            total: total?,
+        },
+        "decoding" => State::Decoding,
+        "saving" => State::Saving,
+        "done" => State::Done,
+        "cancelled" => State::Cancelled,
+        "failed:engine" => State::Failed(Failure::EngineCrashed),
+        "failed:memory" => State::Failed(Failure::OutOfMemory),
+        "failed:request" => State::Failed(Failure::InvalidRequest),
+        "failed:download" => State::Failed(Failure::Download),
+        "failed:storage" => State::Failed(Failure::Storage),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use sanggar_core::job::Failure;
-
     use super::*;
 
     #[test]
