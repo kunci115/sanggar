@@ -6,7 +6,6 @@ use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use sanggar_cli::args::{self, Args};
-use sanggar_cli::output::write_atomically;
 use sanggar_core::job::State;
 use sanggar_core::queue::JobQueue;
 use sanggar_engine::client::SdServer;
@@ -14,6 +13,7 @@ use sanggar_engine::governor::free_percent;
 use sanggar_engine::profile::z_image_turbo_args;
 use sanggar_engine::runner::{Host, Request, run};
 use sanggar_engine::supervisor::{Launch, Supervisor};
+use sanggar_media::file::write_atomically;
 use sanggar_store::queue::SqliteQueue;
 
 const PROMPT: &str = "A red scooter in front of a small coffee shop, morning light, photograph";

@@ -61,6 +61,13 @@ pub trait Host {
     /// # Complexity
     /// O(1).
     fn pause(&mut self);
+    /// Whether the application is closing: the job is then left unfinished, to be resumed.
+    ///
+    /// # Complexity
+    /// Implementations should be O(1).
+    fn quitting(&self) -> bool {
+        false
+    }
 }
 
 /// Why a run stopped before the job reached a terminal state.
@@ -236,6 +243,7 @@ mod tests {
         saved: Vec<Vec<u8>>,
         cancel_at_step: Option<u32>,
         disk_full: bool,
+        quit: bool,
     }
 
     impl Host for Recorder {
@@ -252,6 +260,9 @@ mod tests {
             Ok(())
         }
         fn pause(&mut self) {}
+        fn quitting(&self) -> bool {
+            self.quit
+        }
     }
 
     fn working(state: State) -> Answer {
@@ -364,5 +375,17 @@ mod tests {
         };
         let state = drive(&mut fake([done()]), &mut host);
         assert_eq!(state, State::Failed(Failure::Storage));
+    }
+
+    #[test]
+    fn leaves_the_job_unfinished_when_the_application_is_closing() {
+        let mut engine = fake([step(1), step(2), done()]);
+        let mut host = Recorder {
+            quit: true,
+            ..Recorder::default()
+        };
+        let state = drive(&mut engine, &mut host);
+        assert!(!state.is_terminal(), "{state:?}");
+        assert_eq!(engine.cancels, 0);
     }
 }

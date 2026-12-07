@@ -426,11 +426,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sanggar-app"
+version = "0.1.0"
+dependencies = [
+ "sanggar-core",
+ "sanggar-engine",
+ "sanggar-media",
+ "sanggar-models",
+ "sanggar-store",
+]
+
+[[package]]
 name = "sanggar-cli"
 version = "0.1.0"
 dependencies = [
  "sanggar-core",
  "sanggar-engine",
+ "sanggar-media",
  "sanggar-store",
 ]
 

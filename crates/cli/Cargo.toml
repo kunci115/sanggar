@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 sanggar-core = { path = "../core" }
 sanggar-engine = { path = "../engine" }
+sanggar-media = { path = "../media" }
 sanggar-store = { path = "../store" }
 
 [lints]

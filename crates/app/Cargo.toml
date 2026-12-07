@@ -1,0 +1,15 @@
+[package]
+name = "sanggar-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+sanggar-core = { path = "../core" }
+sanggar-engine = { path = "../engine" }
+sanggar-media = { path = "../media" }
+sanggar-models = { path = "../models" }
+sanggar-store = { path = "../store" }
+
+[lints]
+workspace = true
