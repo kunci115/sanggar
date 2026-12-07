@@ -1,0 +1,133 @@
+//! The life of one generation job.
+
+/// Why a job failed; it decides how recovery treats it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The engine process died.
+    EngineCrashed,
+    /// The machine ran out of memory.
+    OutOfMemory,
+    /// The request itself is wrong.
+    InvalidRequest,
+    /// A model file could not be fetched.
+    Download,
+}
+
+/// Where a job stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Waiting for its turn.
+    Queued,
+    /// Checking memory and files.
+    Preflight,
+    /// Fetching model files.
+    Downloading,
+    /// Loading weights.
+    Loading,
+    /// Encoding the prompt.
+    Encoding,
+    /// Denoising.
+    Sampling {
+        /// Steps finished.
+        step: u32,
+        /// Steps planned.
+        total: u32,
+    },
+    /// Decoding latents.
+    Decoding,
+    /// Writing the output.
+    Saving,
+    /// Finished with an output.
+    Done,
+    /// Stopped by an error.
+    Failed(Failure),
+    /// Stopped by the user.
+    Cancelled,
+}
+
+impl State {
+    /// Whether the job can never move again.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn is_terminal(self) -> bool {
+        false
+    }
+
+    /// Whether a job in this state may move to `next`.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn can_become(self, _next: State) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::State::*;
+    use super::*;
+
+    const fn sampling(step: u32) -> State {
+        Sampling { step, total: 8 }
+    }
+
+    #[test]
+    fn follows_the_happy_path() {
+        let path = [
+            Queued,
+            Preflight,
+            Downloading,
+            Loading,
+            Encoding,
+            sampling(0),
+            sampling(1),
+            sampling(8),
+            Decoding,
+            Saving,
+            Done,
+        ];
+        for pair in path.windows(2) {
+            assert!(pair[0].can_become(pair[1]), "{pair:?}");
+        }
+    }
+
+    #[test]
+    fn skips_download_when_the_files_are_present() {
+        assert!(Preflight.can_become(Loading));
+    }
+
+    #[test]
+    fn sampling_only_moves_forward_within_its_plan() {
+        assert!(!sampling(3).can_become(sampling(3)));
+        assert!(!sampling(3).can_become(sampling(2)));
+        assert!(!sampling(3).can_become(sampling(9)));
+        assert!(!sampling(3).can_become(Sampling { step: 4, total: 20 }));
+        assert!(!Encoding.can_become(sampling(1)));
+        assert!(!sampling(7).can_become(Decoding));
+    }
+
+    #[test]
+    fn stages_cannot_be_skipped() {
+        assert!(!Queued.can_become(Done));
+        assert!(!Loading.can_become(Decoding));
+    }
+
+    #[test]
+    fn any_live_job_can_fail_or_be_cancelled() {
+        for state in [Queued, Preflight, Loading, sampling(2), Saving] {
+            assert!(state.can_become(Cancelled), "{state:?}");
+            assert!(state.can_become(Failed(Failure::OutOfMemory)), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn terminal_states_are_final() {
+        for state in [Done, Cancelled, Failed(Failure::Download)] {
+            assert!(state.is_terminal());
+            assert!(!state.can_become(Queued));
+            assert!(!state.can_become(Cancelled));
+        }
+        assert!(!Queued.is_terminal());
+    }
+}
