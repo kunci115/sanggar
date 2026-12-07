@@ -29,14 +29,22 @@ pub fn default_home() -> Option<PathBuf> {
         })
 }
 
-/// Starts the studio under `home` and returns the address of its page, token included.
+/// A launched studio.
+pub struct Launched {
+    /// The address of its page, token included.
+    pub url: String,
+    /// For shutting down.
+    pub studio: Arc<Studio>,
+}
+
+/// Starts the studio under `home` and serves its page.
 ///
 /// The engine is `engine`, `SANGGAR_ENGINE`, `sd-server` beside this program, or
 /// `home/engine/sd-server`.
 ///
 /// # Complexity
 /// O(log n) in the number of jobs ever stored.
-pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<String, String> {
+pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<Launched, String> {
     let layout = Layout::new(home);
     let beside = std::env::current_exe()
         .ok()
@@ -68,12 +76,14 @@ pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<String,
     let manifest = manifest::parse(manifest::Z_IMAGE_TURBO)?;
     let studio = Studio::start(layout, manifest, backend, Duration::from_millis(500))
         .map_err(|error| format!("{error:?}"))?;
-    let listening = listen(Arc::new(studio), port, &home.join("api.json"))?;
+    let studio = Arc::new(studio);
+    let listening = listen(Arc::clone(&studio), port, &home.join("api.json"))?;
     // The token travels in the fragment, which browsers never send to a server.
-    Ok(format!(
+    let url = format!(
         "http://127.0.0.1:{}/#token={}",
         listening.port, listening.token
-    ))
+    );
+    Ok(Launched { url, studio })
 }
 
 /// The first candidate that is a file.

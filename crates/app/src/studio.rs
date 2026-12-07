@@ -47,7 +47,7 @@ pub struct Studio {
     layout: Layout,
     queue: Mutex<SqliteQueue>,
     shared: Arc<Shared>,
-    worker: Option<JoinHandle<()>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
     /// Held for as long as the studio lives.
     _instance: File,
 }
@@ -83,11 +83,7 @@ impl Drop for Studio {
     /// # Complexity
     /// O(1), waiting at most one poll.
     fn drop(&mut self) {
-        self.shared.control().quitting = true;
-        self.shared.wake.notify_all();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        self.shutdown();
     }
 }
 
@@ -129,7 +125,7 @@ impl Studio {
             layout,
             queue: Mutex::new(queue),
             shared,
-            worker: Some(worker),
+            worker: Mutex::new(Some(worker)),
             _instance: instance,
         })
     }
@@ -138,7 +134,18 @@ impl Studio {
     ///
     /// # Complexity
     /// O(1), waiting at most one poll.
-    pub fn shutdown(&self) {}
+    pub fn shutdown(&self) {
+        self.shared.control().quitting = true;
+        self.shared.wake.notify_all();
+        let worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(worker) = worker {
+            let _ = worker.join();
+        }
+    }
 
     /// Queues a job.
     ///

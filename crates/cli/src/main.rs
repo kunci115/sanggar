@@ -147,7 +147,8 @@ fn generate(args: Args) -> Result<(), String> {
 /// # Complexity
 /// O(1) to start.
 fn serve(options: args::Serve) -> Result<(), String> {
-    let url = launch(&options.home, options.engine, options.port)?;
+    let launched = launch(&options.home, options.engine, options.port)?;
+    let url = launched.url;
     say(&format!("Sanggar is at {url}"));
     if options.open {
         Command::new("/usr/bin/open")
