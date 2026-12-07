@@ -1,14 +1,19 @@
 //! Writing results so that a crash never leaves half a file.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::Path;
 
 /// Writes `bytes` next to `path` and renames them into place.
 ///
 /// # Complexity
 /// O(n) in the number of bytes.
-pub fn write_atomically(_path: &Path, _bytes: &[u8]) -> io::Result<()> {
-    Ok(())
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let partial = path.with_extension("part");
+    let mut file = File::create(&partial)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(partial, path)
 }
 
 #[cfg(test)]

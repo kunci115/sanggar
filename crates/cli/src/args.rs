@@ -23,8 +23,41 @@ pub struct Args {
 ///
 /// # Complexity
 /// O(n) in the number of arguments.
-pub fn parse(_args: impl IntoIterator<Item = String>) -> Result<Args, String> {
-    Err(String::new())
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
+    let mut args = args.into_iter();
+    let (mut engine, mut models, mut out) = (None, None, None);
+    let (mut count, mut size, mut port) = (1, 512, 18787);
+    while let Some(name) = args.next() {
+        let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
+        match name.as_str() {
+            "--engine" => engine = Some(PathBuf::from(value)),
+            "--models" => models = Some(PathBuf::from(value)),
+            "--out" => out = Some(PathBuf::from(value)),
+            "--count" => count = number(&name, &value)?,
+            "--size" => size = number(&name, &value)?,
+            "--port" => port = number(&name, &value)?,
+            _ => return Err(format!("unknown option {name}")),
+        }
+    }
+    let required = |value: Option<PathBuf>, name| value.ok_or(format!("{name} is required"));
+    Ok(Args {
+        engine: required(engine, "--engine")?,
+        models: required(models, "--models")?,
+        out: required(out, "--out")?,
+        count,
+        size,
+        port,
+    })
+}
+
+/// Parses a numeric option.
+///
+/// # Complexity
+/// O(n) in the length of the value.
+fn number<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, String> {
+    value
+        .parse()
+        .map_err(|_| format!("{name} expects a number, got {value}"))
 }
 
 #[cfg(test)]
