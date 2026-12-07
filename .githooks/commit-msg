@@ -10,14 +10,16 @@ diff="$root/target/staged.diff"
 git diff --cached >"$diff"
 
 enter_staged_snapshot
+# A test that waits forever must fail the commit instead of stalling it.
+bounded() { perl -e 'alarm shift; exec @ARGV' 600 "$@"; }
 expected=$(cargo xtask commit "$subject" "$previous" "$diff")
 
 if [ "$expected" = red ]; then
     cargo test --workspace --locked --no-run -q || { echo "red tests must still compile"; exit 1; }
-    if cargo test --workspace --locked -q >/dev/null 2>&1; then
+    if bounded cargo test --workspace --locked -q >/dev/null 2>&1; then
         echo "test(red) commit but every test passes: write a failing test first"
         exit 1
     fi
 else
-    cargo test --workspace --locked -q
+    bounded cargo test --workspace --locked -q
 fi

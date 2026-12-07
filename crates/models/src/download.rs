@@ -1,6 +1,10 @@
 //! Resumable, verified downloads.
 
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
+
+use sha2::{Digest, Sha256};
 
 use crate::manifest::ModelFile;
 
@@ -22,16 +26,118 @@ pub enum Error {
 /// # Complexity
 /// O(n) in the size of the file, including re-reading a partial one.
 pub fn fetch(
-    _file: &ModelFile,
-    _dir: &Path,
-    _progress: &mut dyn FnMut(u64) -> bool,
+    file: &ModelFile,
+    dir: &Path,
+    progress: &mut dyn FnMut(u64) -> bool,
 ) -> Result<(), Error> {
-    Ok(())
+    let target = dir.join(&file.name);
+    if std::fs::metadata(&target).is_ok_and(|m| m.len() == file.size) {
+        return Ok(());
+    }
+    let partial = dir.join(format!("{}.part", file.name));
+    let mut hasher = Sha256::new();
+    let mut have = hash_existing(&partial, &mut hasher)?;
+    if have < file.size {
+        have = receive(file, &partial, have, &mut hasher, progress)?;
+    }
+    if have < file.size {
+        return Err(Error::Network(format!("got {have} of {} bytes", file.size)));
+    }
+    if have != file.size || hex(&hasher.finalize()) != file.sha256 {
+        std::fs::remove_file(&partial).map_err(disk)?;
+        return Err(Error::Corrupt);
+    }
+    std::fs::rename(&partial, &target).map_err(disk)
+}
+
+/// Bytes read and written at a time.
+const CHUNK: usize = 1024 * 1024;
+
+/// Feeds a partial file to the hasher and returns its length.
+///
+/// # Complexity
+/// O(n) in the size of the partial file.
+fn hash_existing(partial: &Path, hasher: &mut Sha256) -> Result<u64, Error> {
+    let mut file = match File::open(partial) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(disk(error)),
+    };
+    std::io::copy(&mut file, hasher).map_err(disk)
+}
+
+/// Appends the rest of the file to `partial` and returns the length it reached.
+///
+/// # Complexity
+/// O(n) in the bytes received.
+fn receive(
+    file: &ModelFile,
+    partial: &Path,
+    mut have: u64,
+    hasher: &mut Sha256,
+    progress: &mut dyn FnMut(u64) -> bool,
+) -> Result<u64, Error> {
+    let network = |e: ureq::Error| Error::Network(e.to_string());
+    let mut request = ureq::get(&file.url);
+    if have > 0 {
+        request = request.header("Range", format!("bytes={have}-"));
+    }
+    let mut response = request.call().map_err(network)?;
+    let resumed = response.status() == 206;
+    if !resumed {
+        // The server sent the whole file: what was kept is of no use.
+        have = 0;
+        hasher.reset();
+    }
+    let mut out = File::options()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(partial)
+        .map_err(disk)?;
+    let mut body = response.body_mut().with_config().limit(u64::MAX).reader();
+    let mut buffer = vec![0; CHUNK];
+    loop {
+        let read = match body.read(&mut buffer) {
+            Ok(0) => return Ok(have),
+            Ok(read) => read,
+            Err(error) => return Err(Error::Network(error.to_string())),
+        };
+        let Some(chunk) = buffer.get(..read) else {
+            return Err(Error::Network("impossible read length".to_owned()));
+        };
+        out.write_all(chunk).map_err(disk)?;
+        hasher.update(chunk);
+        have += chunk.len() as u64;
+        if !progress(have) {
+            return Err(Error::Cancelled);
+        }
+        if have > file.size {
+            return Ok(have);
+        }
+    }
+}
+
+/// A disk failure.
+///
+/// # Complexity
+/// O(1).
+fn disk(error: std::io::Error) -> Error {
+    Error::Disk(error.to_string())
+}
+
+/// Lowercase hexadecimal.
+///
+/// # Complexity
+/// O(n) in the number of bytes.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
     use std::path::PathBuf;
     use std::sync::mpsc::{Receiver, channel};
