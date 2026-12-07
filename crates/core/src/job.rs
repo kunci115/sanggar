@@ -15,6 +15,16 @@ pub struct Request {
     pub seed: i64,
 }
 
+impl Request {
+    /// Why the engine should not be given this request, if it should not.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the prompt.
+    pub fn check(&self) -> Result<(), &'static str> {
+        Ok(())
+    }
+}
+
 /// Why a job failed; it decides how recovery treats it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -214,5 +224,42 @@ mod tests {
             assert!(!state.can_become(Cancelled));
         }
         assert!(!Queued.is_terminal());
+    }
+
+    fn asked(prompt: &str, width: u32, height: u32, steps: u32) -> Request {
+        Request {
+            prompt: prompt.into(),
+            width,
+            height,
+            steps,
+            seed: 1,
+        }
+    }
+
+    #[test]
+    fn accepts_ordinary_requests() {
+        assert_eq!(asked("a cat", 512, 512, 8).check(), Ok(()));
+        assert_eq!(asked("a cat", 1344, 768, 1).check(), Ok(()));
+    }
+
+    #[test]
+    fn refuses_what_would_waste_or_crash_the_engine() {
+        let refused = [
+            asked("  ", 512, 512, 8),
+            asked(&"a".repeat(4001), 512, 512, 8),
+            asked("a", 500, 512, 8),
+            asked("a", 512, 32, 8),
+            asked("a", 4096, 512, 8),
+            asked("a", 512, 512, 0),
+            asked("a", 512, 512, 51),
+        ];
+        for request in refused {
+            assert!(
+                request.check().is_err(),
+                "{}x{}",
+                request.width,
+                request.height
+            );
+        }
     }
 }

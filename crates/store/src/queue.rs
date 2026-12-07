@@ -44,6 +44,19 @@ const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS jobs_by_phase ON jobs (phase, id);
 ";
 
+/// A job as the history shows it.
+#[derive(Clone, Debug)]
+pub struct Job {
+    /// Identifier.
+    pub id: JobId,
+    /// Where it stands.
+    pub state: State,
+    /// What it was asked to do.
+    pub request: Request,
+    /// Seconds it took, once it reached an end after being started.
+    pub seconds: Option<f64>,
+}
+
 /// Jobs kept in a SQLite file.
 #[derive(Debug)]
 pub struct SqliteQueue {
@@ -109,6 +122,24 @@ impl SqliteQueue {
             )
             .optional()?;
         Ok(row)
+    }
+}
+
+impl SqliteQueue {
+    /// The newest jobs first, at most `limit` of them.
+    ///
+    /// # Complexity
+    /// O(k + log n) for k jobs returned out of n.
+    pub fn recent(&self, _limit: u32) -> Result<Vec<Job>, Error> {
+        Ok(Vec::new())
+    }
+
+    /// One job.
+    ///
+    /// # Complexity
+    /// O(log n).
+    pub fn job(&self, _id: JobId) -> Result<Option<Job>, Error> {
+        Ok(None)
     }
 }
 
@@ -353,5 +384,55 @@ mod tests {
         queue.recover().unwrap();
         assert_eq!(queue.state(first).unwrap(), Some(State::Queued));
         assert_eq!(queue.start_next().unwrap(), Some(first));
+    }
+
+    #[test]
+    fn lists_the_newest_jobs_first() {
+        let db = Scratch::new("recent");
+        let mut queue = db.open();
+        let first = queue.submit(&request("a")).unwrap();
+        let second = queue.submit(&request("a")).unwrap();
+        let ids = |jobs: Vec<Job>| jobs.into_iter().map(|j| j.id).collect::<Vec<_>>();
+        assert_eq!(ids(queue.recent(10).unwrap()), [second, first]);
+        assert_eq!(ids(queue.recent(1).unwrap()), [second]);
+        assert_eq!(queue.job(first).unwrap().unwrap().state, State::Queued);
+        assert!(queue.job(JobId::new(99)).unwrap().is_none());
+    }
+
+    #[test]
+    fn times_a_job_from_start_to_end() {
+        let db = Scratch::new("timing");
+        let mut queue = db.open();
+        let id = queue.submit(&request("a")).unwrap();
+        queue.start_next().unwrap();
+        assert_eq!(queue.job(id).unwrap().unwrap().seconds, None);
+        std::thread::sleep(Duration::from_millis(30));
+        queue.advance(id, State::Done).unwrap();
+        let seconds = queue.job(id).unwrap().unwrap().seconds.unwrap();
+        assert!((0.02..5.0).contains(&seconds), "{seconds}");
+    }
+
+    /// Databases written by the first version have no time columns.
+    #[test]
+    fn upgrades_an_older_database() {
+        let db = Scratch::new("upgrade");
+        let path = db.0.join("jobs.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, phase INTEGER NOT NULL,
+             state TEXT NOT NULL, step INTEGER, total INTEGER, prompt TEXT NOT NULL,
+             width INTEGER NOT NULL, height INTEGER NOT NULL, steps INTEGER NOT NULL,
+             seed INTEGER NOT NULL);
+             INSERT INTO jobs (phase, state, prompt, width, height, steps, seed)
+             VALUES (0, 'queued', 'old', 512, 512, 8, 1);",
+        )
+        .unwrap();
+        drop(old);
+        let mut queue = SqliteQueue::open(&path).unwrap();
+        let id = queue.start_next().unwrap().unwrap();
+        queue.advance(id, State::Done).unwrap();
+        assert_eq!(queue.job(id).unwrap().unwrap().request.prompt, "old");
+        drop(queue);
+        SqliteQueue::open(&path).unwrap();
     }
 }
