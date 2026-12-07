@@ -1,7 +1,7 @@
 //! Keeps the engine process alive and never leaves it behind.
 
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -62,10 +62,12 @@ impl Supervisor {
         if self.pid().is_some() {
             return Ok(());
         }
+        self.reap_orphan();
         self.child = Some(
             self.spawn()
                 .map_err(|e| format!("cannot start engine: {e}"))?,
         );
+        self.record()?;
         let deadline = Instant::now() + self.launch.startup_timeout;
         loop {
             let answered = ready();
@@ -93,6 +95,49 @@ impl Supervisor {
             // Both fail only when the process is already gone.
             let _ = child.kill();
             let _ = child.wait();
+            if let Some(path) = &self.launch.pid_file {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    /// Writes the running engine's id to the pid file.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn record(&self) -> Result<(), String> {
+        let (Some(path), Some(child)) = (&self.launch.pid_file, &self.child) else {
+            return Ok(());
+        };
+        std::fs::write(path, child.id().to_string())
+            .map_err(|e| format!("cannot record the engine pid: {e}"))
+    }
+
+    /// Kills the process named in the pid file, if it still runs our program.
+    ///
+    /// # Complexity
+    /// O(1) processes.
+    fn reap_orphan(&self) {
+        let Some(path) = &self.launch.pid_file else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let Ok(pid) = text.trim().parse::<u32>() else {
+            return;
+        };
+        // The id may have been reused by an unrelated process, so compare the executable.
+        let pid = pid.to_string();
+        let Ok(found) = Command::new("/bin/ps")
+            .args(["-o", "comm=", "-p", &pid])
+            .output()
+        else {
+            return;
+        };
+        let name = String::from_utf8_lossy(&found.stdout);
+        if Path::new(name.trim()) == self.launch.program {
+            let _ = Command::new("/bin/kill").args(["-9", &pid]).status();
         }
     }
 
