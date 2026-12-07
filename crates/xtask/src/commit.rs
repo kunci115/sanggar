@@ -15,17 +15,47 @@ pub enum Kind {
 ///
 /// # Complexity
 /// O(n) in the length of the subject.
-pub fn classify(_subject: &str) -> Result<Kind, String> {
-    Ok(Kind::Other)
+pub fn classify(subject: &str) -> Result<Kind, String> {
+    if subject.chars().count() > MAX_SUBJECT {
+        return Err(format!("subject is longer than {MAX_SUBJECT} characters"));
+    }
+    let invalid = || format!("expected `type(scope): summary`, got `{subject}`");
+    let (head, summary) = subject.split_once(": ").ok_or_else(invalid)?;
+    if summary.trim().is_empty() {
+        return Err(invalid());
+    }
+    if head == "test(red)" {
+        return Ok(Kind::Red);
+    }
+    let (kind, scope) = match head.split_once('(') {
+        Some((kind, rest)) => (kind, Some(rest.strip_suffix(')').ok_or_else(invalid)?)),
+        None => (head, None),
+    };
+    let valid_scope = |scope: &str| {
+        !scope.is_empty() && scope.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+    };
+    if !scope.is_none_or(valid_scope) {
+        return Err(invalid());
+    }
+    match kind {
+        "feat" | "fix" | "perf" => Ok(Kind::NeedsTest),
+        "test" | "refactor" | "docs" | "chore" | "ci" | "build" => Ok(Kind::Other),
+        _ => Err(invalid()),
+    }
 }
 
 /// Whether a behaviour change is backed by a test.
 ///
 /// # Complexity
 /// O(n) in the length of the staged diff.
-pub fn has_test_evidence(_previous_subject: &str, _staged_diff: &str) -> bool {
-    false
+pub fn has_test_evidence(previous_subject: &str, staged_diff: &str) -> bool {
+    previous_subject.starts_with("test(red): ")
+        || staged_diff
+            .lines()
+            .any(|line| line.starts_with('+') && line.contains("#[test]"))
 }
+
+const MAX_SUBJECT: usize = 72;
 
 #[cfg(test)]
 mod tests {
@@ -42,7 +72,14 @@ mod tests {
 
     #[test]
     fn rejects_unknown_or_malformed_subjects() {
-        for subject in ["update stuff", "wip: x", "feat:", "feat:x", "feat(): x", "feat(A B): x"] {
+        for subject in [
+            "update stuff",
+            "wip: x",
+            "feat:",
+            "feat:x",
+            "feat(): x",
+            "feat(A B): x",
+        ] {
             assert!(classify(subject).is_err(), "{subject}");
         }
     }
