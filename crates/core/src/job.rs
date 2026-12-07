@@ -125,14 +125,42 @@ mod tests {
         assert!(!sampling(3).can_become(sampling(2)));
         assert!(!sampling(3).can_become(sampling(9)));
         assert!(!sampling(3).can_become(Sampling { step: 4, total: 20 }));
-        assert!(!Encoding.can_become(sampling(1)));
-        assert!(!sampling(7).can_become(Decoding));
+        assert!(!Encoding.can_become(sampling(9)));
+        assert!(!Encoding.can_become(Sampling { step: 0, total: 0 }));
+    }
+
+    /// Recorded from `sd-server` da1c031: polling never saw step 0 or the last step.
+    #[test]
+    fn accepts_the_gaps_of_a_polled_engine() {
+        let trace = [
+            Preflight,
+            Loading,
+            sampling(1),
+            sampling(7),
+            Decoding,
+            Saving,
+            Done,
+        ];
+        for pair in trace.windows(2) {
+            assert!(pair[0].can_become(pair[1]), "{pair:?}");
+        }
+        assert!(sampling(7).can_become(Done));
+    }
+
+    /// The same engine reports `loading` again after sampling, to fetch the VAE.
+    #[test]
+    fn never_goes_backwards() {
+        assert!(!sampling(7).can_become(Loading));
+        assert!(!Decoding.can_become(sampling(8)));
+        assert!(!Saving.can_become(Preflight));
+        assert!(!Loading.can_become(Loading));
     }
 
     #[test]
-    fn stages_cannot_be_skipped() {
-        assert!(!Queued.can_become(Done));
-        assert!(!Loading.can_become(Decoding));
+    fn a_job_starts_only_through_preflight() {
+        for state in [Loading, sampling(1), Done] {
+            assert!(!Queued.can_become(state), "{state:?}");
+        }
     }
 
     #[test]
