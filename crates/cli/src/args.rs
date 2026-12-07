@@ -39,10 +39,30 @@ pub struct Serve {
 /// # Complexity
 /// O(n) in the number of arguments.
 pub fn parse_serve(
-    _args: impl IntoIterator<Item = String>,
-    _default_home: Option<PathBuf>,
+    args: impl IntoIterator<Item = String>,
+    default_home: Option<PathBuf>,
 ) -> Result<Serve, String> {
-    Err(String::new())
+    let mut args = args.into_iter();
+    let (mut home, mut engine, mut port, mut open) = (default_home, None, 18788, false);
+    while let Some(name) = args.next() {
+        if name == "--open" {
+            open = true;
+            continue;
+        }
+        let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
+        match name.as_str() {
+            "--home" => home = Some(PathBuf::from(value)),
+            "--engine" => engine = Some(PathBuf::from(value)),
+            "--port" => port = number(&name, &value)?,
+            _ => return Err(format!("unknown option {name}")),
+        }
+    }
+    Ok(Serve {
+        home: home.ok_or("--home is required")?,
+        engine,
+        port,
+        open,
+    })
 }
 
 /// Reads `--name value` pairs.

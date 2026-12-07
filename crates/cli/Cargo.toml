@@ -9,10 +9,14 @@ name = "sanggar"
 path = "src/main.rs"
 
 [dependencies]
+sanggar-api = { path = "../api" }
+sanggar-app = { path = "../app" }
 sanggar-core = { path = "../core" }
 sanggar-engine = { path = "../engine" }
 sanggar-media = { path = "../media" }
+sanggar-models = { path = "../models" }
 sanggar-store = { path = "../store" }
+serde_json = "1"
 
 [lints]
 workspace = true

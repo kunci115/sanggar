@@ -1,12 +1,19 @@
 //! The socket in front of [`handle`](crate::routes::handle), and the client behind MCP.
 
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use sanggar_app::studio::Studio;
-use serde_json::Value;
+use serde_json::{Value, json};
+use tiny_http::{Header, Request, Response, Server};
+use ureq::Agent;
 
 use crate::mcp::Remote;
+use crate::routes::{Guard, Incoming, Outgoing, handle};
 
 /// A server that is listening.
 pub struct Listening {
@@ -16,24 +23,156 @@ pub struct Listening {
     pub token: String,
 }
 
+/// Largest request body accepted; large enough for an input image in base64.
+const BODY_LIMIT: u64 = 32 * 1024 * 1024;
+
+/// Requests served at once.
+const THREADS: usize = 4;
+
 /// Listens on loopback and writes `access` so that local clients can find the server.
 ///
 /// # Complexity
-/// O(1) to start; each request costs what [`handle`](crate::routes::handle) costs.
-pub fn listen(_studio: Arc<Studio>, _port: u16, _access: &Path) -> Result<Listening, String> {
-    Err("not implemented".to_owned())
+/// O(1) to start; each request costs what [`handle`] costs.
+pub fn listen(studio: Arc<Studio>, port: u16, access: &Path) -> Result<Listening, String> {
+    let server = Server::http(("127.0.0.1", port)).map_err(|e| e.to_string())?;
+    let port = server
+        .server_addr()
+        .to_ip()
+        .ok_or("not listening on an IP address")?
+        .port();
+    let token = secret()?;
+    write_private(access, &json!({ "port": port, "token": token }).to_string())?;
+    let server = Arc::new(server);
+    let guard = Arc::new(Guard {
+        port,
+        token: token.clone(),
+    });
+    for _ in 0..THREADS {
+        let (server, guard, studio) = (server.clone(), guard.clone(), studio.clone());
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                answer(&studio, &guard, request);
+            }
+        });
+    }
+    Ok(Listening { port, token })
+}
+
+/// Reads one request, handles it and responds.
+///
+/// # Complexity
+/// O(b) for a body of b bytes, plus [`handle`].
+fn answer(studio: &Studio, guard: &Guard, mut request: Request) {
+    let header = |name: &'static str| {
+        request
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv(name))
+            .map_or_else(String::new, |h| h.value.as_str().to_owned())
+    };
+    let mut incoming = Incoming {
+        method: request.method().as_str().to_owned(),
+        url: request.url().to_owned(),
+        host: header("Host"),
+        authorization: header("Authorization"),
+        body: Vec::new(),
+    };
+    let read = request
+        .as_reader()
+        .take(BODY_LIMIT + 1)
+        .read_to_end(&mut incoming.body);
+    let outgoing = if read.is_err() || incoming.body.len() as u64 > BODY_LIMIT {
+        Outgoing {
+            status: 413,
+            content_type: "application/json",
+            body: br#"{"error":"request too large"}"#.to_vec(),
+        }
+    } else {
+        handle(studio, guard, &incoming)
+    };
+    let mut response = Response::from_data(outgoing.body).with_status_code(outgoing.status);
+    let headers = [
+        ("Content-Type", outgoing.content_type),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Referrer-Policy", "no-referrer"),
+        (
+            "Content-Security-Policy",
+            "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'",
+        ),
+    ];
+    for (name, value) in headers {
+        if let Ok(header) = Header::from_bytes(name, value) {
+            response.add_header(header);
+        }
+    }
+    // The client may be gone; nothing is left to do then.
+    let _ = request.respond(response);
+}
+
+/// 32 random bytes as hexadecimal.
+///
+/// # Complexity
+/// O(1).
+fn secret() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Writes a file only its owner can read.
+///
+/// # Complexity
+/// O(n) in the length of the text.
+fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    let write = || -> std::io::Result<()> {
+        // A file left by an earlier run keeps its mode, so start afresh.
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?
+            .write_all(text.as_bytes())
+    };
+    write().map_err(|e| e.to_string())
 }
 
 /// Reaches a running studio through its access file.
-pub struct HttpRemote {}
+pub struct HttpRemote {
+    base: String,
+    token: String,
+    agent: Agent,
+}
 
 impl HttpRemote {
     /// Reads the access file written by [`listen`].
     ///
     /// # Complexity
     /// O(n) in the size of the file.
-    pub fn from_access(_access: &Path) -> Result<Self, String> {
-        Err("not implemented".to_owned())
+    pub fn from_access(access: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(access)
+            .map_err(|_| "the studio is not running; start it with `sanggar serve`".to_owned())?;
+        let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let port = value.get("port").and_then(Value::as_u64);
+        let token = value.get("token").and_then(Value::as_str);
+        let (Some(port), Some(token)) = (port, token) else {
+            return Err("the access file is damaged".to_owned());
+        };
+        let agent = Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .into();
+        Ok(Self {
+            base: format!("http://127.0.0.1:{port}"),
+            token: token.to_owned(),
+            agent,
+        })
     }
 }
 
@@ -42,15 +181,34 @@ impl Remote for HttpRemote {
     ///
     /// # Complexity
     /// O(n) in the sizes of request and answer.
-    fn call(&mut self, _method: &str, _path: &str, _body: &Value) -> Result<(u16, Value), String> {
-        Err("not implemented".to_owned())
+    fn call(&mut self, method: &str, path: &str, body: &Value) -> Result<(u16, Value), String> {
+        let url = format!("{}{path}", self.base);
+        let bearer = format!("Bearer {}", self.token);
+        let sent = if method == "POST" {
+            self.agent
+                .post(url)
+                .header("Authorization", bearer)
+                .send(body.to_string())
+        } else {
+            self.agent.get(url).header("Authorization", bearer).call()
+        };
+        let mut response = sent.map_err(|e| e.to_string())?;
+        let status = response.status().as_u16();
+        let text = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| e.to_string())?;
+        let value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        Ok((status, value))
     }
 
     /// Waits a second between polls.
     ///
     /// # Complexity
     /// O(1).
-    fn pause(&mut self) {}
+    fn pause(&mut self) {
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 #[cfg(test)]
@@ -62,9 +220,9 @@ mod tests {
     use sanggar_engine::protocol::Report;
     use sanggar_engine::runner::{Backend, BackendError, Request};
     use sanggar_models::manifest::Manifest;
-    use serde_json::json;
 
-    use super::*;
+    use super::{Arc, HttpRemote, Studio, Value, json, listen};
+    use crate::mcp::Remote;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\0IHDR\0\0\0\0\0\0\0\0IEND\0\0\0\0";
 
