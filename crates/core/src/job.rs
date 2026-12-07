@@ -11,6 +11,8 @@ pub enum Failure {
     InvalidRequest,
     /// A model file could not be fetched.
     Download,
+    /// The output could not be written.
+    Storage,
 }
 
 /// Where a job stands.

@@ -1,0 +1,273 @@
+//! Takes one started job through the engine, surviving the engine's death.
+
+use sanggar_core::job::State;
+use sanggar_core::queue::{JobId, Queue, QueueError};
+
+use crate::protocol::Report;
+
+/// One image to generate.
+#[derive(Clone, Debug)]
+pub struct Request {
+    /// What to draw.
+    pub prompt: String,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Denoising steps.
+    pub steps: u32,
+    /// Noise seed.
+    pub seed: i64,
+}
+
+/// Why the engine could not answer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BackendError {
+    /// Dead, unreachable, or it forgot the job.
+    Unavailable(String),
+    /// It refused the request.
+    Rejected(String),
+}
+
+/// An engine that runs jobs.
+pub trait Backend {
+    /// Starts the engine if it is not running.
+    ///
+    /// # Complexity
+    /// O(1) calls.
+    fn ensure_running(&mut self) -> Result<(), BackendError>;
+    /// Kills the engine and starts a fresh one.
+    ///
+    /// # Complexity
+    /// O(1) calls.
+    fn restart(&mut self) -> Result<(), BackendError>;
+    /// Hands over a job and returns the engine's id for it.
+    ///
+    /// # Complexity
+    /// O(n) in the size of the request.
+    fn submit(&mut self, request: &Request) -> Result<String, BackendError>;
+    /// Asks how a job is doing.
+    ///
+    /// # Complexity
+    /// O(n) in the size of the answer.
+    fn poll(&mut self, id: &str) -> Result<Report, BackendError>;
+    /// Asks the engine to stop a job.
+    ///
+    /// # Complexity
+    /// O(1) calls.
+    fn cancel(&mut self, id: &str) -> Result<(), BackendError>;
+}
+
+/// What the runner needs from the application.
+pub trait Host {
+    /// Sees the job's state before each poll; returns `true` to cancel.
+    ///
+    /// # Complexity
+    /// Implementations should be O(1).
+    fn wants_cancel(&mut self, state: State) -> bool;
+    /// Writes the finished images.
+    ///
+    /// # Complexity
+    /// O(n) in the total image size.
+    fn save(&mut self, images: &[Vec<u8>]) -> Result<(), String>;
+    /// Waits between two polls.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn pause(&mut self);
+}
+
+/// Runs the job returned by [`Queue::start_next`] until it reaches a terminal state.
+///
+/// # Complexity
+/// O(p log n) for p polls and n jobs in the queue, plus the cost of the images.
+pub fn run(
+    _queue: &mut Queue,
+    _id: JobId,
+    _request: &Request,
+    _backend: &mut impl Backend,
+    _host: &mut impl Host,
+) -> Result<State, QueueError> {
+    Ok(State::Queued)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use sanggar_core::job::Failure;
+
+    use super::*;
+
+    type Answer = Result<Report, BackendError>;
+
+    #[derive(Default)]
+    struct Fake {
+        answers: VecDeque<Answer>,
+        submits: usize,
+        restarts: usize,
+        cancels: usize,
+        reject: bool,
+    }
+
+    impl Backend for Fake {
+        fn ensure_running(&mut self) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn restart(&mut self) -> Result<(), BackendError> {
+            self.restarts += 1;
+            Ok(())
+        }
+        fn submit(&mut self, _: &Request) -> Result<String, BackendError> {
+            self.submits += 1;
+            if self.reject {
+                return Err(BackendError::Rejected("bad".into()));
+            }
+            Ok(format!("job_{}", self.submits))
+        }
+        fn poll(&mut self, _: &str) -> Answer {
+            self.answers
+                .pop_front()
+                .expect("the runner polled too often")
+        }
+        fn cancel(&mut self, _: &str) -> Result<(), BackendError> {
+            self.cancels += 1;
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        seen: Vec<State>,
+        saved: Vec<Vec<u8>>,
+        cancel_at_step: Option<u32>,
+        disk_full: bool,
+    }
+
+    impl Host for Recorder {
+        fn wants_cancel(&mut self, state: State) -> bool {
+            self.seen.push(state);
+            matches!(state, State::Sampling { step, .. } if Some(step) >= self.cancel_at_step
+                && self.cancel_at_step.is_some())
+        }
+        fn save(&mut self, images: &[Vec<u8>]) -> Result<(), String> {
+            if self.disk_full {
+                return Err("disk full".into());
+            }
+            self.saved = images.to_vec();
+            Ok(())
+        }
+        fn pause(&mut self) {}
+    }
+
+    fn working(state: State) -> Answer {
+        Ok(Report::Working(Some(state)))
+    }
+
+    fn step(step: u32) -> Answer {
+        working(State::Sampling { step, total: 8 })
+    }
+
+    fn done() -> Answer {
+        Ok(Report::Completed(vec![vec![1]]))
+    }
+
+    fn lost() -> Answer {
+        Err(BackendError::Unavailable("refused".into()))
+    }
+
+    fn drive(fake: &mut Fake, host: &mut Recorder) -> State {
+        let mut queue = Queue::default();
+        queue.submit();
+        let id = queue.start_next().unwrap();
+        let request = Request {
+            prompt: "x".into(),
+            width: 8,
+            height: 8,
+            steps: 8,
+            seed: 1,
+        };
+        let state = run(&mut queue, id, &request, fake, host).unwrap();
+        assert_eq!(queue.state(id), Some(state));
+        state
+    }
+
+    fn fake(answers: impl IntoIterator<Item = Answer>) -> Fake {
+        Fake {
+            answers: answers.into_iter().collect(),
+            ..Fake::default()
+        }
+    }
+
+    #[test]
+    fn saves_the_images_of_a_finished_job() {
+        let mut engine = fake([
+            working(State::Loading),
+            step(1),
+            working(State::Loading),
+            done(),
+        ]);
+        let mut host = Recorder::default();
+        assert_eq!(drive(&mut engine, &mut host), State::Done);
+        assert_eq!(host.saved, [vec![1]]);
+        // The late `loading` does not rewind the job.
+        assert_eq!(
+            host.seen.last(),
+            Some(&State::Sampling { step: 1, total: 8 })
+        );
+    }
+
+    #[test]
+    fn resubmits_after_the_engine_dies() {
+        let mut engine = fake([step(3), lost(), lost(), lost(), step(1), done()]);
+        assert_eq!(drive(&mut engine, &mut Recorder::default()), State::Done);
+        assert_eq!((engine.submits, engine.restarts), (2, 1));
+    }
+
+    #[test]
+    fn a_single_missed_poll_does_not_kill_the_engine() {
+        let mut engine = fake([step(1), lost(), lost(), step(2), lost(), done()]);
+        assert_eq!(drive(&mut engine, &mut Recorder::default()), State::Done);
+        assert_eq!((engine.submits, engine.restarts), (1, 0));
+    }
+
+    #[test]
+    fn gives_up_when_the_engine_dies_twice() {
+        let mut engine = fake([lost(), lost(), lost(), lost(), lost(), lost()]);
+        let state = drive(&mut engine, &mut Recorder::default());
+        assert_eq!(state, State::Failed(Failure::EngineCrashed));
+        assert_eq!(engine.submits, 2);
+    }
+
+    #[test]
+    fn cancels_once_and_waits_for_the_engine() {
+        let mut engine = fake([step(2), step(3), step(4), Ok(Report::Cancelled)]);
+        let mut host = Recorder {
+            cancel_at_step: Some(2),
+            ..Recorder::default()
+        };
+        assert_eq!(drive(&mut engine, &mut host), State::Cancelled);
+        assert_eq!(engine.cancels, 1);
+    }
+
+    #[test]
+    fn a_refused_request_is_not_retried() {
+        let mut engine = Fake {
+            reject: true,
+            ..Fake::default()
+        };
+        let state = drive(&mut engine, &mut Recorder::default());
+        assert_eq!(state, State::Failed(Failure::InvalidRequest));
+        assert_eq!((engine.submits, engine.restarts), (1, 0));
+    }
+
+    #[test]
+    fn a_failed_save_fails_the_job() {
+        let mut host = Recorder {
+            disk_full: true,
+            ..Recorder::default()
+        };
+        let state = drive(&mut fake([done()]), &mut host);
+        assert_eq!(state, State::Failed(Failure::Storage));
+    }
+}
