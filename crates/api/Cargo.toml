@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.22"
 sanggar-app = { path = "../app" }
 sanggar-core = { path = "../core" }
 sanggar-store = { path = "../store" }

@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde_json = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sanggar-core = { path = "../core" }
 

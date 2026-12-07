@@ -1,6 +1,6 @@
 //! The settings of an image travel inside its PNG, in a `tEXt` chunk.
 
-use sanggar_core::job::Request;
+use sanggar_core::job::{Lora, Request};
 use serde_json::{Value, json};
 
 /// The eight bytes every PNG starts with.
@@ -28,6 +28,7 @@ pub fn embed(png: &[u8], request: &Request) -> Result<Vec<u8>, String> {
         "height": request.height,
         "steps": request.steps,
         "seed": request.seed,
+        "loras": request.loras.iter().map(|l| json!([l.name, l.weight])).collect::<Vec<_>>(),
     });
     let data = [KEYWORD, ascii(&settings.to_string()).as_bytes()].concat();
     let length = u32::try_from(data.len()).map_err(|_| "settings too long".to_owned())?;
@@ -62,7 +63,18 @@ pub fn read(png: &[u8]) -> Option<Request> {
         steps: number("steps")?,
         seed: value.get("seed")?.as_i64()?,
         init: None,
-        loras: Vec::new(),
+        loras: value
+            .get("loras")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|pair| {
+                Some(Lora {
+                    name: pair.get(0)?.as_str()?.to_owned(),
+                    weight: i16::try_from(pair.get(1)?.as_i64()?).ok()?,
+                })
+            })
+            .collect(),
     })
 }
 

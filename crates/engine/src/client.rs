@@ -6,6 +6,9 @@ use serde_json::json;
 use ureq::http::Response;
 use ureq::{Agent, Body};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+
 use crate::governor::plan;
 use crate::profile::z_image_turbo_sigmas;
 use crate::protocol::{Report, parse_job_id, parse_report};
@@ -76,7 +79,7 @@ impl Backend for SdServer {
     /// # Complexity
     /// O(n) in the length of the prompt.
     fn submit(&mut self, request: &Request, frugal: bool) -> Result<String, BackendError> {
-        let body = submission(self.total_ram, request, frugal);
+        let body = submission(self.total_ram, request, frugal).map_err(BackendError::Rejected)?;
         let response = self
             .agent
             .post(format!("{}/img_gen", self.base))
@@ -112,8 +115,12 @@ impl Backend for SdServer {
 /// The JSON of a submission on a machine with `total_ram` bytes.
 ///
 /// # Complexity
-/// O(n) in the length of the prompt.
-fn submission(total_ram: u64, request: &Request, frugal: bool) -> serde_json::Value {
+/// O(n) in the length of the prompt and the size of the input images.
+fn submission(
+    total_ram: u64,
+    request: &Request,
+    frugal: bool,
+) -> Result<serde_json::Value, String> {
     let mut body = json!({
         "prompt": request.prompt,
         "width": request.width,
@@ -126,7 +133,9 @@ fn submission(total_ram: u64, request: &Request, frugal: bool) -> serde_json::Va
             "guidance": { "txt_cfg": 1.0 },
         },
     });
-    if let Some(sigmas) = z_image_turbo_sigmas(request.steps)
+    // The shorter schedule was measured for new images only.
+    if request.init.is_none()
+        && let Some(sigmas) = z_image_turbo_sigmas(request.steps)
         && let Some(sample) = body.get_mut("sample_params")
         && let Some(sample) = sample.as_object_mut()
     {
@@ -136,7 +145,44 @@ fn submission(total_ram: u64, request: &Request, frugal: bool) -> serde_json::Va
     if tiling && let Some(body) = body.as_object_mut() {
         body.insert("vae_tiling_params".to_owned(), json!({ "enabled": true }));
     }
-    body
+    if let Some(body) = body.as_object_mut() {
+        if let Some(init) = &request.init {
+            body.insert("init_image".to_owned(), json!(encoded(&init.image)?));
+            body.insert(
+                "strength".to_owned(),
+                json!(hundredths(init.strength.into())),
+            );
+            if let Some(mask) = &init.mask {
+                body.insert("mask_image".to_owned(), json!(encoded(mask)?));
+            }
+        }
+        let loras: Vec<_> = request
+            .loras
+            .iter()
+            .map(|l| json!({ "path": l.name, "multiplier": hundredths(l.weight) }))
+            .collect();
+        if !loras.is_empty() {
+            body.insert("lora".to_owned(), json!(loras));
+        }
+    }
+    Ok(body)
+}
+
+/// A percentage as a fraction.
+///
+/// # Complexity
+/// O(1).
+fn hundredths(percent: i16) -> f64 {
+    f64::from(percent) / 100.0
+}
+
+/// A file in base64, as the engine takes images.
+///
+/// # Complexity
+/// O(n) in the size of the file.
+fn encoded(path: &str) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    Ok(BASE64.encode(bytes))
 }
 
 /// Largest answer accepted: finished images arrive as base64 inside the job.
@@ -297,7 +343,8 @@ mod tests {
 
     /// The body of a submission of `request` on a machine with `ram` bytes.
     fn body(ram: u64, request: &Request, frugal: bool) -> serde_json::Value {
-        serde_json::from_str(&submission(ram, request, frugal).to_string()).unwrap()
+        let body = submission(ram, request, frugal).unwrap();
+        serde_json::from_str(&body.to_string()).unwrap()
     }
 
     #[test]

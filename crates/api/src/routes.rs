@@ -1,8 +1,10 @@
 //! Requests in, responses out; no sockets here.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use sanggar_app::studio::{Error, Studio};
 use sanggar_app::system::free_memory;
-use sanggar_core::job::Request;
+use sanggar_core::job::{Init, Lora, Request};
 use sanggar_core::queue::JobId;
 use sanggar_store::queue::Job;
 use sanggar_store::state::encode;
@@ -74,12 +76,13 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
     let segments: Vec<&str> = path.split('/').skip(1).collect();
     match (request.method.as_str(), segments.as_slice()) {
         ("GET", ["api", "status"]) => status(studio),
+        ("GET", ["api", "loras"]) => reply(200, &json!({ "loras": studio.loras() })),
         ("GET", ["api", "jobs"]) => {
             let limit = parameter(query, "limit").and_then(|v| v.parse().ok());
             list(studio, limit.unwrap_or(DEFAULT_LIMIT).min(500))
         }
         ("POST", ["api", "jobs"]) => submit(studio, &request.body),
-        ("POST", ["api", "estimate"]) => match parse(&request.body) {
+        ("POST", ["api", "estimate"]) => match parse(studio, &request.body) {
             Ok(asked) => reply(200, &json!({ "seconds": studio.estimate(&asked) })),
             Err(why) => refusal(400, &why),
         },
@@ -121,8 +124,8 @@ fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str]) -> Outgoing {
 /// Reads the settings of a new job, filling in what was left out.
 ///
 /// # Complexity
-/// O(n) in the size of the body.
-fn parse(body: &[u8]) -> Result<Request, String> {
+/// O(n) in the size of the body, which may carry images.
+fn parse(studio: &Studio, body: &[u8]) -> Result<Request, String> {
     let value: Value = serde_json::from_slice(body).map_err(|e| format!("not JSON: {e}"))?;
     let prompt = value
         .get("prompt")
@@ -135,19 +138,96 @@ fn parse(body: &[u8]) -> Result<Request, String> {
             .and_then(|n| u32::try_from(n).ok())
             .ok_or(format!("`{key}` must be a positive number")),
     };
+    let source = source(studio, &value)?;
+    let (init, default_width, default_height) = match source {
+        Some((init, width, height)) => (Some(init), width, height),
+        None => (None, 1024, 1024),
+    };
+    let loras = value
+        .get("loras")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|lora| {
+            let name = lora.get("name").and_then(Value::as_str);
+            let weight = lora.get("weight").and_then(Value::as_f64).unwrap_or(1.0);
+            Ok(Lora {
+                name: name.ok_or("a LoRA needs a `name`")?.to_owned(),
+                weight: percent(weight),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     // Without a seed, every request makes a new picture.
     let random = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| i64::from(since.subsec_nanos()));
     Ok(Request {
         prompt: prompt.to_owned(),
-        width: size("width", 1024)?,
-        height: size("height", 1024)?,
+        width: size("width", default_width)?,
+        height: size("height", default_height)?,
         steps: size("steps", 8)?,
         seed: value.get("seed").and_then(Value::as_i64).unwrap_or(random),
-        init: None,
-        loras: Vec::new(),
+        init,
+        loras,
     })
+}
+
+/// Strength used when an edit does not say.
+const DEFAULT_STRENGTH: f64 = 0.5;
+
+/// The image an edit starts from, with the size a new image would take from it.
+///
+/// # Complexity
+/// O(n) in the size of an uploaded image, O(log n) for an earlier job.
+fn source(studio: &Studio, value: &Value) -> Result<Option<(Init, u32, u32)>, String> {
+    let upload = |key: &str| -> Result<Option<String>, String> {
+        let Some(text) = value.get(key).and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let bytes = BASE64
+            .decode(text)
+            .map_err(|_| format!("`{key}` is not base64"))?;
+        match studio.store_input(&bytes) {
+            Ok(path) => Ok(Some(path)),
+            Err(Error::Invalid(why)) => Err(why),
+            Err(error) => Err(format!("{error:?}")),
+        }
+    };
+    let (image, width, height) = if let Some(id) = value.get("init_job").and_then(Value::as_u64) {
+        let id = JobId::new(id);
+        let earlier = studio.job(id).ok().flatten();
+        match (earlier, studio.image(id)) {
+            (Some(job), Some(path)) => (
+                path.display().to_string(),
+                job.request.width,
+                job.request.height,
+            ),
+            _ => return Err("`init_job` has no image".to_owned()),
+        }
+    } else if let Some(path) = upload("init_image")? {
+        (path, 1024, 1024)
+    } else {
+        return Ok(None);
+    };
+    let strength = value
+        .get("strength")
+        .and_then(Value::as_f64)
+        .unwrap_or(DEFAULT_STRENGTH);
+    let init = Init {
+        image,
+        mask: upload("mask_image")?,
+        strength: u8::try_from(percent(strength)).unwrap_or(0),
+    };
+    Ok(Some((init, width, height)))
+}
+
+/// A fraction as a whole percentage; out of range values stay out of range.
+///
+/// # Complexity
+/// O(1).
+fn percent(fraction: f64) -> i16 {
+    // A float to integer cast saturates, so the range check still sees the excess.
+    (fraction * 100.0).round() as i16
 }
 
 /// Queues a job.
@@ -155,7 +235,7 @@ fn parse(body: &[u8]) -> Result<Request, String> {
 /// # Complexity
 /// O(log n + p) for a prompt of length p.
 fn submit(studio: &Studio, body: &[u8]) -> Outgoing {
-    let asked = match parse(body) {
+    let asked = match parse(studio, body) {
         Ok(asked) => asked,
         Err(why) => return refusal(400, &why),
     };
@@ -211,6 +291,10 @@ fn describe(studio: &Studio, job: &Job) -> Value {
         "steps": job.request.steps,
         "seed": job.request.seed,
         "seconds": job.seconds,
+        "strength": job.request.init.as_ref().map(|i| f64::from(i.strength) / 100.0),
+        "loras": job.request.loras.iter()
+            .map(|l| json!({ "name": l.name, "weight": f64::from(l.weight) / 100.0 }))
+            .collect::<Vec<_>>(),
         "image_path": studio.image(job.id).map(|p| p.display().to_string()),
     })
 }
@@ -497,8 +581,8 @@ mod tests {
             let body = json!({"prompt":"b","init_image":bad}).to_string();
             assert_eq!(server.call("POST", "/api/jobs", &body).0, 400, "{bad}");
         }
-        std::fs::write(server.dir.join("loras/z.safetensors"), b"").unwrap();
-        std::fs::write(server.dir.join("loras/notes.txt"), b"").unwrap();
+        std::fs::write(server.dir.join("models/loras/z.safetensors"), b"").unwrap();
+        std::fs::write(server.dir.join("models/loras/notes.txt"), b"").unwrap();
         let (status, answer) = server.call("GET", "/api/loras", "");
         assert_eq!((status, &answer["loras"]), (200, &json!(["z.safetensors"])));
     }

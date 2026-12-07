@@ -33,6 +33,22 @@ impl Layout {
         self.root.join("models")
     }
 
+    /// Style and subject adapters.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the path.
+    pub fn loras(&self) -> PathBuf {
+        self.models().join("loras")
+    }
+
+    /// Images uploaded to be edited.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the path.
+    pub fn inputs(&self) -> PathBuf {
+        self.root.join("inputs")
+    }
+
     /// Generated images.
     ///
     /// # Complexity

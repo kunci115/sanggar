@@ -105,7 +105,7 @@ impl Studio {
         backend: impl Backend + Send + 'static,
         poll_every: Duration,
     ) -> Result<Self, Error> {
-        for folder in [layout.models(), layout.outputs()] {
+        for folder in [layout.loras(), layout.inputs(), layout.outputs()] {
             std::fs::create_dir_all(folder).map_err(storage)?;
         }
         let instance = File::create(layout.root().join("instance.lock")).map_err(storage)?;
@@ -188,6 +188,41 @@ impl Studio {
     /// O(1).
     pub fn image(&self, id: JobId) -> Option<PathBuf> {
         Some(image_path(&self.layout, id)).filter(|path| path.is_file())
+    }
+
+    /// Keeps an uploaded PNG or JPEG and returns where.
+    ///
+    /// # Complexity
+    /// O(n) in the size of the image.
+    pub fn store_input(&self, bytes: &[u8]) -> Result<String, Error> {
+        let extension = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "png"
+        } else if bytes.starts_with(b"\xff\xd8\xff") {
+            "jpg"
+        } else {
+            return Err(Error::Invalid("the image must be PNG or JPEG".to_owned()));
+        };
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let path = self.layout.inputs().join(format!("{stamp}.{extension}"));
+        write_atomically(&path, bytes).map_err(storage)?;
+        Ok(path.display().to_string())
+    }
+
+    /// Names of the LoRA files present.
+    ///
+    /// # Complexity
+    /// O(f log f) for f files in the folder.
+    pub fn loras(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.layout.loras())
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".safetensors"))
+            .collect();
+        names.sort();
+        names
     }
 
     /// Expected seconds for a request, from recent history.

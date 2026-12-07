@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sanggar_core::job::{Request, State};
 use sanggar_core::queue::{JobId, JobQueue, QueueError};
 
+use crate::extras;
 use crate::state::{decode, encode};
 
 /// Why the store refused or failed.
@@ -83,8 +84,8 @@ impl SqliteQueue {
     pub fn submit(&mut self, request: &Request) -> Result<JobId, Error> {
         let (state, ..) = encode(State::Queued);
         self.db.execute(
-            "INSERT INTO jobs (phase, state, prompt, width, height, steps, seed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO jobs (phase, state, prompt, width, height, steps, seed, extras)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 WAITING,
                 state,
@@ -92,7 +93,8 @@ impl SqliteQueue {
                 request.width,
                 request.height,
                 request.steps,
-                request.seed
+                request.seed,
+                extras::encode(request)
             ],
         )?;
         let row = self.db.last_insert_rowid();
@@ -109,10 +111,10 @@ impl SqliteQueue {
         let row = self
             .db
             .query_row(
-                "SELECT prompt, width, height, steps, seed FROM jobs WHERE id = ?1",
+                "SELECT prompt, width, height, steps, seed, extras FROM jobs WHERE id = ?1",
                 [key(id)?],
                 |row| {
-                    Ok(Request {
+                    let mut request = Request {
                         prompt: row.get(0)?,
                         width: row.get(1)?,
                         height: row.get(2)?,
@@ -120,7 +122,9 @@ impl SqliteQueue {
                         seed: row.get(4)?,
                         init: None,
                         loras: Vec::new(),
-                    })
+                    };
+                    extras::decode(row.get(5)?, &mut request);
+                    Ok(request)
                 },
             )
             .optional()?;
@@ -156,7 +160,7 @@ impl SqliteQueue {
 
 /// The query behind [`Job`], in the order [`job_row`] reads it.
 const JOB_COLUMNS: &str = "SELECT id, state, step, total, prompt, width, height, steps, seed,
-    finished - started FROM jobs";
+    finished - started, extras FROM jobs";
 
 /// A job as stored, before its state is understood.
 type JobRow = (i64, String, Option<u32>, Option<u32>, Request, Option<i64>);
@@ -166,7 +170,7 @@ type JobRow = (i64, String, Option<u32>, Option<u32>, Request, Option<i64>);
 /// # Complexity
 /// O(n) in the length of the prompt.
 fn job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
-    let request = Request {
+    let mut request = Request {
         prompt: row.get(4)?,
         width: row.get(5)?,
         height: row.get(6)?,
@@ -175,6 +179,7 @@ fn job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
         init: None,
         loras: Vec::new(),
     };
+    extras::decode(row.get(10)?, &mut request);
     Ok((
         row.get(0)?,
         row.get(1)?,
@@ -208,14 +213,18 @@ fn decode_job((row, name, step, total, request, millis): JobRow) -> Result<Job, 
 /// # Complexity
 /// O(1): SQLite adds a column without rewriting rows.
 fn upgrade(db: &Connection) -> Result<(), Error> {
-    for column in ["started", "finished"] {
+    for (column, kind) in [
+        ("started", "INTEGER"),
+        ("finished", "INTEGER"),
+        ("extras", "TEXT"),
+    ] {
         let present: bool = db.query_row(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('jobs') WHERE name = ?1)",
             [column],
             |row| row.get(0),
         )?;
         if !present {
-            db.execute_batch(&format!("ALTER TABLE jobs ADD COLUMN {column} INTEGER"))?;
+            db.execute_batch(&format!("ALTER TABLE jobs ADD COLUMN {column} {kind}"))?;
         }
     }
     Ok(())

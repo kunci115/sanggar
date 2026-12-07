@@ -17,6 +17,8 @@ pub fn z_image_turbo_args(models: &Path, port: u16) -> Vec<String> {
         &model("ae.safetensors"),
         "--flash-attn",
         "on",
+        "--lora-model-dir",
+        &model("loras"),
         "--listen-port",
         &port.to_string(),
     ]

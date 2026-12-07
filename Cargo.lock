@@ -447,6 +447,7 @@ dependencies = [
 name = "sanggar-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "sanggar-app",
  "sanggar-core",
  "sanggar-engine",
@@ -522,6 +523,7 @@ version = "0.1.0"
 dependencies = [
  "rusqlite",
  "sanggar-core",
+ "serde_json",
 ]
 
 [[package]]

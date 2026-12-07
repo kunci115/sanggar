@@ -58,6 +58,23 @@ impl Request {
         if !(1..=50).contains(&self.steps) {
             return Err("steps must be from 1 to 50");
         }
+        if self
+            .init
+            .as_ref()
+            .is_some_and(|i| !(1..=100).contains(&i.strength))
+        {
+            return Err("strength must be above 0 and at most 1");
+        }
+        if self.loras.len() > 8 {
+            return Err("at most 8 LoRAs");
+        }
+        let plain = |n: &str| n.ends_with(".safetensors") && !n.contains(['/', '\\']);
+        if !self.loras.iter().all(|lora| plain(&lora.name)) {
+            return Err("a LoRA is a .safetensors file name inside the LoRA folder");
+        }
+        if self.loras.iter().any(|l| !(-200..=200).contains(&l.weight)) {
+            return Err("LoRA weights go from -2 to 2");
+        }
         Ok(())
     }
 }
