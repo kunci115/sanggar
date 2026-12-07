@@ -84,6 +84,7 @@ fn generate(args: Args) -> Result<(), String> {
             args.port.to_string(),
         ],
         log: Some(args.out.join("engine.log")),
+        pid_file: Some(args.out.join("engine.pid")),
         startup_timeout: Duration::from_secs(120),
     };
     let base = format!("http://127.0.0.1:{}", args.port);

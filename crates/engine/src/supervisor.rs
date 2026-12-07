@@ -14,6 +14,8 @@ pub struct Launch {
     pub args: Vec<String>,
     /// File that receives stdout and stderr.
     pub log: Option<PathBuf>,
+    /// File remembering the engine's process id, to reap one left by a killed application.
+    pub pid_file: Option<PathBuf>,
     /// How long the engine may take to answer.
     pub startup_timeout: Duration,
 }
@@ -133,6 +135,7 @@ mod tests {
             program: "/bin/sleep".into(),
             args: vec!["30".into()],
             log: None,
+            pid_file: None,
             startup_timeout: Duration::from_millis(timeout_ms),
         })
     }
@@ -184,6 +187,7 @@ mod tests {
             program: "/usr/bin/false".into(),
             args: Vec::new(),
             log: None,
+            pid_file: None,
             startup_timeout: Duration::from_secs(5),
         });
         let error = supervisor.ensure_running(|| false).unwrap_err();
@@ -197,5 +201,57 @@ mod tests {
         let pid = supervisor.pid().unwrap();
         drop(supervisor);
         assert!(!alive(pid));
+    }
+
+    /// A supervisor of `sleep` that records its engine in `pid_file`.
+    fn recording(pid_file: &std::path::Path) -> Supervisor {
+        Supervisor::new(Launch {
+            program: "/bin/sleep".into(),
+            args: vec!["30".into()],
+            log: None,
+            pid_file: Some(pid_file.to_owned()),
+            startup_timeout: Duration::from_secs(1),
+        })
+    }
+
+    fn pid_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("sanggar-{name}-{}.pid", std::process::id()))
+    }
+
+    #[test]
+    fn reaps_an_engine_left_by_a_previous_run() {
+        let path = pid_path("stale");
+        let mut orphan = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        std::fs::write(&path, orphan.id().to_string()).unwrap();
+        let mut supervisor = recording(&path);
+        supervisor.ensure_running(|| true).unwrap();
+        assert!(!orphan.wait().unwrap().success());
+        let recorded = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(recorded, supervisor.pid().unwrap().to_string());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn spares_another_program_that_reuses_the_process_id() {
+        let path = pid_path("reused");
+        let mut bystander = Command::new("/usr/bin/tail")
+            .args(["-f", "/dev/null"])
+            .spawn()
+            .unwrap();
+        std::fs::write(&path, bystander.id().to_string()).unwrap();
+        recording(&path).ensure_running(|| true).unwrap();
+        assert!(bystander.try_wait().unwrap().is_none());
+        bystander.kill().unwrap();
+        bystander.wait().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn forgets_the_process_id_once_stopped() {
+        let path = pid_path("stopped");
+        let mut supervisor = recording(&path);
+        supervisor.ensure_running(|| true).unwrap();
+        supervisor.stop();
+        assert!(!path.exists());
     }
 }

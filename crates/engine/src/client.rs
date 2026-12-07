@@ -198,6 +198,7 @@ mod tests {
             program: "/usr/bin/false".into(),
             args: Vec::new(),
             log: None,
+            pid_file: None,
             startup_timeout: Duration::from_millis(100),
         };
         SdServer::new(base, Supervisor::new(launch))
