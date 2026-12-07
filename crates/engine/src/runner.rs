@@ -31,7 +31,7 @@ pub trait Backend {
     ///
     /// # Complexity
     /// O(n) in the size of the request.
-    fn submit(&mut self, request: &Request) -> Result<String, BackendError>;
+    fn submit(&mut self, request: &Request, frugal: bool) -> Result<String, BackendError>;
     /// Asks how a job is doing.
     ///
     /// # Complexity
@@ -125,7 +125,7 @@ fn attempt<Q: JobQueue>(
     backend: &mut impl Backend,
     host: &mut impl Host,
 ) -> Result<State, Stop<Q::Error>> {
-    let job = backend.submit(request).map_err(Stop::Engine)?;
+    let job = backend.submit(request, false).map_err(Stop::Engine)?;
     let mut missed = 0;
     let mut cancel_sent = false;
     loop {
@@ -198,6 +198,7 @@ mod tests {
         submits: usize,
         restarts: usize,
         cancels: usize,
+        frugal: Vec<bool>,
         reject: bool,
     }
 
@@ -209,7 +210,8 @@ mod tests {
             self.restarts += 1;
             Ok(())
         }
-        fn submit(&mut self, _: &Request) -> Result<String, BackendError> {
+        fn submit(&mut self, _: &Request, frugal: bool) -> Result<String, BackendError> {
+            self.frugal.push(frugal);
             self.submits += 1;
             if self.reject {
                 return Err(BackendError::Rejected("bad".into()));
@@ -313,6 +315,7 @@ mod tests {
         let mut engine = fake([step(3), lost(), lost(), lost(), step(1), done()]);
         assert_eq!(drive(&mut engine, &mut Recorder::default()), State::Done);
         assert_eq!((engine.submits, engine.restarts), (2, 1));
+        assert_eq!(engine.frugal, [false, true]);
     }
 
     #[test]

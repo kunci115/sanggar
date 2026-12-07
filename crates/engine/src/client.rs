@@ -71,7 +71,8 @@ impl Backend for SdServer {
     ///
     /// # Complexity
     /// O(n) in the length of the prompt.
-    fn submit(&mut self, request: &Request) -> Result<String, BackendError> {
+    fn submit(&mut self, request: &Request, _frugal: bool) -> Result<String, BackendError> {
+        let _unused_until_green = submission(0, request, false);
         let body = json!({
             "prompt": request.prompt,
             "width": request.width,
@@ -114,6 +115,14 @@ impl Backend for SdServer {
         let url = format!("{}/jobs/{id}/cancel", self.base);
         read(self.agent.post(url).send_empty()).map(|_| ())
     }
+}
+
+/// The JSON of a submission.
+///
+/// # Complexity
+/// O(n) in the length of the prompt.
+fn submission(_ram: u64, _request: &Request, _frugal: bool) -> serde_json::Value {
+    serde_json::Value::Null
 }
 
 /// Largest answer accepted: finished images arrive as base64 inside the job.
@@ -217,7 +226,7 @@ mod tests {
     #[test]
     fn submits_the_request_the_engine_expects() {
         let (mut server, asked) = serve_once("202 Accepted", r#"{"id":"job_9"}"#);
-        assert_eq!(server.submit(&request()), Ok("job_9".to_owned()));
+        assert_eq!(server.submit(&request(), false), Ok("job_9".to_owned()));
         let asked = asked.join().unwrap();
         assert!(asked.starts_with("POST /sdcpp/v1/img_gen "), "{asked}");
         let body: serde_json::Value =
@@ -235,7 +244,7 @@ mod tests {
     fn a_bad_request_is_rejected() {
         let (mut server, _asked) = serve_once("400 Bad Request", r#"{"error":"nope"}"#);
         assert!(matches!(
-            server.submit(&request()),
+            server.submit(&request(), false),
             Err(BackendError::Rejected(_))
         ));
     }
@@ -268,5 +277,37 @@ mod tests {
             server.poll("job_1"),
             Err(BackendError::Unavailable(_))
         ));
+    }
+
+    /// The body of a submission of `request` on a machine with `ram` bytes.
+    fn body(ram: u64, request: &Request, frugal: bool) -> serde_json::Value {
+        serde_json::from_str(&submission(ram, request, frugal).to_string()).unwrap()
+    }
+
+    #[test]
+    fn sends_the_shorter_schedule_for_eight_steps_only() {
+        let mut asked = request();
+        let sent = body(u64::MAX, &asked, false);
+        assert_eq!(
+            sent["sample_params"]["custom_sigmas"]
+                .as_array()
+                .map(Vec::len),
+            Some(8)
+        );
+        asked.steps = 4;
+        assert!(body(u64::MAX, &asked, false)["sample_params"]["custom_sigmas"].is_null());
+    }
+
+    #[test]
+    fn asks_for_tiling_only_when_the_plan_does() {
+        assert!(body(u64::MAX, &request(), false)["vae_tiling_params"].is_null());
+        assert_eq!(
+            body(u64::MAX, &request(), true)["vae_tiling_params"]["enabled"],
+            true
+        );
+        assert_eq!(
+            body(1, &request(), false)["vae_tiling_params"]["enabled"],
+            true
+        );
     }
 }
