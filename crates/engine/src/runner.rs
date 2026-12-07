@@ -297,6 +297,8 @@ mod tests {
             height: 8,
             steps: 8,
             seed: 1,
+            init: None,
+            loras: Vec::new(),
         };
         let state = run(&mut queue, id, &request, fake, host).unwrap();
         assert_eq!(queue.state(id), Some(state));

@@ -78,4 +78,10 @@ mod tests {
             assert_eq!(z_image_turbo_sigmas(steps), None);
         }
     }
+
+    #[test]
+    fn points_the_engine_at_the_lora_folder() {
+        let args = z_image_turbo_args(Path::new("/m"), 9);
+        assert!(args.join(" ").contains("--lora-model-dir /m/loras"));
+    }
 }

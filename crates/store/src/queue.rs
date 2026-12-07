@@ -118,6 +118,8 @@ impl SqliteQueue {
                         height: row.get(2)?,
                         steps: row.get(3)?,
                         seed: row.get(4)?,
+                        init: None,
+                        loras: Vec::new(),
                     })
                 },
             )
@@ -170,6 +172,8 @@ fn job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
         height: row.get(6)?,
         steps: row.get(7)?,
         seed: row.get(8)?,
+        init: None,
+        loras: Vec::new(),
     };
     Ok((
         row.get(0)?,
@@ -379,6 +383,8 @@ fn write_state(db: &Connection, id: JobId, phase: u8, state: State) -> Result<()
 mod tests {
     use std::path::PathBuf;
 
+    use sanggar_core::job::{Init, Lora};
+
     use super::*;
 
     /// A database file removed when the test ends.
@@ -411,6 +417,8 @@ mod tests {
             height: 256,
             steps: 8,
             seed: -3,
+            init: None,
+            loras: Vec::new(),
         }
     }
 
@@ -547,5 +555,28 @@ mod tests {
         queue.advance(id, State::Done).unwrap();
         let seconds = queue.job(id).unwrap().unwrap().seconds.unwrap();
         assert!(seconds < 0.06, "{seconds}");
+    }
+
+    #[test]
+    fn remembers_edits_and_adapters() {
+        let db = Scratch::new("extras");
+        let mut queue = db.open();
+        let mut asked = request("a");
+        asked.init = Some(Init {
+            image: "/in put.png".into(),
+            mask: Some("/m.png".into()),
+            strength: 40,
+        });
+        asked.loras = vec![Lora {
+            name: "s.safetensors".into(),
+            weight: -50,
+        }];
+        let id = queue.submit(&asked).unwrap();
+        for read in [
+            queue.request(id).unwrap().unwrap(),
+            queue.job(id).unwrap().unwrap().request,
+        ] {
+            assert_eq!((&read.init, &read.loras), (&asked.init, &asked.loras));
+        }
     }
 }

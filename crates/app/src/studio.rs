@@ -506,6 +506,8 @@ mod tests {
             height: 512,
             steps: 8,
             seed: 7,
+            init: None,
+            loras: Vec::new(),
         }
     }
 

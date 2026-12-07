@@ -234,6 +234,8 @@ mod tests {
             height: 256,
             steps: 8,
             seed: 7,
+            init: None,
+            loras: Vec::new(),
         }
     }
 
@@ -323,5 +325,32 @@ mod tests {
             body(1, &request(), false)["vae_tiling_params"]["enabled"],
             true
         );
+    }
+
+    #[test]
+    fn sends_the_input_images_and_adapters() {
+        let dir = std::env::temp_dir().join(format!("sanggar-inputs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("i.png"), b"abc").unwrap();
+        std::fs::write(dir.join("m.png"), b"xyz").unwrap();
+        let mut asked = request();
+        asked.init = Some(sanggar_core::job::Init {
+            image: dir.join("i.png").display().to_string(),
+            mask: Some(dir.join("m.png").display().to_string()),
+            strength: 30,
+        });
+        asked.loras = vec![sanggar_core::job::Lora {
+            name: "s.safetensors".into(),
+            weight: 80,
+        }];
+        let sent = body(u64::MAX, &asked, false);
+        assert_eq!(sent["init_image"], "YWJj");
+        assert_eq!(sent["mask_image"], "eHl6");
+        assert_eq!(sent["strength"], 0.3);
+        assert_eq!(sent["lora"][0]["path"], "s.safetensors");
+        assert_eq!(sent["lora"][0]["multiplier"], 0.8);
+        // The shorter schedule was measured for new images only.
+        assert!(sent["sample_params"]["custom_sigmas"].is_null());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

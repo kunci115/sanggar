@@ -145,6 +145,8 @@ fn parse(body: &[u8]) -> Result<Request, String> {
         height: size("height", 1024)?,
         steps: size("steps", 8)?,
         seed: value.get("seed").and_then(Value::as_i64).unwrap_or(random),
+        init: None,
+        loras: Vec::new(),
     })
 }
 
@@ -459,5 +461,45 @@ mod tests {
         let (status, estimate) =
             server.call("POST", "/api/estimate", &json!({"prompt":"a"}).to_string());
         assert_eq!((status, estimate["seconds"].is_null()), (200, true));
+    }
+
+    #[test]
+    fn edits_the_image_of_an_earlier_job() {
+        let server = Server::new("edit");
+        let (_, made) = server.call(
+            "POST",
+            "/api/jobs",
+            r#"{"prompt":"a","width":512,"height":768}"#,
+        );
+        let first = made["id"].as_u64().unwrap();
+        let started = Instant::now();
+        while server.call("GET", &format!("/api/jobs/{first}"), "").1["state"] != "done" {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let body = json!({"prompt":"b","init_job":first,"strength":0.3}).to_string();
+        let (status, made) = server.call("POST", "/api/jobs", &body);
+        assert_eq!(status, 201, "{made}");
+        let (_, job) = server.call("GET", &format!("/api/jobs/{}", made["id"]), "");
+        // The size follows the source unless asked otherwise.
+        assert_eq!((&job["width"], &job["height"]), (&json!(512), &json!(768)));
+        assert_eq!(job["strength"], 0.3);
+        let body = json!({"prompt":"b","init_job":999}).to_string();
+        assert_eq!(server.call("POST", "/api/jobs", &body).0, 400);
+    }
+
+    #[test]
+    fn accepts_an_uploaded_image_and_lists_loras() {
+        let server = Server::new("upload");
+        let body = json!({"prompt":"b","init_image":"iVBORw0KGgo=","width":512,"height":512});
+        assert_eq!(server.call("POST", "/api/jobs", &body.to_string()).0, 201);
+        for bad in ["not base64!", "aGVsbG8="] {
+            let body = json!({"prompt":"b","init_image":bad}).to_string();
+            assert_eq!(server.call("POST", "/api/jobs", &body).0, 400, "{bad}");
+        }
+        std::fs::write(server.dir.join("loras/z.safetensors"), b"").unwrap();
+        std::fs::write(server.dir.join("loras/notes.txt"), b"").unwrap();
+        let (status, answer) = server.call("GET", "/api/loras", "");
+        assert_eq!((status, &answer["loras"]), (200, &json!(["z.safetensors"])));
     }
 }

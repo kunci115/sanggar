@@ -1,5 +1,25 @@
 //! The life of one generation job.
 
+/// An image to start from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Init {
+    /// Path of the image.
+    pub image: String,
+    /// Path of a mask: white areas are redrawn.
+    pub mask: Option<String>,
+    /// How far to depart from the image, in percent.
+    pub strength: u8,
+}
+
+/// A style or subject adapter applied to the model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lora {
+    /// File name inside the LoRA folder.
+    pub name: String,
+    /// Weight in percent; 100 applies it as trained.
+    pub weight: i16,
+}
+
 /// One image to generate.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -13,6 +33,10 @@ pub struct Request {
     pub steps: u32,
     /// Noise seed.
     pub seed: i64,
+    /// Image to edit instead of starting from noise.
+    pub init: Option<Init>,
+    /// Adapters to apply.
+    pub loras: Vec<Lora>,
 }
 
 impl Request {
@@ -246,6 +270,8 @@ mod tests {
             height,
             steps,
             seed: 1,
+            init: None,
+            loras: Vec::new(),
         }
     }
 
@@ -273,6 +299,48 @@ mod tests {
                 request.width,
                 request.height
             );
+        }
+    }
+
+    fn edited(strength: u8) -> Request {
+        let mut request = asked("a", 512, 512, 8);
+        request.init = Some(Init {
+            image: "/i.png".into(),
+            mask: None,
+            strength,
+        });
+        request
+    }
+
+    fn adapted(name: &str, weight: i16, count: usize) -> Request {
+        let mut request = asked("a", 512, 512, 8);
+        let lora = Lora {
+            name: name.into(),
+            weight,
+        };
+        request.loras = vec![lora; count];
+        request
+    }
+
+    #[test]
+    fn limits_how_far_an_edit_goes() {
+        assert_eq!(edited(1).check(), Ok(()));
+        assert_eq!(edited(100).check(), Ok(()));
+        assert!(edited(0).check().is_err());
+        assert!(edited(101).check().is_err());
+    }
+
+    #[test]
+    fn accepts_only_adapters_from_the_lora_folder() {
+        assert_eq!(adapted("style.safetensors", 80, 2).check(), Ok(()));
+        for request in [
+            adapted("../x.safetensors", 100, 1),
+            adapted("a/b.safetensors", 100, 1),
+            adapted("x.ckpt", 100, 1),
+            adapted("x.safetensors", 201, 1),
+            adapted("x.safetensors", 100, 9),
+        ] {
+            assert!(request.check().is_err(), "{:?}", request.loras.first());
         }
     }
 }

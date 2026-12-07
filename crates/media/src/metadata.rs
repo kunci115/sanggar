@@ -61,6 +61,8 @@ pub fn read(png: &[u8]) -> Option<Request> {
         height: number("height")?,
         steps: number("steps")?,
         seed: value.get("seed")?.as_i64()?,
+        init: None,
+        loras: Vec::new(),
     })
 }
 
@@ -131,6 +133,8 @@ mod tests {
             height: 512,
             steps: 8,
             seed: -9,
+            init: None,
+            loras: Vec::new(),
         }
     }
 
@@ -173,5 +177,16 @@ mod tests {
         for length in 0..stored.len() {
             let _ = read(&stored[..length]);
         }
+    }
+
+    #[test]
+    fn remembers_adapters() {
+        let mut asked = request();
+        asked.loras = vec![sanggar_core::job::Lora {
+            name: "s.safetensors".into(),
+            weight: 75,
+        }];
+        let back = read(&embed(&png(), &asked).unwrap()).unwrap();
+        assert_eq!(back.loras, asked.loras);
     }
 }

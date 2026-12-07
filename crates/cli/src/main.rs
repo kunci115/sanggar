@@ -115,6 +115,8 @@ fn generate(args: Args) -> Result<(), String> {
             height: args.size,
             steps: 8,
             seed,
+            init: None,
+            loras: Vec::new(),
         };
         queue.submit(&request).map_err(text)?;
     }
