@@ -288,6 +288,10 @@ impl JobQueue for SqliteQueue {
             RUNNING
         };
         write_state(&tx, id, phase, next)?;
+        // The clock of a job starts again once its model has arrived.
+        if from == State::Downloading && !next.is_terminal() {
+            stamp(&tx, id, "started")?;
+        }
         if next.is_terminal() {
             stamp(&tx, id, "finished")?;
         }
