@@ -100,6 +100,7 @@ pub fn run<Q: JobQueue>(
     backend: &mut impl Backend,
     host: &mut impl Host,
 ) -> Result<State, Q::Error> {
+    backend.prepare(request);
     let mut retried = false;
     loop {
         let started = match backend.ensure_running() {

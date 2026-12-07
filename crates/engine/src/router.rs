@@ -11,6 +11,7 @@ pub struct Router<B> {
     pub still: B,
     /// Engine for videos.
     pub video: B,
+    moving: Option<bool>,
 }
 
 impl<B: Backend> Router<B> {
@@ -19,17 +20,58 @@ impl<B: Backend> Router<B> {
     /// # Complexity
     /// O(1).
     pub fn new(still: B, video: B) -> Self {
-        Self { still, video }
+        Self {
+            still,
+            video,
+            moving: None,
+        }
+    }
+
+    /// The engine of the job at hand.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn chosen(&mut self) -> &mut B {
+        if self.moving == Some(true) {
+            &mut self.video
+        } else {
+            &mut self.still
+        }
     }
 }
 
 impl<B: Backend> Backend for Router<B> {
+    /// Switches engines, freeing the other one first.
+    ///
+    /// # Complexity
+    /// O(1) calls.
+    fn prepare(&mut self, request: &Request) {
+        let moving = request.frames > 1;
+        if self.moving != Some(moving) {
+            if moving {
+                self.still.release();
+            } else {
+                self.video.release();
+            }
+            self.moving = Some(moving);
+        }
+    }
+
+    /// Frees both engines.
+    ///
+    /// # Complexity
+    /// O(1) calls.
+    fn release(&mut self) {
+        self.still.release();
+        self.video.release();
+    }
+
     /// Starts the chosen engine.
     ///
     /// # Complexity
     /// O(1) calls.
     fn ensure_running(&mut self) -> Result<(), BackendError> {
-        self.still.ensure_running()
+        self.chosen().ensure_running()
     }
 
     /// Restarts the chosen engine.
@@ -37,7 +79,7 @@ impl<B: Backend> Backend for Router<B> {
     /// # Complexity
     /// O(1) calls.
     fn restart(&mut self) -> Result<(), BackendError> {
-        self.still.restart()
+        self.chosen().restart()
     }
 
     /// Submits to the chosen engine.
@@ -45,7 +87,7 @@ impl<B: Backend> Backend for Router<B> {
     /// # Complexity
     /// O(n) in the size of the request.
     fn submit(&mut self, request: &Request, frugal: bool) -> Result<String, BackendError> {
-        self.still.submit(request, frugal)
+        self.chosen().submit(request, frugal)
     }
 
     /// Polls the chosen engine.
@@ -53,7 +95,7 @@ impl<B: Backend> Backend for Router<B> {
     /// # Complexity
     /// O(n) in the size of the answer.
     fn poll(&mut self, id: &str) -> Result<Report, BackendError> {
-        self.still.poll(id)
+        self.chosen().poll(id)
     }
 
     /// Cancels on the chosen engine.
@@ -61,7 +103,7 @@ impl<B: Backend> Backend for Router<B> {
     /// # Complexity
     /// O(1) calls.
     fn cancel(&mut self, id: &str) -> Result<(), BackendError> {
-        self.still.cancel(id)
+        self.chosen().cancel(id)
     }
 }
 

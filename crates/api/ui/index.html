@@ -22,6 +22,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff;fo
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;margin-top:20px}
 article{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
 .frame{aspect-ratio:1;display:grid;place-items:center;background:var(--bg);padding:12px;text-align:center}
+.frame video{margin:-12px}
 .frame img{width:100%;height:100%;object-fit:contain;margin:-12px}
 .meta{padding:10px 12px;display:grid;gap:6px}
 .prompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -45,6 +46,12 @@ progress{width:80%;accent-color:var(--accent)}
     <label id="loraRow" hidden>LoRA <select id="lora"></select> <input id="weight" type="number" step="0.1" min="-2" max="2" value="1" aria-label="Bobot LoRA" style="width:5em"></label>
   </div>
   <div class="row">
+    <label>Jenis
+      <select id="kind">
+        <option value="image">Gambar</option>
+        <option value="video">Video draf 3 detik (sekitar 5 menit)</option>
+      </select>
+    </label>
     <label>Ukuran
       <select id="size">
         <option value="512x512">512 × 512 (cepat)</option>
@@ -87,6 +94,9 @@ function asked() {
   const seed = $("seed").value;
   const request = { prompt: $("prompt").value, width, height, seed: seed === "" ? null : Number(seed) };
   if (source) Object.assign(request, source, { strength: Number($("strength").value) });
+  if ($("kind").value === "video") {
+    return { prompt: request.prompt, seed: request.seed, width: 832, height: 480, frames: 49 };
+  }
   if ($("lora").value) request.loras = [{ name: $("lora").value, weight: Number($("weight").value) }];
   return request;
 }
@@ -134,7 +144,13 @@ function render(job) {
   fresh.dataset.key = key;
   const frame = element("div", undefined, "frame");
   const active = !["done", "cancelled"].includes(job.state) && !job.state.startsWith("failed");
-  if (job.image_path) {
+  if (job.image_path && job.frames > 1) {
+    const video = element("video");
+    video.src = `/api/jobs/${job.id}/image?token=${encodeURIComponent(token)}`;
+    video.controls = video.loop = video.muted = video.autoplay = true;
+    video.style.width = "100%";
+    frame.append(video);
+  } else if (job.image_path) {
     const image = element("img");
     image.src = `/api/jobs/${job.id}/image?token=${encodeURIComponent(token)}`;
     image.alt = job.prompt;
@@ -164,13 +180,15 @@ function render(job) {
   reuse.type = "button";
   reuse.onclick = () => {
     $("prompt").value = job.prompt;
-    size(`${job.width}x${job.height}`);
+    $("kind").value = job.frames > 1 ? "video" : "image";
+    kind();
+    if (job.frames === 1) size(`${job.width}x${job.height}`);
     $("seed").value = job.seed;
     $("prompt").focus();
     estimate();
   };
   actions.append(reuse);
-  if (job.image_path) {
+  if (job.image_path && job.frames === 1) {
     const change = element("button", "Ubah");
     change.type = "button";
     change.onclick = () => {
@@ -238,6 +256,12 @@ function estimate() {
   }, 200);
 }
 
+function kind() {
+  const video = $("kind").value === "video";
+  $("size").disabled = $("file").disabled = $("lora").disabled = video;
+  if (video) edit(null);
+}
+$("kind").onchange = () => { kind(); estimate(); };
 $("size").onchange = estimate;
 $("strength").oninput = () => ($("strengthValue").textContent = $("strength").value);
 $("drop").onclick = () => edit(null);

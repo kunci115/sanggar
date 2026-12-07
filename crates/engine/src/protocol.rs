@@ -66,7 +66,10 @@ struct Progress {
 
 #[derive(Deserialize)]
 struct Output {
+    #[serde(default)]
     images: Vec<Image>,
+    /// A video arrives as one file instead of images.
+    b64_json: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -97,13 +100,20 @@ fn state_of(progress: Progress) -> Option<State> {
 /// # Complexity
 /// O(n) in the total encoded length.
 fn decode(output: Option<Output>) -> Result<Vec<Vec<u8>>, String> {
-    let images = output.map(|output| output.images).unwrap_or_default();
-    if images.is_empty() {
+    let encoded: Vec<String> = match output {
+        Some(Output {
+            b64_json: Some(video),
+            ..
+        }) => vec![video],
+        Some(output) => output.images.into_iter().map(|i| i.b64_json).collect(),
+        None => Vec::new(),
+    };
+    if encoded.is_empty() {
         return Err("completed without images".to_owned());
     }
-    images
+    encoded
         .iter()
-        .map(|image| STANDARD.decode(&image.b64_json).map_err(|e| e.to_string()))
+        .map(|text| STANDARD.decode(text).map_err(|e| e.to_string()))
         .collect()
 }
 

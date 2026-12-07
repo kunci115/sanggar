@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 /// # Complexity
 /// O(l) for l adapters.
 pub fn encode(request: &Request) -> Option<String> {
-    if request.init.is_none() && request.loras.is_empty() {
+    if request.init.is_none() && request.loras.is_empty() && request.frames == 1 {
         return None;
     }
     let init = request
@@ -20,7 +20,7 @@ pub fn encode(request: &Request) -> Option<String> {
         .iter()
         .map(|l| json!([l.name, l.weight]))
         .collect();
-    Some(json!({ "init": init, "loras": loras }).to_string())
+    Some(json!({ "init": init, "loras": loras, "frames": request.frames }).to_string())
 }
 
 /// Fills in `request` from the column value.
@@ -31,6 +31,11 @@ pub fn decode(column: Option<String>, request: &mut Request) {
     let Some(value) = column.and_then(|text| serde_json::from_str::<Value>(&text).ok()) else {
         return;
     };
+    request.frames = value
+        .get("frames")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(1);
     request.init = value.get("init").and_then(|init| {
         Some(Init {
             image: init.get("image")?.as_str()?.to_owned(),

@@ -10,7 +10,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::governor::plan;
-use crate::profile::z_image_turbo_sigmas;
+use crate::profile::{WAN_SPEED_LORA, z_image_turbo_sigmas};
 use crate::protocol::{Report, parse_job_id, parse_report};
 use crate::runner::{Backend, BackendError, Request};
 use crate::supervisor::Supervisor;
@@ -74,6 +74,14 @@ impl Backend for SdServer {
         self.ensure_running()
     }
 
+    /// Stops the engine process.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn release(&mut self) {
+        self.supervisor.stop();
+    }
+
     /// Posts to `img_gen`.
     ///
     /// # Complexity
@@ -116,8 +124,40 @@ impl Backend for SdServer {
 ///
 /// # Complexity
 /// O(1).
-fn route(_request: &Request) -> &'static str {
-    "img_gen"
+fn route(request: &Request) -> &'static str {
+    if request.frames > 1 {
+        "vid_gen"
+    } else {
+        "img_gen"
+    }
+}
+
+/// Frame rate the video model was trained at.
+const FPS: u32 = 16;
+
+/// The JSON of a draft video: four steps with the speed adapter, decoded in tiles.
+///
+/// # Complexity
+/// O(n) in the length of the prompt.
+fn video(request: &Request) -> serde_json::Value {
+    json!({
+        "prompt": request.prompt,
+        "width": request.width,
+        "height": request.height,
+        "seed": request.seed,
+        "video_frames": request.frames,
+        "fps": FPS,
+        "output_format": "webm",
+        "sample_params": {
+            "sample_steps": request.steps,
+            "sample_method": "euler",
+            "flow_shift": 5.0,
+            "guidance": { "txt_cfg": 1.0 },
+        },
+        "lora": [{ "path": WAN_SPEED_LORA, "multiplier": 1.0 }],
+        // Decoding the whole clip at once runs out of memory on 16 GB.
+        "vae_tiling_params": { "enabled": true, "temporal_tiling": true },
+    })
 }
 
 /// The JSON of a submission on a machine with `total_ram` bytes.
@@ -129,6 +169,9 @@ fn submission(
     request: &Request,
     frugal: bool,
 ) -> Result<serde_json::Value, String> {
+    if request.frames > 1 {
+        return Ok(video(request));
+    }
     let mut body = json!({
         "prompt": request.prompt,
         "width": request.width,

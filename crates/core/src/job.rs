@@ -53,6 +53,18 @@ impl Request {
         if self.prompt.chars().count() > 4000 {
             return Err("the prompt is longer than 4000 characters");
         }
+        if self.frames != 1 {
+            // What the video model was measured and trained for.
+            if !(9..=81).contains(&self.frames) || self.frames % 4 != 1 {
+                return Err("a video has 9 to 81 frames, one more than a multiple of 4");
+            }
+            if u64::from(self.width) * u64::from(self.height) > 832 * 480 {
+                return Err("videos are limited to 832x480");
+            }
+            if self.init.is_some() || !self.loras.is_empty() {
+                return Err("videos take a prompt only");
+            }
+        }
         let side = |n: u32| (64..=2048).contains(&n) && n.is_multiple_of(16);
         if !side(self.width) || !side(self.height) {
             return Err("width and height must be multiples of 16 from 64 to 2048");

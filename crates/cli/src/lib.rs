@@ -9,10 +9,11 @@ use std::time::Duration;
 
 use sanggar_api::server::listen;
 use sanggar_app::layout::Layout;
-use sanggar_app::studio::Studio;
+use sanggar_app::studio::{Catalog, Studio};
 use sanggar_app::system::total_ram;
 use sanggar_engine::client::SdServer;
-use sanggar_engine::profile::z_image_turbo_args;
+use sanggar_engine::profile::{wan_draft_args, z_image_turbo_args};
+use sanggar_engine::router::Router;
 use sanggar_engine::supervisor::{Launch, Supervisor};
 use sanggar_models::manifest;
 
@@ -57,24 +58,37 @@ pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<Launche
     ];
     let program = find_engine(candidates.into_iter().flatten())
         .ok_or("sd-server not found; pass --engine or set SANGGAR_ENGINE")?;
-    // The engine only needs a port nobody else is using right now.
-    let engine_port = TcpListener::bind("127.0.0.1:0")
-        .and_then(|socket| socket.local_addr())
-        .map_err(|e| e.to_string())?
-        .port();
-    let launch = Launch {
-        program,
-        args: z_image_turbo_args(&layout.models(), engine_port),
-        log: Some(home.join("engine.log")),
-        pid_file: Some(home.join("engine.pid")),
-        startup_timeout: Duration::from_secs(120),
-    };
     let ram = total_ram().ok_or("cannot read the amount of memory")?;
-    let base = format!("http://127.0.0.1:{engine_port}");
-    let backend = SdServer::new(&base, Supervisor::new(launch), ram);
+    let video = manifest::parse(manifest::WAN_DRAFT_VIDEO)?;
+    let video_models = layout.models().join(&video.id);
+    // Both engines record their process in one file: only one of them ever runs, and either
+    // can then end what a killed application left behind.
+    let engine_at = |args: &dyn Fn(u16) -> Vec<String>| -> Result<SdServer, String> {
+        // A port nobody else is using right now.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .and_then(|socket| socket.local_addr())
+            .map_err(|e| e.to_string())?
+            .port();
+        let launch = Launch {
+            program: program.clone(),
+            args: args(port),
+            log: Some(home.join("engine.log")),
+            pid_file: Some(home.join("engine.pid")),
+            startup_timeout: Duration::from_secs(120),
+        };
+        let base = format!("http://127.0.0.1:{port}");
+        Ok(SdServer::new(&base, Supervisor::new(launch), ram))
+    };
+    let backend = Router::new(
+        engine_at(&|port| z_image_turbo_args(&layout.models(), port))?,
+        engine_at(&|port| wan_draft_args(&video_models, port))?,
+    );
     std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
-    let manifest = manifest::parse(manifest::Z_IMAGE_TURBO)?;
-    let studio = Studio::start(layout, manifest, backend, Duration::from_millis(500))
+    let catalog = Catalog {
+        still: manifest::parse(manifest::Z_IMAGE_TURBO)?,
+        video: Some(video),
+    };
+    let studio = Studio::start(layout, catalog, backend, Duration::from_millis(500))
         .map_err(|error| format!("{error:?}"))?;
     let studio = Arc::new(studio);
     let listening = listen(Arc::clone(&studio), port, &home.join("api.json"))?;

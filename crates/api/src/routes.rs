@@ -105,13 +105,20 @@ fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str]) -> Outgoing {
             Ok(None) => refusal(404, "no such job"),
             Err(error) => failure(&error),
         },
-        ("GET", ["image"]) => match studio.image(id).map(std::fs::read) {
-            Some(Ok(body)) => Outgoing {
-                status: 200,
-                content_type: "image/png",
-                body,
+        ("GET", ["image"]) => match studio.image(id) {
+            Some(path) => match std::fs::read(&path) {
+                Ok(body) => Outgoing {
+                    status: 200,
+                    content_type: if path.extension().is_some_and(|e| e == "webm") {
+                        "video/webm"
+                    } else {
+                        "image/png"
+                    },
+                    body,
+                },
+                Err(_) => refusal(404, "no image"),
             },
-            _ => refusal(404, "no image"),
+            None => refusal(404, "no image"),
         },
         ("POST", ["cancel"]) => match studio.cancel(id) {
             Ok(()) => reply(200, &json!({})),
@@ -138,10 +145,19 @@ fn parse(studio: &Studio, body: &[u8]) -> Result<Request, String> {
             .and_then(|n| u32::try_from(n).ok())
             .ok_or(format!("`{key}` must be a positive number")),
     };
+    let frames = match value.get("frames").and_then(Value::as_u64) {
+        None => 1,
+        Some(n) => u32::try_from(n).map_err(|_| "`frames` is too large")?,
+    };
+    let (still_width, still_height, default_steps) = if frames > 1 {
+        (832, 480, 4)
+    } else {
+        (1024, 1024, 8)
+    };
     let source = source(studio, &value)?;
     let (init, default_width, default_height) = match source {
         Some((init, width, height)) => (Some(init), width, height),
-        None => (None, 1024, 1024),
+        None => (None, still_width, still_height),
     };
     let loras = value
         .get("loras")
@@ -165,11 +181,11 @@ fn parse(studio: &Studio, body: &[u8]) -> Result<Request, String> {
         prompt: prompt.to_owned(),
         width: size("width", default_width)?,
         height: size("height", default_height)?,
-        steps: size("steps", 8)?,
+        steps: size("steps", default_steps)?,
         seed: value.get("seed").and_then(Value::as_i64).unwrap_or(random),
         init,
         loras,
-        frames: 1,
+        frames,
     })
 }
 
@@ -291,6 +307,7 @@ fn describe(studio: &Studio, job: &Job) -> Value {
         "height": job.request.height,
         "steps": job.request.steps,
         "seed": job.request.seed,
+        "frames": job.request.frames,
         "seconds": job.seconds,
         "strength": job.request.init.as_ref().map(|i| f64::from(i.strength) / 100.0),
         "loras": job.request.loras.iter()

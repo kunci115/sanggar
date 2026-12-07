@@ -42,6 +42,24 @@ pub struct Download {
     pub total: u64,
 }
 
+/// The models behind each kind of job.
+pub struct Catalog {
+    /// Stills; its files live in the model folder.
+    pub still: Manifest,
+    /// Videos; its files live in a folder named after it.
+    pub video: Option<Manifest>,
+}
+
+impl From<Manifest> for Catalog {
+    /// Stills only.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn from(still: Manifest) -> Self {
+        Self { still, video: None }
+    }
+}
+
 /// A running studio. Dropping it stops the engine and leaves unfinished work for next time.
 pub struct Studio {
     layout: Layout,
@@ -97,7 +115,7 @@ impl Studio {
     /// O(log n) in the number of jobs ever stored.
     pub fn start(
         layout: Layout,
-        manifest: Manifest,
+        catalog: impl Into<Catalog>,
         backend: impl Backend + Send + 'static,
         poll_every: Duration,
     ) -> Result<Self, Error> {
@@ -112,7 +130,7 @@ impl Studio {
         let shared = Arc::new(Shared::default());
         let worker = Worker {
             layout: layout.clone(),
-            manifest,
+            catalog: catalog.into(),
             queue: SqliteQueue::open(&layout.database()).map_err(database)?,
             shared: Arc::clone(&shared),
             poll_every,
@@ -200,7 +218,10 @@ impl Studio {
     /// # Complexity
     /// O(1).
     pub fn image(&self, id: JobId) -> Option<PathBuf> {
-        Some(image_path(&self.layout, id)).filter(|path| path.is_file())
+        [1, 2]
+            .map(|frames| output_path(&self.layout, id, frames))
+            .into_iter()
+            .find(|path| path.is_file())
     }
 
     /// Keeps an uploaded PNG or JPEG and returns where.
@@ -243,12 +264,13 @@ impl Studio {
     /// # Complexity
     /// O(k log k) for the k jobs considered.
     pub fn estimate(&self, request: &Request) -> Option<f64> {
-        let pixels = |r: &Request| u64::from(r.width) * u64::from(r.height);
+        let pixels = |r: &Request| u64::from(r.width) * u64::from(r.height) * u64::from(r.frames);
         let history: Vec<Sample> = self
             .jobs(HISTORY)
             .ok()?
             .iter()
             .filter(|job| job.state == State::Done)
+            .filter(|job| (job.request.frames > 1) == (request.frames > 1))
             .filter_map(|job| {
                 Some(Sample {
                     pixels: pixels(&job.request),
@@ -277,12 +299,17 @@ impl Studio {
     }
 }
 
-/// Where the image of a job is kept.
+/// Where the result of a job with this many frames is kept.
 ///
 /// # Complexity
 /// O(n) in the length of the path.
-fn image_path(layout: &Layout, id: JobId) -> PathBuf {
-    layout.outputs().join(format!("image-{}.png", id.get()))
+fn output_path(layout: &Layout, id: JobId, frames: u32) -> PathBuf {
+    let name = if frames > 1 {
+        format!("video-{}.webm", id.get())
+    } else {
+        format!("image-{}.png", id.get())
+    };
+    layout.outputs().join(name)
 }
 
 /// A file system failure.
@@ -304,7 +331,7 @@ fn database(error: sanggar_store::queue::Error) -> Error {
 /// The background thread: one job after another.
 struct Worker {
     layout: Layout,
-    manifest: Manifest,
+    catalog: Catalog,
     queue: SqliteQueue,
     shared: Arc<Shared>,
     poll_every: Duration,
@@ -365,11 +392,11 @@ impl Worker {
         let Some(request) = self.queue.request(id)? else {
             return Ok(());
         };
-        if !self.fetch_models(id)? {
+        if !self.fetch_models(id, request.frames)? {
             return Ok(());
         }
         let mut host = Session {
-            path: image_path(&self.layout, id),
+            path: output_path(&self.layout, id, request.frames),
             request: request.clone(),
             shared: &self.shared,
             poll_every: self.poll_every,
@@ -382,13 +409,25 @@ impl Worker {
     ///
     /// # Complexity
     /// O(b) in the bytes downloaded.
-    fn fetch_models(&mut self, id: JobId) -> Result<bool, sanggar_store::queue::Error> {
-        let dir = self.layout.models();
-        let missing = self.manifest.missing(&dir);
+    fn fetch_models(
+        &mut self,
+        id: JobId,
+        frames: u32,
+    ) -> Result<bool, sanggar_store::queue::Error> {
+        let models = self.layout.models();
+        let (manifest, dir) = match &self.catalog.video {
+            Some(video) if frames > 1 => (video, models.join(&video.id)),
+            _ => (&self.catalog.still, models),
+        };
+        let missing = manifest.missing(&dir);
         if missing.is_empty() {
             return Ok(true);
         }
         self.queue.advance(id, State::Downloading)?;
+        if std::fs::create_dir_all(&dir).is_err() {
+            self.queue.advance(id, State::Failed(Failure::Storage))?;
+            return Ok(false);
+        }
         let shared = &self.shared;
         let outcome = missing.into_iter().try_for_each(|file| {
             fetch(file, &dir, &mut |have| {
@@ -440,7 +479,12 @@ impl Host for Session<'_> {
     /// O(n) in the image size.
     fn save(&mut self, images: &[Vec<u8>]) -> Result<(), String> {
         let image = images.first().ok_or("the engine returned no image")?;
-        let tagged = embed(image, &self.request)?;
+        // A video is kept as the engine made it; only PNGs carry their settings.
+        let tagged = if self.request.frames > 1 {
+            image.clone()
+        } else {
+            embed(image, &self.request)?
+        };
         write_atomically(&self.path, &tagged).map_err(|e| e.to_string())
     }
 

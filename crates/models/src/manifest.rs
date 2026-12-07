@@ -32,6 +32,9 @@ pub struct Manifest {
 /// The manifest shipped with the application.
 pub const Z_IMAGE_TURBO: &str = include_str!("../manifests/z-image-turbo.toml");
 
+/// Draft video, downloaded into its own folder when first asked for.
+pub const WAN_DRAFT_VIDEO: &str = include_str!("../manifests/wan21-draft-video.toml");
+
 /// Parses and checks a manifest.
 ///
 /// # Complexity
@@ -106,6 +109,12 @@ mod tests {
         for hash in ["abc", &HASH.to_uppercase(), &"g".repeat(64)] {
             assert!(parse(&with("a", hash)).is_err(), "{hash}");
         }
+    }
+
+    #[test]
+    fn the_video_manifest_is_valid() {
+        let manifest = parse(WAN_DRAFT_VIDEO).unwrap();
+        assert_eq!(manifest.files.len(), 4);
     }
 
     #[test]

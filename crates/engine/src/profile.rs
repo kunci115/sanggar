@@ -9,8 +9,25 @@ pub const WAN_SPEED_LORA: &str = "Wan2_1_self_forcing_dmd_1_3B_lora_rank_32_fp16
 ///
 /// # Complexity
 /// O(n) in the length of the paths.
-pub fn wan_draft_args(_models: &Path, _port: u16) -> Vec<String> {
-    Vec::new()
+pub fn wan_draft_args(models: &Path, port: u16) -> Vec<String> {
+    let model = |name: &str| models.join(name).display().to_string();
+    [
+        "--diffusion-model",
+        &model("Wan2.1-T2V-1.3B-Q4_K_M.gguf"),
+        "--t5xxl",
+        &model("umt5-xxl-encoder-Q4_K_M.gguf"),
+        // The full decoder needs over an hour here; this one needs seconds.
+        "--tae",
+        &model("taew2_1.safetensors"),
+        "--lora-model-dir",
+        &models.display().to_string(),
+        "--flash-attn",
+        "on",
+        "--listen-port",
+        &port.to_string(),
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// Launch arguments of `sd-server` for Z-Image Turbo.
