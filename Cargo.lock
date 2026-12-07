@@ -426,6 +426,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sanggar-api"
+version = "0.1.0"
+dependencies = [
+ "sanggar-app",
+ "sanggar-core",
+ "sanggar-engine",
+ "sanggar-models",
+ "sanggar-store",
+ "serde_json",
+]
+
+[[package]]
 name = "sanggar-app"
 version = "0.1.0"
 dependencies = [
