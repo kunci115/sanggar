@@ -75,6 +75,7 @@ pub fn read(png: &[u8]) -> Option<Request> {
                 })
             })
             .collect(),
+        frames: 1,
     })
 }
 
@@ -147,6 +148,7 @@ mod tests {
             seed: -9,
             init: None,
             loras: Vec::new(),
+            frames: 1,
         }
     }
 

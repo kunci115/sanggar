@@ -169,6 +169,7 @@ fn parse(studio: &Studio, body: &[u8]) -> Result<Request, String> {
         seed: value.get("seed").and_then(Value::as_i64).unwrap_or(random),
         init,
         loras,
+        frames: 1,
     })
 }
 
@@ -585,5 +586,30 @@ mod tests {
         std::fs::write(server.dir.join("models/loras/notes.txt"), b"").unwrap();
         let (status, answer) = server.call("GET", "/api/loras", "");
         assert_eq!((status, &answer["loras"]), (200, &json!(["z.safetensors"])));
+    }
+
+    #[test]
+    fn makes_videos_with_their_own_defaults() {
+        let server = Server::new("video");
+        let (status, made) = server.call("POST", "/api/jobs", r#"{"prompt":"a","frames":49}"#);
+        assert_eq!(status, 201, "{made}");
+        let url = format!("/api/jobs/{}", made["id"]);
+        let started = Instant::now();
+        let job = loop {
+            let (_, job) = server.call("GET", &url, "");
+            if job["state"] == "done" {
+                break job;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "{job}");
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        assert_eq!((&job["width"], &job["height"]), (&json!(832), &json!(480)));
+        assert_eq!((&job["steps"], &job["frames"]), (&json!(4), &json!(49)));
+        let output = server.send(&get(
+            &format!("{url}/image?token=secret"),
+            "127.0.0.1:7000",
+            "",
+        ));
+        assert_eq!((output.status, output.content_type), (200, "video/webm"));
     }
 }

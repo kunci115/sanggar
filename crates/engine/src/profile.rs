@@ -2,6 +2,17 @@
 
 use std::path::Path;
 
+/// The adapter that lets Wan 2.1 finish in four steps.
+pub const WAN_SPEED_LORA: &str = "Wan2_1_self_forcing_dmd_1_3B_lora_rank_32_fp16.safetensors";
+
+/// Launch arguments of `sd-server` for draft video.
+///
+/// # Complexity
+/// O(n) in the length of the paths.
+pub fn wan_draft_args(_models: &Path, _port: u16) -> Vec<String> {
+    Vec::new()
+}
+
 /// Launch arguments of `sd-server` for Z-Image Turbo.
 ///
 /// # Complexity
@@ -85,5 +96,19 @@ mod tests {
     fn points_the_engine_at_the_lora_folder() {
         let args = z_image_turbo_args(Path::new("/m"), 9);
         assert!(args.join(" ").contains("--lora-model-dir /m/loras"));
+    }
+
+    #[test]
+    fn launches_the_video_model_with_the_tiny_decoder() {
+        let line = wan_draft_args(Path::new("/m"), 9).join(" ");
+        for part in [
+            "--diffusion-model /m/Wan2.1-T2V-1.3B-Q4_K_M.gguf",
+            "--t5xxl /m/umt5-xxl-encoder-Q4_K_M.gguf",
+            "--tae /m/taew2_1.safetensors",
+            "--lora-model-dir /m",
+            "--listen-port 9",
+        ] {
+            assert!(line.contains(part), "{part} missing from {line}");
+        }
     }
 }

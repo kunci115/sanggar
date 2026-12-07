@@ -122,6 +122,7 @@ impl SqliteQueue {
                         seed: row.get(4)?,
                         init: None,
                         loras: Vec::new(),
+                        frames: 1,
                     };
                     extras::decode(row.get(5)?, &mut request);
                     Ok(request)
@@ -178,6 +179,7 @@ fn job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
         seed: row.get(8)?,
         init: None,
         loras: Vec::new(),
+        frames: 1,
     };
     extras::decode(row.get(10)?, &mut request);
     Ok((
@@ -428,6 +430,7 @@ mod tests {
             seed: -3,
             init: None,
             loras: Vec::new(),
+            frames: 1,
         }
     }
 

@@ -37,6 +37,8 @@ pub struct Request {
     pub init: Option<Init>,
     /// Adapters to apply.
     pub loras: Vec<Lora>,
+    /// 1 for a still image, more for a video.
+    pub frames: u32,
 }
 
 impl Request {
@@ -289,6 +291,7 @@ mod tests {
             seed: 1,
             init: None,
             loras: Vec::new(),
+            frames: 1,
         }
     }
 
@@ -359,5 +362,35 @@ mod tests {
         ] {
             assert!(request.check().is_err(), "{:?}", request.loras.first());
         }
+    }
+
+    fn video(width: u32, height: u32, frames: u32) -> Request {
+        let mut request = asked("a", width, height, 4);
+        request.frames = frames;
+        request
+    }
+
+    #[test]
+    fn limits_videos_to_what_a_16_gib_machine_finishes() {
+        assert_eq!(video(832, 480, 49).check(), Ok(()));
+        assert_eq!(video(480, 832, 81).check(), Ok(()));
+        for request in [
+            video(832, 480, 0),
+            video(832, 480, 48),
+            video(832, 480, 85),
+            video(1280, 720, 49),
+        ] {
+            assert!(request.check().is_err(), "{}", request.frames);
+        }
+        let mut adapted = video(832, 480, 49);
+        adapted.loras = adapted_loras();
+        assert!(adapted.check().is_err());
+    }
+
+    fn adapted_loras() -> Vec<Lora> {
+        vec![Lora {
+            name: "s.safetensors".into(),
+            weight: 100,
+        }]
     }
 }

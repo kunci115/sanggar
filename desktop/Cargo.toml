@@ -1,0 +1,19 @@
+# Its own workspace: building Tauri is slow and the root hooks should stay fast.
+[workspace]
+
+[package]
+name = "sanggar-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+sanggar-cli = { path = "../crates/cli" }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[lints.rust]
+unsafe_code = "forbid"

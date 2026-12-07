@@ -17,6 +17,16 @@ pub enum BackendError {
 
 /// An engine that runs jobs.
 pub trait Backend {
+    /// Told which job comes next, before anything else.
+    ///
+    /// # Complexity
+    /// O(1) calls.
+    fn prepare(&mut self, _request: &Request) {}
+    /// Frees the engine's memory.
+    ///
+    /// # Complexity
+    /// O(1) calls.
+    fn release(&mut self) {}
     /// Starts the engine if it is not running.
     ///
     /// # Complexity
@@ -299,6 +309,7 @@ mod tests {
             seed: 1,
             init: None,
             loras: Vec::new(),
+            frames: 1,
         };
         let state = run(&mut queue, id, &request, fake, host).unwrap();
         assert_eq!(queue.state(id), Some(state));

@@ -184,4 +184,14 @@ mod tests {
         assert!(parse_job_id("{}").is_err());
         assert!(parse_report("not json").is_err());
     }
+
+    #[test]
+    fn reads_the_file_of_a_finished_video() {
+        let body =
+            r#"{"status":"completed","result":{"mime_type":"video/webm","b64_json":"YWJj"}}"#;
+        assert_eq!(
+            parse_report(body),
+            Ok(Report::Completed(vec![b"abc".to_vec()]))
+        );
+    }
 }

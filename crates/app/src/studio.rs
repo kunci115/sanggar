@@ -556,6 +556,7 @@ mod tests {
             seed: 7,
             init: None,
             loras: Vec::new(),
+            frames: 1,
         }
     }
 
@@ -708,5 +709,21 @@ mod tests {
         studio.shutdown();
         assert!(released.load(std::sync::atomic::Ordering::SeqCst));
         assert!(!studio.job(id).unwrap().unwrap().state.is_terminal());
+    }
+
+    #[test]
+    fn keeps_a_video_as_a_video() {
+        let folder = Folder::new("video");
+        let studio = folder.start(true);
+        let mut asked = request("a");
+        (asked.width, asked.height, asked.frames) = (832, 480, 49);
+        let id = studio.submit(&asked).unwrap();
+        assert_eq!(wait(&studio, id, State::is_terminal), State::Done);
+        let path = studio.image(id).unwrap();
+        assert!(path.to_string_lossy().ends_with(".webm"), "{path:?}");
+        // The file is the engine's, untouched.
+        assert_eq!(std::fs::read(path).unwrap(), PNG);
+        // A video's time says nothing about a still's.
+        assert_eq!(studio.estimate(&request("a")), None);
     }
 }

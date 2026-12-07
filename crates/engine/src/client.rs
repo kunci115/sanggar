@@ -82,7 +82,7 @@ impl Backend for SdServer {
         let body = submission(self.total_ram, request, frugal).map_err(BackendError::Rejected)?;
         let response = self
             .agent
-            .post(format!("{}/img_gen", self.base))
+            .post(format!("{}/{}", self.base, route(request)))
             .header("Content-Type", "application/json")
             .send(body.to_string());
         parse_job_id(&read(response)?).map_err(BackendError::Rejected)
@@ -110,6 +110,14 @@ impl Backend for SdServer {
         let url = format!("{}/jobs/{id}/cancel", self.base);
         read(self.agent.post(url).send_empty()).map(|_| ())
     }
+}
+
+/// The engine's route for a request.
+///
+/// # Complexity
+/// O(1).
+fn route(_request: &Request) -> &'static str {
+    "img_gen"
 }
 
 /// The JSON of a submission on a machine with `total_ram` bytes.
@@ -282,6 +290,7 @@ mod tests {
             seed: 7,
             init: None,
             loras: Vec::new(),
+            frames: 1,
         }
     }
 
@@ -399,5 +408,21 @@ mod tests {
         // The shorter schedule was measured for new images only.
         assert!(sent["sample_params"]["custom_sigmas"].is_null());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn asks_for_a_draft_video_with_the_speed_adapter() {
+        let mut asked = request();
+        asked.frames = 49;
+        asked.steps = 4;
+        let sent = body(u64::MAX, &asked, false);
+        assert_eq!(sent["video_frames"], 49);
+        assert_eq!(sent["fps"], 16);
+        assert_eq!(sent["output_format"], "webm");
+        assert_eq!(sent["sample_params"]["flow_shift"], 5.0);
+        assert_eq!(sent["lora"][0]["path"], crate::profile::WAN_SPEED_LORA);
+        assert_eq!(sent["vae_tiling_params"]["temporal_tiling"], true);
+        assert_eq!(route(&asked), "vid_gen");
+        assert_eq!(route(&request()), "img_gen");
     }
 }
