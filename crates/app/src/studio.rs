@@ -134,6 +134,12 @@ impl Studio {
         })
     }
 
+    /// Stops the worker and releases the engine; unfinished work waits for next time.
+    ///
+    /// # Complexity
+    /// O(1), waiting at most one poll.
+    pub fn shutdown(&self) {}
+
     /// Queues a job.
     ///
     /// # Complexity
@@ -641,5 +647,59 @@ mod tests {
         let id = studio.submit(&request("a")).unwrap();
         let state = wait(&studio, id, State::is_terminal);
         assert_eq!(state, State::Failed(Failure::Download));
+    }
+
+    /// A desktop application exits without dropping what its threads share.
+    #[test]
+    fn shutting_down_releases_the_engine() {
+        struct Flagged(Fake, Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Flagged {
+            fn drop(&mut self) {
+                self.1.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        impl Backend for Flagged {
+            fn ensure_running(&mut self) -> Result<(), BackendError> {
+                self.0.ensure_running()
+            }
+            fn restart(&mut self) -> Result<(), BackendError> {
+                self.0.restart()
+            }
+            fn submit(&mut self, r: &Request, frugal: bool) -> Result<String, BackendError> {
+                self.0.submit(r, frugal)
+            }
+            fn poll(&mut self, id: &str) -> Result<Report, BackendError> {
+                self.0.poll(id)
+            }
+            fn cancel(&mut self, id: &str) -> Result<(), BackendError> {
+                self.0.cancel(id)
+            }
+        }
+        let folder = Folder::new("shutdown");
+        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let engine = Flagged(
+            Fake {
+                finishes: false,
+                cancelled: false,
+            },
+            Arc::clone(&released),
+        );
+        let manifest = Manifest {
+            id: "m".into(),
+            name: "M".into(),
+            files: Vec::new(),
+        };
+        let studio = Studio::start(
+            Layout::new(&folder.0),
+            manifest,
+            engine,
+            Duration::from_millis(2),
+        )
+        .unwrap();
+        let id = studio.submit(&request("a")).unwrap();
+        wait(&studio, id, |s| s == State::Loading);
+        studio.shutdown();
+        assert!(released.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!studio.job(id).unwrap().unwrap().state.is_terminal());
     }
 }
