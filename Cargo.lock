@@ -450,6 +450,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sanggar-media"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "sanggar-core",
+ "serde_json",
+]
+
+[[package]]
 name = "sanggar-models"
 version = "0.1.0"
 dependencies = [

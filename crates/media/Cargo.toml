@@ -1,0 +1,13 @@
+[package]
+name = "sanggar-media"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+crc32fast = "1"
+sanggar-core = { path = "../core" }
+serde_json = "1"
+
+[lints]
+workspace = true
