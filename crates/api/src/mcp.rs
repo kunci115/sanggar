@@ -1,6 +1,6 @@
 //! A Model Context Protocol server that drives the studio through its HTTP API.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The studio's API as the MCP server reaches it.
 pub trait Remote {
@@ -16,19 +16,146 @@ pub trait Remote {
     fn pause(&mut self);
 }
 
+/// The newest protocol revision this server was written against.
+const PROTOCOL: &str = "2025-06-18";
+
 /// Answers one JSON-RPC message; notifications get no answer.
 ///
 /// # Complexity
 /// O(p) API calls while a generation is awaited, otherwise O(1).
-pub fn respond(_message: &str, _remote: &mut impl Remote) -> Option<Value> {
-    None
+pub fn respond(message: &str, remote: &mut impl Remote) -> Option<Value> {
+    let Ok(message) = serde_json::from_str::<Value>(message) else {
+        return Some(error(&Value::Null, -32700, "parse error"));
+    };
+    let id = message.get("id")?;
+    let params = message.get("params").unwrap_or(&Value::Null);
+    let result = match message.get("method").and_then(Value::as_str) {
+        Some("initialize") => json!({
+            "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL),
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": "sanggar", "version": env!("CARGO_PKG_VERSION") },
+        }),
+        Some("ping") => json!({}),
+        Some("tools/list") => json!({ "tools": tools() }),
+        Some("tools/call") => {
+            let arguments = params.get("arguments").unwrap_or(&Value::Null);
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let (text, failed) = match call(name, arguments, remote) {
+                Ok(text) => (text, false),
+                Err(text) => (text, true),
+            };
+            json!({ "content": [{ "type": "text", "text": text }], "isError": failed })
+        }
+        _ => return Some(error(id, -32601, "method not found")),
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+/// A JSON-RPC error.
+///
+/// # Complexity
+/// O(1).
+fn error(id: &Value, code: i32, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// What a client may call.
+///
+/// # Complexity
+/// O(1).
+fn tools() -> Value {
+    let number = |description: &str| json!({ "type": "integer", "description": description });
+    let job = json!({
+        "type": "object",
+        "properties": { "id": number("Job id") },
+        "required": ["id"],
+    });
+    json!([
+        {
+            "name": "generate_image",
+            "description": "Generate an image on this computer and wait for it; takes from half a minute to a few minutes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string" },
+                    "width": number("Multiple of 16, default 1024"),
+                    "height": number("Multiple of 16, default 1024"),
+                    "seed": number("Same seed and settings give the same image"),
+                },
+                "required": ["prompt"],
+            },
+        },
+        { "name": "get_job", "description": "State of a job.", "inputSchema": job },
+        { "name": "cancel_job", "description": "Cancel a waiting or running job.", "inputSchema": job },
+    ])
+}
+
+/// Runs a tool; the error text goes to the model.
+///
+/// # Complexity
+/// O(p) API calls for p polls.
+fn call(name: &str, arguments: &Value, remote: &mut impl Remote) -> Result<String, String> {
+    let id = || {
+        arguments
+            .get("id")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "`id` must be a number".to_owned())
+    };
+    match name {
+        "generate_image" => generate(arguments, remote),
+        "get_job" => {
+            let job = ask(remote, "GET", &format!("/api/jobs/{}", id()?), &Value::Null)?;
+            Ok(job.to_string())
+        }
+        "cancel_job" => {
+            let path = format!("/api/jobs/{}/cancel", id()?);
+            ask(remote, "POST", &path, &Value::Null)?;
+            Ok("cancelled".to_owned())
+        }
+        _ => Err(format!("unknown tool {name}")),
+    }
+}
+
+/// An API call whose refusals become errors.
+///
+/// # Complexity
+/// O(n) in the sizes of request and answer.
+fn ask(remote: &mut impl Remote, method: &str, path: &str, body: &Value) -> Result<Value, String> {
+    let (status, answer) = remote.call(method, path, body)?;
+    if status < 300 {
+        return Ok(answer);
+    }
+    let why = answer.get("error").and_then(Value::as_str);
+    Err(why.map_or_else(|| format!("HTTP {status}"), str::to_owned))
+}
+
+/// Submits a job and waits for its end.
+///
+/// # Complexity
+/// O(p) API calls for p polls.
+fn generate(arguments: &Value, remote: &mut impl Remote) -> Result<String, String> {
+    let made = ask(remote, "POST", "/api/jobs", arguments)?;
+    let id = made
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or("the studio gave no job id")?;
+    loop {
+        let job = ask(remote, "GET", &format!("/api/jobs/{id}"), &Value::Null)?;
+        let state = job.get("state").and_then(Value::as_str).unwrap_or("");
+        if state == "done" {
+            let path = job.get("image_path").and_then(Value::as_str).unwrap_or("");
+            return Ok(format!("job {id} saved {path}"));
+        }
+        if state == "cancelled" || state.starts_with("failed") {
+            return Err(format!("job {id} ended as {state}"));
+        }
+        remote.pause();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-
-    use serde_json::json;
 
     use super::*;
 

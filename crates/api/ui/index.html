@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sanggar</title>
+<style>
+:root{color-scheme:light dark;--bg:#faf8f5;--card:#fff;--ink:#1d1a16;--dim:#6f675d;--line:#e4ded5;--accent:#b4501e}
+@media (prefers-color-scheme:dark){:root{--bg:#141210;--card:#1e1b18;--ink:#f1ece4;--dim:#a39a8e;--line:#332e29;--accent:#e07a44}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:1100px;margin:0 auto;padding:24px}
+h1{font-size:20px;margin:0 0 16px}
+form{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px}
+textarea,select,input,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+textarea{width:100%;resize:vertical;min-height:72px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+button{cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;padding:8px 20px}
+.dim{color:var(--dim)}
+#banner{margin:12px 0;color:var(--accent)}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;margin-top:20px}
+article{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.frame{aspect-ratio:1;display:grid;place-items:center;background:var(--bg);padding:12px;text-align:center}
+.frame img{width:100%;height:100%;object-fit:contain;margin:-12px}
+.meta{padding:10px 12px;display:grid;gap:6px}
+.prompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+progress{width:80%;accent-color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Sanggar</h1>
+<form id="form">
+  <label for="prompt" class="dim">Prompt</label>
+  <textarea id="prompt" required maxlength="4000" placeholder="Skuter merah di depan kedai kopi, cahaya pagi, foto"></textarea>
+  <div class="row">
+    <label>Ukuran
+      <select id="size">
+        <option value="512x512">512 × 512 (cepat)</option>
+        <option value="768x768">768 × 768</option>
+        <option value="1024x1024" selected>1024 × 1024</option>
+        <option value="1344x768">1344 × 768</option>
+        <option value="768x1344">768 × 1344</option>
+      </select>
+    </label>
+    <label>Seed <input id="seed" type="number" placeholder="acak" size="10"></label>
+    <button class="primary">Buat gambar</button>
+    <span id="estimate" class="dim"></span>
+  </div>
+</form>
+<p id="banner" role="status"></p>
+<section id="grid" aria-live="polite"></section>
+</main>
+<script>
+"use strict";
+const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+const $ = (id) => document.getElementById(id);
+const cards = new Map();
+
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: { Authorization: "Bearer " + token },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error || response.status);
+  return value;
+}
+
+function asked() {
+  const [width, height] = $("size").value.split("x").map(Number);
+  const seed = $("seed").value;
+  return { prompt: $("prompt").value, width, height, seed: seed === "" ? null : Number(seed) };
+}
+
+function duration(seconds) {
+  return seconds < 90 ? Math.round(seconds) + " detik" : (seconds / 60).toFixed(1) + " menit";
+}
+
+const LABELS = {
+  queued: "Menunggu antrian", preflight: "Persiapan", downloading: "Mengunduh model",
+  loading: "Memuat model", encoding: "Membaca prompt", sampling: "Menggambar",
+  decoding: "Merapikan gambar", saving: "Menyimpan", done: "Selesai", cancelled: "Dibatalkan",
+  "failed:engine": "Gagal: engine mati", "failed:memory": "Gagal: memori habis",
+  "failed:request": "Gagal: permintaan ditolak", "failed:download": "Gagal: unduhan",
+  "failed:storage": "Gagal: tidak bisa menyimpan",
+};
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function render(job) {
+  const key = [job.state, job.step].join();
+  let card = cards.get(job.id);
+  if (card && card.dataset.key === key) return card;
+  const fresh = element("article");
+  fresh.dataset.key = key;
+  const frame = element("div", undefined, "frame");
+  const active = !["done", "cancelled"].includes(job.state) && !job.state.startsWith("failed");
+  if (job.image_path) {
+    const image = element("img");
+    image.src = `/api/jobs/${job.id}/image?token=${encodeURIComponent(token)}`;
+    image.alt = job.prompt;
+    image.loading = "lazy";
+    const link = element("a");
+    link.href = image.src;
+    link.target = "_blank";
+    link.append(image);
+    frame.append(link);
+  } else {
+    const inner = element("div");
+    inner.append(element("div", LABELS[job.state] || job.state, "dim"));
+    if (job.state === "sampling") {
+      const bar = element("progress");
+      bar.max = job.total;
+      bar.value = job.step;
+      inner.append(bar);
+    }
+    frame.append(inner);
+  }
+  const meta = element("div", undefined, "meta");
+  meta.append(element("div", job.prompt, "prompt"));
+  const timing = job.seconds ? " · " + duration(job.seconds) : "";
+  meta.append(element("small", `${job.width}×${job.height} · seed ${job.seed}${timing}`, "dim"));
+  const actions = element("div", undefined, "row");
+  const reuse = element("button", "Pakai setelan ini");
+  reuse.type = "button";
+  reuse.onclick = () => {
+    $("prompt").value = job.prompt;
+    $("size").value = `${job.width}x${job.height}`;
+    $("seed").value = job.seed;
+    $("prompt").focus();
+    estimate();
+  };
+  actions.append(reuse);
+  if (active) {
+    const cancel = element("button", "Batal");
+    cancel.type = "button";
+    cancel.onclick = () => api("POST", `/api/jobs/${job.id}/cancel`).then(refresh, show);
+    actions.append(cancel);
+  }
+  meta.append(actions);
+  fresh.append(frame, meta);
+  if (card) card.replaceWith(fresh);
+  cards.set(job.id, fresh);
+  return fresh;
+}
+
+function show(error) {
+  $("banner").textContent = error.message;
+}
+
+async function refresh() {
+  const { jobs } = await api("GET", "/api/jobs?limit=60");
+  const grid = $("grid");
+  jobs.forEach((job, index) => {
+    const card = render(job);
+    if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
+  });
+}
+
+async function status() {
+  const { download, free_memory_percent: free } = await api("GET", "/api/status");
+  if (download) {
+    const percent = Math.floor((download.have / download.total) * 100);
+    $("banner").textContent = `Mengunduh ${download.file}: ${percent}%`;
+  } else if (free !== null && free < 25) {
+    $("banner").textContent = `Memori bebas tinggal ${free}%. Tutup aplikasi lain supaya tidak lambat.`;
+  } else {
+    $("banner").textContent = "";
+  }
+}
+
+let estimating;
+function estimate() {
+  clearTimeout(estimating);
+  estimating = setTimeout(async () => {
+    const { seconds } = await api("POST", "/api/estimate", { ...asked(), prompt: "x" });
+    $("estimate").textContent = seconds ? "perkiraan " + duration(seconds) : "";
+  }, 200);
+}
+
+$("size").onchange = estimate;
+$("form").onsubmit = (event) => {
+  event.preventDefault();
+  api("POST", "/api/jobs", asked()).then(refresh, show);
+};
+
+let tick = 0;
+async function loop() {
+  try {
+    await refresh();
+    if (tick++ % 3 === 0) await status();
+  } catch (error) {
+    $("banner").textContent = "Tidak tersambung ke studio: " + error.message;
+  }
+  setTimeout(loop, 1000);
+}
+estimate();
+loop();
+</script>
+</body>
+</html>
