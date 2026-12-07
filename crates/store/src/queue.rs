@@ -72,6 +72,7 @@ impl SqliteQueue {
         let db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
+        upgrade(&db)?;
         Ok(Self { db })
     }
 
@@ -130,18 +131,94 @@ impl SqliteQueue {
     ///
     /// # Complexity
     /// O(k + log n) for k jobs returned out of n.
-    pub fn recent(&self, _limit: u32) -> Result<Vec<Job>, Error> {
-        Ok(Vec::new())
+    pub fn recent(&self, limit: u32) -> Result<Vec<Job>, Error> {
+        let mut statement = self
+            .db
+            .prepare(&format!("{JOB_COLUMNS} ORDER BY id DESC LIMIT ?1"))?;
+        let rows = statement.query_map([limit], job_row)?;
+        rows.map(|row| decode_job(row?)).collect()
     }
 
     /// One job.
     ///
     /// # Complexity
     /// O(log n).
-    pub fn job(&self, _id: JobId) -> Result<Option<Job>, Error> {
-        Ok(None)
+    pub fn job(&self, id: JobId) -> Result<Option<Job>, Error> {
+        self.db
+            .query_row(&format!("{JOB_COLUMNS} WHERE id = ?1"), [key(id)?], job_row)
+            .optional()?
+            .map(decode_job)
+            .transpose()
     }
 }
+
+/// The query behind [`Job`], in the order [`job_row`] reads it.
+const JOB_COLUMNS: &str = "SELECT id, state, step, total, prompt, width, height, steps, seed,
+    finished - started FROM jobs";
+
+/// A job as stored, before its state is understood.
+type JobRow = (i64, String, Option<u32>, Option<u32>, Request, Option<i64>);
+
+/// Reads the columns of [`JOB_COLUMNS`].
+///
+/// # Complexity
+/// O(n) in the length of the prompt.
+fn job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRow> {
+    let request = Request {
+        prompt: row.get(4)?,
+        width: row.get(5)?,
+        height: row.get(6)?,
+        steps: row.get(7)?,
+        seed: row.get(8)?,
+    };
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        request,
+        row.get(9)?,
+    ))
+}
+
+/// Turns a stored row into a [`Job`].
+///
+/// # Complexity
+/// O(1).
+fn decode_job((row, name, step, total, request, millis): JobRow) -> Result<Job, Error> {
+    let id = u64::try_from(row)
+        .map(JobId::new)
+        .map_err(|_| Error::Corrupt(format!("row id {row}")))?;
+    let state =
+        decode(&name, step, total).ok_or_else(|| Error::Corrupt(format!("state `{name}`")))?;
+    Ok(Job {
+        id,
+        state,
+        request,
+        seconds: millis.map(|m| m as f64 / 1000.0),
+    })
+}
+
+/// Adds the columns that databases of the first version lack.
+///
+/// # Complexity
+/// O(1): SQLite adds a column without rewriting rows.
+fn upgrade(db: &Connection) -> Result<(), Error> {
+    for column in ["started", "finished"] {
+        let present: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('jobs') WHERE name = ?1)",
+            [column],
+            |row| row.get(0),
+        )?;
+        if !present {
+            db.execute_batch(&format!("ALTER TABLE jobs ADD COLUMN {column} INTEGER"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Milliseconds since 1970, as SQLite sees the clock.
+const NOW: &str = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
 
 impl JobQueue for SqliteQueue {
     type Error = Error;
@@ -185,6 +262,7 @@ impl JobQueue for SqliteQueue {
             .map(JobId::new)
             .map_err(|_| Error::Corrupt(format!("row id {row}")))?;
         write_state(&tx, id, RUNNING, State::Preflight)?;
+        stamp(&tx, id, "started")?;
         tx.commit()?;
         Ok(Some(id))
     }
@@ -210,6 +288,9 @@ impl JobQueue for SqliteQueue {
             RUNNING
         };
         write_state(&tx, id, phase, next)?;
+        if next.is_terminal() {
+            stamp(&tx, id, "finished")?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -221,7 +302,8 @@ impl JobQueue for SqliteQueue {
     fn recover(&mut self) -> Result<(), Error> {
         let (state, ..) = encode(State::Queued);
         self.db.execute(
-            "UPDATE jobs SET phase = ?1, state = ?2, step = NULL, total = NULL WHERE phase = ?3",
+            "UPDATE jobs SET phase = ?1, state = ?2, step = NULL, total = NULL, started = NULL
+             WHERE phase = ?3",
             params![WAITING, state, RUNNING],
         )?;
         Ok(())
@@ -236,6 +318,18 @@ impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
         Error::Sql(error)
     }
+}
+
+/// Records the current time in a time column.
+///
+/// # Complexity
+/// O(log n).
+fn stamp(db: &Connection, id: JobId, column: &str) -> Result<(), Error> {
+    db.execute(
+        &format!("UPDATE jobs SET {column} = {NOW} WHERE id = ?1"),
+        [key(id)?],
+    )?;
+    Ok(())
 }
 
 /// The row id of a job.

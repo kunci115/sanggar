@@ -21,6 +21,19 @@ impl Request {
     /// # Complexity
     /// O(n) in the length of the prompt.
     pub fn check(&self) -> Result<(), &'static str> {
+        if self.prompt.trim().is_empty() {
+            return Err("the prompt is empty");
+        }
+        if self.prompt.chars().count() > 4000 {
+            return Err("the prompt is longer than 4000 characters");
+        }
+        let side = |n: u32| (64..=2048).contains(&n) && n.is_multiple_of(16);
+        if !side(self.width) || !side(self.height) {
+            return Err("width and height must be multiples of 16 from 64 to 2048");
+        }
+        if !(1..=50).contains(&self.steps) {
+            return Err("steps must be from 1 to 50");
+        }
         Ok(())
     }
 }

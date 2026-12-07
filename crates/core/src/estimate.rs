@@ -13,10 +13,40 @@ pub struct Sample {
 
 /// Expected seconds for a job of this size, or `None` without history.
 ///
+/// Jobs of the same size and step count answer directly; otherwise the time per pixel and
+/// step is carried over. The median ignores the odd cold or swapping run.
+///
 /// # Complexity
 /// O(n log n) in the number of samples.
-pub fn estimate(_history: &[Sample], _pixels: u64, _steps: u32) -> Option<f64> {
-    None
+pub fn estimate(history: &[Sample], pixels: u64, steps: u32) -> Option<f64> {
+    let same = history
+        .iter()
+        .filter(|s| s.pixels == pixels && s.steps == steps)
+        .map(|s| s.seconds);
+    median(same.collect()).or_else(|| {
+        let work = pixels as f64 * f64::from(steps);
+        let rates = history
+            .iter()
+            .filter(|s| s.pixels > 0 && s.steps > 0)
+            .map(|s| s.seconds / (s.pixels as f64 * f64::from(s.steps)));
+        median(rates.collect()).map(|rate| rate * work)
+    })
+}
+
+/// The middle value, or the mean of the two middle values.
+///
+/// # Complexity
+/// O(n log n).
+fn median(mut values: Vec<f64>) -> Option<f64> {
+    values.sort_by(f64::total_cmp);
+    let middle = values.len() / 2;
+    let upper = *values.get(middle)?;
+    if values.len() % 2 == 1 {
+        return Some(upper);
+    }
+    values
+        .get(middle.checked_sub(1)?)
+        .map(|lower| f64::midpoint(*lower, upper))
 }
 
 #[cfg(test)]
