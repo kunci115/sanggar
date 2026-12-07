@@ -21,6 +21,30 @@ pub struct Args {
     pub port: u16,
 }
 
+/// Options of `sanggar serve`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Serve {
+    /// Data folder.
+    pub home: PathBuf,
+    /// Path of `sd-server`, when given.
+    pub engine: Option<PathBuf>,
+    /// Port of the interface.
+    pub port: u16,
+    /// Open the page in the browser.
+    pub open: bool,
+}
+
+/// Reads the options of `serve`; `default_home` is used without `--home`.
+///
+/// # Complexity
+/// O(n) in the number of arguments.
+pub fn parse_serve(
+    _args: impl IntoIterator<Item = String>,
+    _default_home: Option<PathBuf>,
+) -> Result<Serve, String> {
+    Err(String::new())
+}
+
 /// Reads `--name value` pairs.
 ///
 /// # Complexity
@@ -105,5 +129,30 @@ mod tests {
         assert_eq!(args.db, PathBuf::from("o/jobs.db"));
         let args = parsed("--engine e --models m --out o --db q.db").unwrap();
         assert_eq!(args.db, PathBuf::from("q.db"));
+    }
+
+    fn served(line: &str) -> Result<Serve, String> {
+        parse_serve(
+            line.split_whitespace().map(str::to_owned),
+            Some(PathBuf::from("/h")),
+        )
+    }
+
+    #[test]
+    fn serves_with_no_options_at_all() {
+        let serve = served("").unwrap();
+        assert_eq!((serve.port, serve.open), (18788, false));
+        assert_eq!((serve.home, serve.engine), (PathBuf::from("/h"), None));
+    }
+
+    #[test]
+    fn reads_the_serve_options() {
+        let serve = served("--open --home /x --engine e --port 5").unwrap();
+        assert_eq!((serve.port, serve.open), (5, true));
+        assert_eq!(serve.home, PathBuf::from("/x"));
+        assert_eq!(serve.engine, Some(PathBuf::from("e")));
+        assert!(served("--what 1").is_err());
+        assert!(served("--port").is_err());
+        assert!(parse_serve(Vec::new(), None).is_err());
     }
 }
