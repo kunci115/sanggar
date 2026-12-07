@@ -1,6 +1,9 @@
 //! The JSON `sd-server` answers with, translated to domain terms.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use sanggar_core::job::{Failure, State};
+use serde::Deserialize;
 
 /// What the engine says about a job.
 #[derive(Debug, PartialEq, Eq)]
@@ -19,16 +22,89 @@ pub enum Report {
 ///
 /// # Complexity
 /// O(n) in the length of the body, images included.
-pub fn parse_report(_body: &str) -> Result<Report, String> {
-    Ok(Report::Working(None))
+pub fn parse_report(body: &str) -> Result<Report, String> {
+    let job: Job = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    match job.status.as_str() {
+        "queued" => Ok(Report::Working(None)),
+        "generating" => Ok(Report::Working(job.progress.and_then(state_of))),
+        "completed" => decode(job.result).map(Report::Completed),
+        // The engine reports no cause, so a failed generation counts as an engine fault.
+        "failed" => Ok(Report::Failed(Failure::EngineCrashed)),
+        "cancelled" => Ok(Report::Cancelled),
+        other => Err(format!("unknown job status `{other}`")),
+    }
 }
 
 /// Reads the job id out of the answer to a submission.
 ///
 /// # Complexity
 /// O(n) in the length of the body.
-pub fn parse_job_id(_body: &str) -> Result<String, String> {
-    Ok(String::new())
+pub fn parse_job_id(body: &str) -> Result<String, String> {
+    serde_json::from_str::<Submitted>(body)
+        .map(|submitted| submitted.id)
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+struct Submitted {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct Job {
+    status: String,
+    progress: Option<Progress>,
+    result: Option<Output>,
+}
+
+#[derive(Deserialize)]
+struct Progress {
+    stage: String,
+    completed: Option<u32>,
+    total: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct Output {
+    images: Vec<Image>,
+}
+
+#[derive(Deserialize)]
+struct Image {
+    b64_json: String,
+}
+
+/// The domain state of an engine stage, if it has one.
+///
+/// # Complexity
+/// O(1).
+fn state_of(progress: Progress) -> Option<State> {
+    match progress.stage.as_str() {
+        "loading" => Some(State::Loading),
+        "conditioning" => Some(State::Encoding),
+        "sampling" => Some(State::Sampling {
+            step: progress.completed?,
+            total: progress.total?,
+        }),
+        "vae_decode" => Some(State::Decoding),
+        "encoding" => Some(State::Saving),
+        _ => None,
+    }
+}
+
+/// Turns the base64 images into bytes.
+///
+/// # Complexity
+/// O(n) in the total encoded length.
+fn decode(output: Option<Output>) -> Result<Vec<Vec<u8>>, String> {
+    let images = output.map(|output| output.images).unwrap_or_default();
+    if images.is_empty() {
+        return Err("completed without images".to_owned());
+    }
+    images
+        .iter()
+        .map(|image| STANDARD.decode(&image.b64_json).map_err(|e| e.to_string()))
+        .collect()
 }
 
 #[cfg(test)]
