@@ -27,7 +27,7 @@ pub trait Backend {
     /// # Complexity
     /// O(1) calls.
     fn restart(&mut self) -> Result<(), BackendError>;
-    /// Hands over a job and returns the engine's id for it.
+    /// Hands over a job and returns the engine's id for it; `frugal` asks to spare memory.
     ///
     /// # Complexity
     /// O(n) in the size of the request.
@@ -86,7 +86,7 @@ pub fn run<Q: JobQueue>(
     let mut retried = false;
     loop {
         let started = match backend.ensure_running() {
-            Ok(()) => attempt(queue, id, request, backend, host),
+            Ok(()) => attempt(queue, id, request, retried, backend, host),
             Err(error) => Err(Stop::Engine(error)),
         };
         let end = match started {
@@ -122,10 +122,11 @@ fn attempt<Q: JobQueue>(
     queue: &mut Q,
     id: JobId,
     request: &Request,
+    frugal: bool,
     backend: &mut impl Backend,
     host: &mut impl Host,
 ) -> Result<State, Stop<Q::Error>> {
-    let job = backend.submit(request, false).map_err(Stop::Engine)?;
+    let job = backend.submit(request, frugal).map_err(Stop::Engine)?;
     let mut missed = 0;
     let mut cancel_sent = false;
     loop {

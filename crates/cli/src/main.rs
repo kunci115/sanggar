@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use sanggar_cli::args::{self, Args};
@@ -10,11 +10,43 @@ use sanggar_cli::output::write_atomically;
 use sanggar_core::job::State;
 use sanggar_core::queue::JobQueue;
 use sanggar_engine::client::SdServer;
+use sanggar_engine::governor::free_percent;
+use sanggar_engine::profile::z_image_turbo_args;
 use sanggar_engine::runner::{Host, Request, run};
 use sanggar_engine::supervisor::{Launch, Supervisor};
 use sanggar_store::queue::SqliteQueue;
 
 const PROMPT: &str = "A red scooter in front of a small coffee shop, morning light, photograph";
+
+/// Below this share of free memory a run is likely to swap. A rule of thumb, not measured.
+const LOW_MEMORY_PERCENT: u8 = 25;
+
+/// The output of a system command.
+///
+/// # Complexity
+/// O(n) in the size of the output.
+fn output_of(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program).args(args).output().ok()?;
+    String::from_utf8(output.stdout).ok()
+}
+
+/// Physical memory in bytes.
+///
+/// # Complexity
+/// O(1).
+fn total_ram() -> Result<u64, String> {
+    output_of("/usr/sbin/sysctl", &["-n", "hw.memsize"])
+        .and_then(|text| text.trim().parse().ok())
+        .ok_or_else(|| "cannot read the amount of memory".to_owned())
+}
+
+/// Share of memory still free, when macOS can tell.
+///
+/// # Complexity
+/// O(1).
+fn free_memory() -> Option<u8> {
+    output_of("/usr/bin/memory_pressure", &["-Q"]).and_then(|text| free_percent(&text))
+}
 
 /// Prints progress and writes the images.
 struct Console {
@@ -71,25 +103,22 @@ fn say(line: &str) {
 /// O(j p log n) for j jobs run, p polls per job and n jobs ever stored.
 fn generate(args: Args) -> Result<(), String> {
     std::fs::create_dir_all(&args.out).map_err(|e| e.to_string())?;
-    let model = |name: &str| args.models.join(name).display().to_string();
     let launch = Launch {
         program: args.engine.clone(),
-        args: vec![
-            "--diffusion-model".into(),
-            model("z_image_turbo-Q4_K.gguf"),
-            "--llm".into(),
-            model("Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
-            "--vae".into(),
-            model("ae.safetensors"),
-            "--listen-port".into(),
-            args.port.to_string(),
-        ],
+        args: z_image_turbo_args(&args.models, args.port),
         log: Some(args.out.join("engine.log")),
         pid_file: Some(args.out.join("engine.pid")),
         startup_timeout: Duration::from_secs(120),
     };
     let base = format!("http://127.0.0.1:{}", args.port);
-    let mut engine = SdServer::new(&base, Supervisor::new(launch));
+    let mut engine = SdServer::new(&base, Supervisor::new(launch), total_ram()?);
+    if let Some(free) = free_memory()
+        && free < LOW_MEMORY_PERCENT
+    {
+        say(&format!(
+            "warning: only {free}% of memory is free; close other apps or expect a slow run"
+        ));
+    }
     let text = |e: sanggar_store::queue::Error| format!("{e:?}");
     let mut queue = SqliteQueue::open(&args.db).map_err(text)?;
     queue.recover().map_err(text)?;

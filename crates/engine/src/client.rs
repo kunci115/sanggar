@@ -6,6 +6,8 @@ use serde_json::json;
 use ureq::http::Response;
 use ureq::{Agent, Body};
 
+use crate::governor::plan;
+use crate::profile::z_image_turbo_sigmas;
 use crate::protocol::{Report, parse_job_id, parse_report};
 use crate::runner::{Backend, BackendError, Request};
 use crate::supervisor::Supervisor;
@@ -16,14 +18,15 @@ pub struct SdServer {
     base: String,
     agent: Agent,
     supervisor: Supervisor,
+    total_ram: u64,
 }
 
 impl SdServer {
-    /// `base` is the server's origin, such as `http://127.0.0.1:1234`.
+    /// `base` is the server's origin, such as `http://127.0.0.1:1234`; `total_ram` is in bytes.
     ///
     /// # Complexity
     /// O(n) in the length of `base`.
-    pub fn new(base: &str, supervisor: Supervisor) -> Self {
+    pub fn new(base: &str, supervisor: Supervisor, total_ram: u64) -> Self {
         let config = Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .http_status_as_error(false)
@@ -33,6 +36,7 @@ impl SdServer {
             base: format!("{base}/sdcpp/v1"),
             agent: config.into(),
             supervisor,
+            total_ram,
         }
     }
 
@@ -71,20 +75,8 @@ impl Backend for SdServer {
     ///
     /// # Complexity
     /// O(n) in the length of the prompt.
-    fn submit(&mut self, request: &Request, _frugal: bool) -> Result<String, BackendError> {
-        let _unused_until_green = submission(0, request, false);
-        let body = json!({
-            "prompt": request.prompt,
-            "width": request.width,
-            "height": request.height,
-            "seed": request.seed,
-            "output_format": "png",
-            "sample_params": {
-                "sample_steps": request.steps,
-                // Turbo checkpoints are distilled: no classifier-free guidance.
-                "guidance": { "txt_cfg": 1.0 },
-            },
-        });
+    fn submit(&mut self, request: &Request, frugal: bool) -> Result<String, BackendError> {
+        let body = submission(self.total_ram, request, frugal);
         let response = self
             .agent
             .post(format!("{}/img_gen", self.base))
@@ -117,12 +109,34 @@ impl Backend for SdServer {
     }
 }
 
-/// The JSON of a submission.
+/// The JSON of a submission on a machine with `total_ram` bytes.
 ///
 /// # Complexity
 /// O(n) in the length of the prompt.
-fn submission(_ram: u64, _request: &Request, _frugal: bool) -> serde_json::Value {
-    serde_json::Value::Null
+fn submission(total_ram: u64, request: &Request, frugal: bool) -> serde_json::Value {
+    let mut body = json!({
+        "prompt": request.prompt,
+        "width": request.width,
+        "height": request.height,
+        "seed": request.seed,
+        "output_format": "png",
+        "sample_params": {
+            "sample_steps": request.steps,
+            // Turbo checkpoints are distilled: no classifier-free guidance.
+            "guidance": { "txt_cfg": 1.0 },
+        },
+    });
+    if let Some(sigmas) = z_image_turbo_sigmas(request.steps)
+        && let Some(sample) = body.get_mut("sample_params")
+        && let Some(sample) = sample.as_object_mut()
+    {
+        sample.insert("custom_sigmas".to_owned(), json!(sigmas));
+    }
+    let tiling = plan(total_ram, request.width, request.height, frugal).vae_tiling;
+    if tiling && let Some(body) = body.as_object_mut() {
+        body.insert("vae_tiling_params".to_owned(), json!({ "enabled": true }));
+    }
+    body
 }
 
 /// Largest answer accepted: finished images arrive as base64 inside the job.
@@ -210,7 +224,7 @@ mod tests {
             pid_file: None,
             startup_timeout: Duration::from_millis(100),
         };
-        SdServer::new(base, Supervisor::new(launch))
+        SdServer::new(base, Supervisor::new(launch), u64::MAX)
     }
 
     fn request() -> Request {

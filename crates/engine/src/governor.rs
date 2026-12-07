@@ -7,20 +7,30 @@ pub struct Plan {
     pub vae_tiling: bool,
 }
 
+/// Bytes the VAE needs per output pixel when decoding in one piece, measured on Z-Image
+/// (1664 MiB at 512x512, 6656 MiB at 1024x1024).
+const DECODE_BYTES_PER_PIXEL: u64 = 6656;
+
 /// The plan for an image; `frugal` is set when a previous attempt lost the engine.
 ///
 /// # Complexity
 /// O(1).
-pub fn plan(_total_ram: u64, _width: u32, _height: u32, _frugal: bool) -> Plan {
-    Plan { vae_tiling: false }
+pub fn plan(total_ram: u64, width: u32, height: u32, frugal: bool) -> Plan {
+    let decode = (u64::from(width) * u64::from(height)).saturating_mul(DECODE_BYTES_PER_PIXEL);
+    Plan {
+        vae_tiling: frugal || decode > total_ram / 2,
+    }
 }
 
 /// The free memory percentage in the output of `memory_pressure -Q`.
 ///
 /// # Complexity
 /// O(n) in the length of the output.
-pub fn free_percent(_output: &str) -> Option<u8> {
-    None
+pub fn free_percent(output: &str) -> Option<u8> {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix("System-wide memory free percentage:"))
+        .and_then(|value| value.trim().trim_end_matches('%').parse().ok())
 }
 
 #[cfg(test)]
