@@ -1,0 +1,100 @@
+//! The description of a model.
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+/// One file of a model.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ModelFile {
+    /// File name inside the model folder.
+    pub name: String,
+    /// Where to fetch it.
+    pub url: String,
+    /// Size in bytes.
+    pub size: u64,
+    /// Lowercase hexadecimal SHA-256.
+    pub sha256: String,
+}
+
+/// A model and its files.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Manifest {
+    /// Stable identifier.
+    pub id: String,
+    /// Name shown to people.
+    pub name: String,
+    /// What must be on disk.
+    #[serde(rename = "file")]
+    pub files: Vec<ModelFile>,
+}
+
+/// The manifest shipped with the application.
+pub const Z_IMAGE_TURBO: &str = include_str!("../manifests/z-image-turbo.toml");
+
+/// Parses and checks a manifest.
+///
+/// # Complexity
+/// O(n) in the length of the text.
+pub fn parse(_text: &str) -> Result<Manifest, String> {
+    Err(String::new())
+}
+
+impl Manifest {
+    /// The files not yet complete in `dir`, judged by their size.
+    ///
+    /// # Complexity
+    /// O(f) in the number of files.
+    pub fn missing(&self, _dir: &Path) -> Vec<&ModelFile> {
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(name: &str, sha256: &str) -> String {
+        format!(
+            "id='a'\nname='A'\n[[file]]\nname='{name}'\nurl='http://x/y'\nsize=3\nsha256='{sha256}'\n"
+        )
+    }
+
+    const HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    #[test]
+    fn the_shipped_manifest_is_valid() {
+        let manifest = parse(Z_IMAGE_TURBO).unwrap();
+        assert_eq!(manifest.id, "z-image-turbo");
+        assert_eq!(manifest.files.len(), 3);
+    }
+
+    /// A manifest must never write outside the model folder.
+    #[test]
+    fn rejects_names_that_leave_the_folder() {
+        for name in ["../x", "a/b", "/etc/passwd", "..", ""] {
+            assert!(parse(&with(name, HASH)).is_err(), "{name}");
+        }
+        assert!(parse(&with("ok.gguf", HASH)).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_malformed_hash() {
+        for hash in ["abc", &HASH.to_uppercase(), &"g".repeat(64)] {
+            assert!(parse(&with("a", hash)).is_err(), "{hash}");
+        }
+    }
+
+    #[test]
+    fn lists_files_that_are_absent_or_short() {
+        let dir = std::env::temp_dir().join(format!("sanggar-manifest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = parse(&with("a", HASH)).unwrap();
+        assert_eq!(manifest.missing(&dir).len(), 1);
+        std::fs::write(dir.join("a"), b"ab").unwrap();
+        assert_eq!(manifest.missing(&dir).len(), 1);
+        std::fs::write(dir.join("a"), b"abc").unwrap();
+        assert!(manifest.missing(&dir).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
