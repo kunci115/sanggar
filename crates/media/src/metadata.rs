@@ -1,28 +1,107 @@
 //! The settings of an image travel inside its PNG, in a `tEXt` chunk.
 
 use sanggar_core::job::Request;
+use serde_json::{Value, json};
+
+/// The eight bytes every PNG starts with.
+const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// Keyword of the text chunk, with its terminating zero.
+const KEYWORD: &[u8] = b"sanggar\0";
 
 /// A copy of `png` that remembers `request`.
 ///
 /// # Complexity
 /// O(n) in the size of the image.
-pub fn embed(_png: &[u8], _request: &Request) -> Result<Vec<u8>, String> {
-    Ok(Vec::new())
+pub fn embed(png: &[u8], request: &Request) -> Result<Vec<u8>, String> {
+    // The header chunk comes first and the new chunk goes right after it.
+    let header = match chunks(png).next() {
+        Some((kind, data)) if kind == b"IHDR" => SIGNATURE.len() + 12 + data.len(),
+        _ => return Err("not a PNG".to_owned()),
+    };
+    let (head, tail) = png
+        .split_at_checked(header)
+        .ok_or_else(|| "not a PNG".to_owned())?;
+    let settings = json!({
+        "prompt": request.prompt,
+        "width": request.width,
+        "height": request.height,
+        "steps": request.steps,
+        "seed": request.seed,
+    });
+    let data = [KEYWORD, ascii(&settings.to_string()).as_bytes()].concat();
+    let length = u32::try_from(data.len()).map_err(|_| "settings too long".to_owned())?;
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(b"tEXt");
+    crc.update(&data);
+    Ok([
+        head,
+        &length.to_be_bytes(),
+        b"tEXt",
+        &data,
+        &crc.finalize().to_be_bytes(),
+        tail,
+    ]
+    .concat())
 }
 
 /// The settings stored in `png`, if Sanggar wrote any.
 ///
 /// # Complexity
 /// O(n) in the size of the image.
-pub fn read(_png: &[u8]) -> Option<Request> {
-    None
+pub fn read(png: &[u8]) -> Option<Request> {
+    let text = chunks(png)
+        .filter(|(kind, _)| *kind == b"tEXt")
+        .find_map(|(_, data)| data.strip_prefix(KEYWORD))?;
+    let value: Value = serde_json::from_slice(text).ok()?;
+    let number = |key: &str| u32::try_from(value.get(key)?.as_u64()?).ok();
+    Some(Request {
+        prompt: value.get("prompt")?.as_str()?.to_owned(),
+        width: number("width")?,
+        height: number("height")?,
+        steps: number("steps")?,
+        seed: value.get("seed")?.as_i64()?,
+    })
+}
+
+/// The chunks of a PNG as (type, data), ending at the first malformed one.
+///
+/// # Complexity
+/// O(c) to walk c chunks.
+fn chunks(png: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let mut rest = png.strip_prefix(SIGNATURE).unwrap_or_default();
+    std::iter::from_fn(move || {
+        let (length, after) = rest.split_first_chunk::<4>()?;
+        let (kind, after) = after.split_at_checked(4)?;
+        let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
+        let (data, after) = after.split_at_checked(length)?;
+        rest = after.get(4..)?;
+        Some((kind, data))
+    })
+}
+
+/// Rewrites JSON so that it only holds ASCII, which `tEXt` can carry safely.
+///
+/// # Complexity
+/// O(n) in the length of the text.
+fn ascii(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    let mut units = [0; 2];
+    for character in json.chars() {
+        if character.is_ascii() {
+            out.push(character);
+        } else {
+            for unit in character.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
     fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
         let mut out = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
