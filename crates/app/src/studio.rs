@@ -252,7 +252,10 @@ impl Studio {
         let mut names: Vec<String> = std::fs::read_dir(self.layout.loras())
             .into_iter()
             .flatten()
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter_map(Result::ok)
+            // `file_type` does not follow links, and neither does the engine.
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
             .filter(|name| name.ends_with(".safetensors"))
             .collect();
         names.sort();
