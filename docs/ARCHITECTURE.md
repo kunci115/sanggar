@@ -2,18 +2,25 @@
 
 ## Shape
 
-Tauri 2 UI -> Rust core (tokio) -> `sd-server` child process over loopback HTTP.
-The engine is a sidecar, not FFI: its crash or out-of-memory kill must not take the queue with it.
+Desktop window or browser -> loopback HTTP (`sanggar-api`) -> `sanggar-app` worker ->
+`sd-server` child process over loopback HTTP. MCP is a thin client of the same HTTP API.
+The engine is a sidecar, not FFI: its crash or out-of-memory kill must not take the queue
+with it.
 
-| Crate | Holds | Status |
-| --- | --- | --- |
-| `sanggar-core` | job state machine, queue | done, in memory only |
-| `sanggar-engine` | `Backend` trait, supervisor, `sd-server` client | done for images |
-| `sanggar-cli` | headless generation | spike |
-| `governor` | memory budget, preflight, watchdog | planned |
-| `models` | manifests, downloader | planned |
-| `store` | SQLite (WAL) | planned |
-| `api` | local HTTP and MCP | planned |
+| Crate | Holds |
+| --- | --- |
+| `sanggar-core` | job state machine, queue, request checks, time estimates |
+| `sanggar-engine` | `Backend` trait, runner, supervisor, `sd-server` client, memory plan, model profiles, still/video router |
+| `sanggar-store` | SQLite queue and history |
+| `sanggar-models` | manifests, resumable verified downloads |
+| `sanggar-media` | atomic writes, settings stored inside PNGs |
+| `sanggar-app` | one instance per folder, background worker, cancel, resume |
+| `sanggar-api` | local HTTP, the web page, MCP |
+| `sanggar-cli` | `sanggar serve`, `sanggar mcp`, headless generation |
+| `desktop/` | Tauri window; its own workspace, outside the git hooks |
+
+Departures from the first plan: the page is one plain HTML file (no Svelte or npm), and the
+core is blocking threads (no tokio). Neither was needed at this size.
 
 ## Measured on an M5 16 GB (Z-Image Turbo Q4, 8 steps, `sd-cli` da1c031)
 
@@ -41,18 +48,48 @@ Sampling gained 0-11%; the third prompt is within the machine's noise. Cold run 
 so it is used only when the buffer exceeds half the RAM, or after the engine was lost.
 SQLite state writes take 0.03-0.05 ms.
 
+## Checked end to end (2026-12-08)
+
+- 50 queued 512x512 jobs: all done, with the engine killed during job 11 and the application
+  during job 26. 23 minutes; median 26.9 s; 47 of 50 within 25% of the estimate.
+- Model download resumed from 100 MB through Hugging Face's redirects; hash verified.
+- Upscaling 512 to 1024 by redrawing at strength 0.35: 64 s, composition kept.
+- Five community Z-Image LoRAs: every tensor applied. Pixel-art style visible with its
+  trigger words; the other effects were not judged.
+- Switching still -> video -> still: one engine process at all times.
+
+## Video: the gate and what passes it
+
+Gate: a 3 s 480p clip in under 15 minutes on 16 GB. Wan 2.1 1.3B Q4, 832x480, 49 frames.
+
+| Setup | Result |
+| --- | --- |
+| 20 steps with guidance | 118 s per step, about 39 minutes of sampling: fails |
+| 4 steps (speed LoRA), full decoder, tiled | sampling 248 s, decoding over an hour: fails |
+| 4 steps, tiny decoder, one piece | out of memory |
+| 4 steps, tiny decoder, spatial and temporal tiling | 275 s in all, decoding 21 s: passes |
+
+Quality is draft grade: coherent scene and motion, but shapes drift and objects appear.
+It is offered as "draft video", text only, at most 832x480 and 81 frames. Only 49 frames
+were measured.
+
 ## Known limits
 
-- If the application itself is killed with `SIGKILL`, the engine is left running.
-- Two-pass video sampling restarts its step count; the second pass is currently not shown.
+- If the application is killed with `SIGKILL`, the engine runs on until the next job.
 - The engine gives no failure cause, so a failed generation counts as an engine fault.
-- Two instances on one database would requeue each other's running job.
-- The HTTP client is blocking (`ureq`) on the runner's thread; tokio arrives with the UI.
+- Progress of a video's decoding is not shown.
+- Masks can be sent through the API but not painted in the page.
+- The page does not know a LoRA's trigger words.
+- The desktop bundle is unsigned; notarisation needs an Apple developer account.
+- Not tried on a clean macOS account.
 
 ## Roadmap
 
-0. Spike (weeks 1-2): drive `sd-server`, survive killing it mid-job, stable 1024.
-1. Image alpha on macOS.
-2. LoRA, editing, upscaling, API and MCP.
-3. Video, only if a ~3 s 480p clip finishes in under 15 minutes on 16 GB.
-4. Windows with NVIDIA.
+| Phase | State |
+| --- | --- |
+| 0 spike | done |
+| 1 image alpha on macOS | done except signing, notarisation and a clean-account install |
+| 2 LoRA, editing, upscaling, API, MCP | done; mask painting not in the page |
+| 3 video | gate passed with draft quality; in the application |
+| 4 Windows with NVIDIA | not started: no such machine here |
+| 5 audio, remote engines | to be decided |
