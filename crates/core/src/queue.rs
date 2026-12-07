@@ -1,5 +1,7 @@
 //! First-in, first-out queue that runs one job at a time.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::job::State;
 
 /// Identifies a job; ids grow in submission order.
@@ -21,8 +23,15 @@ pub enum QueueError {
 }
 
 /// All jobs and their order.
+///
+/// `waiting` indexes the queued ids so that starting a job never scans the history.
 #[derive(Debug, Default)]
-pub struct Queue {}
+pub struct Queue {
+    jobs: BTreeMap<JobId, State>,
+    waiting: BTreeSet<JobId>,
+    running: Option<JobId>,
+    next_id: u64,
+}
 
 impl Queue {
     /// Adds a job at the back.
@@ -30,15 +39,19 @@ impl Queue {
     /// # Complexity
     /// O(log n) in the number of jobs.
     pub fn submit(&mut self) -> JobId {
-        JobId(0)
+        let id = JobId(self.next_id);
+        self.next_id += 1;
+        self.jobs.insert(id, State::Queued);
+        self.waiting.insert(id);
+        id
     }
 
     /// The state of a job.
     ///
     /// # Complexity
     /// O(log n) in the number of jobs.
-    pub fn state(&self, _id: JobId) -> Option<State> {
-        None
+    pub fn state(&self, id: JobId) -> Option<State> {
+        self.jobs.get(&id).copied()
     }
 
     /// Moves the oldest waiting job to preflight, unless one is already running.
@@ -46,14 +59,34 @@ impl Queue {
     /// # Complexity
     /// O(log n) in the number of jobs.
     pub fn start_next(&mut self) -> Option<JobId> {
-        None
+        if self.running.is_some() {
+            return None;
+        }
+        let id = self.waiting.pop_first()?;
+        self.jobs.insert(id, State::Preflight);
+        self.running = Some(id);
+        Some(id)
     }
 
     /// Moves a job to `next`. Starting a job is left to [`Queue::start_next`].
     ///
     /// # Complexity
     /// O(log n) in the number of jobs.
-    pub fn advance(&mut self, _id: JobId, _next: State) -> Result<(), QueueError> {
+    pub fn advance(&mut self, id: JobId, next: State) -> Result<(), QueueError> {
+        let state = self.jobs.get_mut(&id).ok_or(QueueError::UnknownJob)?;
+        if next == State::Preflight || !state.can_become(next) {
+            return Err(QueueError::InvalidTransition {
+                from: *state,
+                to: next,
+            });
+        }
+        *state = next;
+        if next.is_terminal() {
+            self.waiting.remove(&id);
+            if self.running == Some(id) {
+                self.running = None;
+            }
+        }
         Ok(())
     }
 
@@ -61,7 +94,12 @@ impl Queue {
     ///
     /// # Complexity
     /// O(log n): only the single running job can need it.
-    pub fn recover(&mut self) {}
+    pub fn recover(&mut self) {
+        if let Some(id) = self.running.take() {
+            self.jobs.insert(id, State::Queued);
+            self.waiting.insert(id);
+        }
+    }
 }
 
 #[cfg(test)]
