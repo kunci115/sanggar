@@ -770,4 +770,20 @@ mod tests {
         // A video's time says nothing about a still's.
         assert_eq!(studio.estimate(&request("a")), None);
     }
+
+    /// The engine ignores links, so offering one would only get the job refused.
+    #[test]
+    fn lists_only_the_loras_the_engine_will_find() {
+        let folder = Folder::new("loras");
+        let studio = folder.start(true);
+        let loras = Layout::new(&folder.0).loras();
+        std::fs::write(loras.join("b.safetensors"), b"x").unwrap();
+        std::fs::write(folder.0.join("elsewhere.safetensors"), b"x").unwrap();
+        std::os::unix::fs::symlink(
+            folder.0.join("elsewhere.safetensors"),
+            loras.join("a.safetensors"),
+        )
+        .unwrap();
+        assert_eq!(studio.loras(), ["b.safetensors"]);
+    }
 }
