@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use sanggar_cli::args::{self, Args};
 use sanggar_cli::output::write_atomically;
 use sanggar_core::job::State;
-use sanggar_core::queue::{JobId, Queue};
+use sanggar_core::queue::JobQueue;
 use sanggar_engine::client::SdServer;
 use sanggar_engine::runner::{Host, Request, run};
 use sanggar_engine::supervisor::{Launch, Supervisor};
+use sanggar_store::queue::SqliteQueue;
 
 const PROMPT: &str = "A red scooter in front of a small coffee shop, morning light, photograph";
 
@@ -64,10 +65,10 @@ fn say(line: &str) {
     let _ = writeln!(io::stdout(), "{line}");
 }
 
-/// Queues `count` images and runs them one after another.
+/// Queues `count` new images, then runs everything waiting, unfinished work first.
 ///
 /// # Complexity
-/// O(count * p log count) for p polls per job.
+/// O(j p log n) for j jobs run, p polls per job and n jobs ever stored.
 fn generate(args: Args) -> Result<(), String> {
     std::fs::create_dir_all(&args.out).map_err(|e| e.to_string())?;
     let model = |name: &str| args.models.join(name).display().to_string();
@@ -89,12 +90,10 @@ fn generate(args: Args) -> Result<(), String> {
     };
     let base = format!("http://127.0.0.1:{}", args.port);
     let mut engine = SdServer::new(&base, Supervisor::new(launch));
-    let mut queue = Queue::default();
-    let ids: Vec<JobId> = (0..args.count).map(|_| queue.submit()).collect();
-    let mut failures = 0;
-    for (seed, expected) in (42..).zip(ids) {
-        let id = queue.start_next().ok_or("the queue did not start a job")?;
-        debug_assert_eq!(id, expected);
+    let text = |e: sanggar_store::queue::Error| format!("{e:?}");
+    let mut queue = SqliteQueue::open(&args.db).map_err(text)?;
+    queue.recover().map_err(text)?;
+    for seed in (42..).take(args.count as usize) {
         let request = Request {
             prompt: PROMPT.into(),
             width: args.size,
@@ -102,14 +101,21 @@ fn generate(args: Args) -> Result<(), String> {
             steps: 8,
             seed,
         };
+        queue.submit(&request).map_err(text)?;
+    }
+    let mut failures = 0;
+    while let Some(id) = queue.start_next().map_err(text)? {
+        let request = queue
+            .request(id)
+            .map_err(text)?
+            .ok_or("a queued job has no request")?;
         let mut console = Console {
-            path: args.out.join(format!("image-{seed}.png")),
+            path: args.out.join(format!("image-{}.png", id.get())),
             started: Instant::now(),
             last: None,
         };
-        say(&format!("job {seed}"));
-        let end = run(&mut queue, id, &request, &mut engine, &mut console)
-            .map_err(|e| format!("{e:?}"))?;
+        say(&format!("job {}", id.get()));
+        let end = run(&mut queue, id, &request, &mut engine, &mut console).map_err(text)?;
         say(&format!(
             "  {:6.1}s {end:?} (engine pid {:?})",
             console.started.elapsed().as_secs_f32(),
@@ -127,7 +133,7 @@ fn generate(args: Args) -> Result<(), String> {
 /// Parses the options and generates.
 ///
 /// # Complexity
-/// O(count * p log count), as in [`generate`].
+/// O(j p log n), as in [`generate`].
 fn main() -> ExitCode {
     match args::parse(std::env::args().skip(1)).and_then(generate) {
         Ok(()) => ExitCode::SUCCESS,

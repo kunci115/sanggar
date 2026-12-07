@@ -27,7 +27,7 @@ pub struct Args {
 /// O(n) in the number of arguments.
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut args = args.into_iter();
-    let (mut engine, mut models, mut out) = (None, None, None);
+    let (mut engine, mut models, mut out, mut db) = (None, None, None, None);
     let (mut count, mut size, mut port) = (1, 512, 18787);
     while let Some(name) = args.next() {
         let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
@@ -35,6 +35,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--engine" => engine = Some(PathBuf::from(value)),
             "--models" => models = Some(PathBuf::from(value)),
             "--out" => out = Some(PathBuf::from(value)),
+            "--db" => db = Some(PathBuf::from(value)),
             "--count" => count = number(&name, &value)?,
             "--size" => size = number(&name, &value)?,
             "--port" => port = number(&name, &value)?,
@@ -42,11 +43,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         }
     }
     let required = |value: Option<PathBuf>, name| value.ok_or(format!("{name} is required"));
+    let out = required(out, "--out")?;
     Ok(Args {
-        db: PathBuf::new(),
+        db: db.unwrap_or_else(|| out.join("jobs.db")),
         engine: required(engine, "--engine")?,
         models: required(models, "--models")?,
-        out: required(out, "--out")?,
+        out,
         count,
         size,
         port,
