@@ -28,11 +28,25 @@ VAE decode unchanged at 10 s). On battery with other apps open: repeat in clean 
 - Cancelling takes effect at the next step.
 - Killing the engine mid-job: restarted and finished automatically (checked 2026-12-08).
 
+## Speed at 1024x1024 (2026-12-08, flash attention pinned)
+
+| Prompt | 8 evaluations, sampling / total | 7 evaluations, sampling / total | PSNR 7 vs 8 |
+| --- | --- | --- | --- |
+| text | 117 / 139 s | 107 / 124 s | 55.3 dB |
+| face | 127 / 155 s | 113 / 123 s | 57.7 dB |
+| detail | 126 / 154 s | 126 / 138 s | 44.3 dB |
+
+Sampling gained 0-11%; the third prompt is within the machine's noise. Cold run through
+`sanggar`: 130 s. VAE tiling cuts the decode buffer from 6.7 GB to 0.4 GB and adds about 15 s,
+so it is used only when the buffer exceeds half the RAM, or after the engine was lost.
+SQLite state writes take 0.03-0.05 ms.
+
 ## Known limits
 
 - If the application itself is killed with `SIGKILL`, the engine is left running.
 - Two-pass video sampling restarts its step count; the second pass is currently not shown.
 - The engine gives no failure cause, so a failed generation counts as an engine fault.
+- Two instances on one database would requeue each other's running job.
 - The HTTP client is blocking (`ureq`) on the runner's thread; tokio arrives with the UI.
 
 ## Roadmap
