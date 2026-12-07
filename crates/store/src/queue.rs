@@ -529,4 +529,19 @@ mod tests {
         drop(queue);
         SqliteQueue::open(&path).unwrap();
     }
+
+    /// Fetching a model happens once; it must not distort later estimates.
+    #[test]
+    fn does_not_count_downloading_in_the_time_a_job_took() {
+        let db = Scratch::new("download-time");
+        let mut queue = db.open();
+        let id = queue.submit(&request("a")).unwrap();
+        queue.start_next().unwrap();
+        queue.advance(id, State::Downloading).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        queue.advance(id, State::Loading).unwrap();
+        queue.advance(id, State::Done).unwrap();
+        let seconds = queue.job(id).unwrap().unwrap().seconds.unwrap();
+        assert!(seconds < 0.06, "{seconds}");
+    }
 }
