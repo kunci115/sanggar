@@ -51,15 +51,37 @@ impl State {
     /// # Complexity
     /// O(1).
     pub fn is_terminal(self) -> bool {
-        false
+        matches!(self, State::Done | State::Failed(_) | State::Cancelled)
     }
 
     /// Whether a job in this state may move to `next`.
     ///
     /// # Complexity
     /// O(1).
-    pub fn can_become(self, _next: State) -> bool {
-        false
+    pub fn can_become(self, next: State) -> bool {
+        use State::*;
+        if self.is_terminal() {
+            return false;
+        }
+        match (self, next) {
+            (_, Failed(_) | Cancelled) => true,
+            (Queued, Preflight)
+            | (Preflight, Downloading | Loading)
+            | (Downloading, Loading)
+            | (Loading, Encoding)
+            | (Decoding, Saving)
+            | (Saving, Done) => true,
+            (Encoding, Sampling { step, total }) => step == 0 && total > 0,
+            (
+                Sampling { step, total },
+                Sampling {
+                    step: next_step,
+                    total: next_total,
+                },
+            ) => next_total == total && next_step > step && next_step <= total,
+            (Sampling { step, total }, Decoding) => step == total,
+            _ => false,
+        }
     }
 }
 
