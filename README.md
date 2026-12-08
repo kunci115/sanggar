@@ -39,10 +39,11 @@ Prompts, pictures and results stay on your machine. No account, no cloud, no per
 | Animate a picture | from a still or your own PNG/JPEG, up to 1280x704 and 49 frames at 24 fps |
 | Queue that survives | jobs are kept in SQLite; a killed engine or application resumes |
 | Settings travel | each PNG carries the settings that made it |
+| Product ad | 15 s vertical video from your own product photos, with text and music |
 | Local API and MCP | script it, or let an assistant drive it |
 | Model downloads | on first use, resumable, checked against SHA-256 |
 
-Sound, lip sync, multi-shot films and user accounts are **not** there.
+Voice, lip sync, free-form multi-shot films and user accounts are **not** there.
 
 ## Requirements
 
@@ -51,6 +52,8 @@ Sound, lip sync, multi-shot films and user accounts are **not** there.
 - `sd-server` from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp),
   tested at commit `da1c031`. Use a release build or build it from source as that project
   describes. Keep `libstable-diffusion.dylib` beside it.
+- For product ads: macOS 14 or later, the Swift compiler (`xcode-select --install`) and
+  `ffmpeg` (`brew install ffmpeg`).
 - Disk space for the models you use: 6.7 GB for images, up to 15.3 GB for everything.
 
 ## Quick start
@@ -59,6 +62,7 @@ Sound, lip sync, multi-shot films and user accounts are **not** there.
 git clone https://github.com/kunci115/sanggar.git
 cd sanggar
 cargo build --release
+scripts/vision.sh        # photo cutter, only for product ads
 target/release/sanggar serve --engine /path/to/sd-server --open
 ```
 
@@ -85,6 +89,22 @@ program, then at `<home>/engine/sd-server`. `SANGGAR_HOME` replaces the default 
 3. **Make a draft video** from words alone, for quick ideas.
 
 The interface is in Indonesian. Prompts work best in English.
+
+### Product ads
+
+The tab **Iklan produk** turns photos of a real product into a 15 second 1080x1920 video.
+The model only draws the empty scene; **the product is cut out of your photos and never
+redrawn**, so its text and logo stay exact.
+
+1. Create a project and add up to 6 photos, front first. Apple Vision cuts the product out.
+2. Drag a box over anything that must not be published (unique codes, PINs). Tick
+   **Sudah saya periksa** on every photo; no video is made before that.
+3. Draw three scenes, choose one, click where the product stands and set its height.
+4. Write the text of each of the 7 shots, then press **Buat video**.
+
+The opening scene can be animated (about 5 minutes more). The music is a simple beat made by
+the program, so it carries no third-party rights. Check that anything else visible in the scene,
+such as a vehicle that resembles a real brand, is acceptable to publish.
 
 **LoRAs:** put `.safetensors` files (real files, not links) in `<home>/models/loras`. Style
 LoRAs usually need their trigger words in the prompt.
@@ -145,6 +165,13 @@ curl -s "http://127.0.0.1:$PORT/api/jobs" \
 | `POST /api/estimate` | how long a job would take |
 | `GET /api/loras` | LoRA files available |
 | `GET /api/status` | state of the studio |
+| `POST /api/ads`, `GET /api/ads` | new ad `{"name"}`; list |
+| `GET/PUT /api/ads/{id}` | settings, render state |
+| `POST /api/ads/{id}/photos` | add a photo (raw PNG, JPEG or HEIC) |
+| `GET /api/ads/{id}/photos/{n}` | the cutout |
+| `GET /api/ads/{id}/frame?shot=` | preview of one shot |
+| `POST /api/ads/{id}/render` | make the video; `{"captions": [base64 PNG or null]}` |
+| `GET /api/ads/{id}/video` | the MP4 |
 
 Fields of a job:
 
@@ -197,6 +224,9 @@ This builds `Sanggar.app` with the engine inside, using Tauri (installed on firs
 folder must hold `sd-server`, `libstable-diffusion.dylib` and the two license texts that come
 with them. The bundle is unsigned.
 
+The bundle does not carry the photo cutter yet. For product ads in the desktop window, run
+`scripts/vision.sh "$HOME/Library/Application Support/Sanggar/engine"` once.
+
 ## Architecture
 
 ```
@@ -218,7 +248,8 @@ the queue with it.
 | `sanggar-engine` | engine client, supervisor, memory plan, model profiles, router |
 | `sanggar-store` | SQLite queue and history |
 | `sanggar-models` | manifests, resumable verified downloads |
-| `sanggar-media` | atomic writes, settings stored inside PNGs |
+| `sanggar-media` | atomic writes, PNG and WAV, settings stored inside PNGs |
+| `sanggar-ad` | ad storyboard, compositing, camera moves, music (no I/O) |
 | `sanggar-app` | one instance per folder, background worker, cancel, resume |
 | `sanggar-api` | local HTTP, the web page, MCP |
 | `sanggar-cli` | `serve`, `mcp`, headless generation |
@@ -244,6 +275,7 @@ Tests need neither a model nor the engine.
 | Symptom | Try |
 | --- | --- |
 | `sd-server not found` | pass `--engine`, or set `SANGGAR_ENGINE` |
+| Ads say the cutter is missing | run `scripts/vision.sh` |
 | A job fails | read `engine.log` in the data folder |
 | Jobs are slow or the machine swaps | close other applications; use a smaller size |
 | A second studio will not start | one runs per data folder; stop the other one |
@@ -254,6 +286,8 @@ Tests need neither a model nor the engine.
 - Video is a draft: motion can be too small, or smear when the subject moves far.
 - Text and logos inside a generated video are redrawn and come out wrong. If a product must
   stay exact, composite the real picture over the video instead.
+- Product ads have one fixed 7-shot layout. Cutting was tried on one product (a metal can).
+- Video playback of an ad was not tried in the desktop window.
 - Progress of a video's decoding is not shown.
 - Masks work through the API; the page cannot paint them.
 - If the application is killed with `SIGKILL`, the engine runs on until the next job.
@@ -269,8 +303,7 @@ Tests need neither a model nor the engine.
 | Windows with NVIDIA | not started |
 | Audio, remote engines | to be decided |
 
-Being considered: a storyboard pipeline that plans several shots, keeps a product exact across
-them and asks for approval at each stage. Nothing of it is built.
+Being considered: a local language model that drafts the storyboard and its text.
 
 ## Contributing
 
