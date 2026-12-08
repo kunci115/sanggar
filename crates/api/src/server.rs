@@ -253,6 +253,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let manifest = Manifest {
             id: "m".into(),
+            folder: None,
             name: "M".into(),
             files: Vec::new(),
         };

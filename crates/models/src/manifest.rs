@@ -22,12 +22,28 @@ pub struct ModelFile {
 pub struct Manifest {
     /// Stable identifier.
     pub id: String,
+    /// Folder of its files, when it shares one with another model.
+    #[serde(default)]
+    pub folder: Option<String>,
     /// Name shown to people.
     pub name: String,
     /// What must be on disk.
     #[serde(rename = "file")]
     pub files: Vec<ModelFile>,
 }
+
+impl Manifest {
+    /// Name of the folder that holds this model's files.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn folder(&self) -> &str {
+        &self.id
+    }
+}
+
+/// Turning a picture into a video.
+pub const WAN_ANIMATE: &str = include_str!("../manifests/wan22-animate.toml");
 
 /// The manifest shipped with the application.
 pub const Z_IMAGE_TURBO: &str = include_str!("../manifests/z-image-turbo.toml");
@@ -115,6 +131,15 @@ mod tests {
     fn the_video_manifest_is_valid() {
         let manifest = parse(WAN_DRAFT_VIDEO).unwrap();
         assert_eq!(manifest.files.len(), 4);
+    }
+
+    #[test]
+    fn animation_shares_the_folder_of_draft_video() {
+        let animate = parse(WAN_ANIMATE).unwrap();
+        assert_eq!(animate.files.len(), 4);
+        assert_eq!(animate.folder(), parse(WAN_DRAFT_VIDEO).unwrap().folder());
+        let escaping = "id = \"a\"\nname = \"A\"\nfolder = \"../x\"\nfile = []\n";
+        assert!(parse(escaping).is_err());
     }
 
     #[test]

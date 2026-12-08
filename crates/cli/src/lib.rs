@@ -88,6 +88,7 @@ pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<Launche
     let catalog = Catalog {
         still: manifest::parse(manifest::Z_IMAGE_TURBO)?,
         video: Some(video),
+        animate: Some(manifest::parse(manifest::WAN_ANIMATE)?),
     };
     let studio = Studio::start(layout, catalog, backend, Duration::from_millis(500))
         .map_err(|error| format!("{error:?}"))?;

@@ -48,6 +48,8 @@ pub struct Catalog {
     pub still: Manifest,
     /// Videos; its files live in a folder named after it.
     pub video: Option<Manifest>,
+    /// Videos that start from a picture.
+    pub animate: Option<Manifest>,
 }
 
 impl From<Manifest> for Catalog {
@@ -56,7 +58,11 @@ impl From<Manifest> for Catalog {
     /// # Complexity
     /// O(1).
     fn from(still: Manifest) -> Self {
-        Self { still, video: None }
+        Self {
+            still,
+            video: None,
+            animate: None,
+        }
     }
 }
 
@@ -572,6 +578,7 @@ mod tests {
         ) -> Result<Studio, Error> {
             let manifest = Manifest {
                 id: "m".into(),
+                folder: None,
                 name: "M".into(),
                 files,
             };
@@ -704,6 +711,49 @@ mod tests {
         assert_eq!(state, State::Failed(Failure::Download));
     }
 
+    #[test]
+    fn fetches_the_model_of_the_kind_of_job() {
+        let folder = Folder::new("kinds");
+        let unreachable = Manifest {
+            id: "a".into(),
+            folder: None,
+            name: "A".into(),
+            files: vec![sanggar_models::manifest::ModelFile {
+                name: "w".into(),
+                url: "http://127.0.0.1:1/w".into(),
+                size: 1,
+                sha256: "0".repeat(64),
+            }],
+        };
+        let catalog = Catalog {
+            animate: Some(unreachable),
+            ..Catalog::from(Manifest {
+                id: "m".into(),
+                folder: None,
+                name: "M".into(),
+                files: Vec::new(),
+            })
+        };
+        let engine = Fake {
+            finishes: true,
+            cancelled: false,
+        };
+        let layout = Layout::new(&folder.0);
+        let studio = Studio::start(layout, catalog, engine, Duration::from_millis(2)).unwrap();
+        let mut moving = request("a");
+        (moving.width, moving.height, moving.steps, moving.frames) = (832, 480, 4, 49);
+        let from_words = studio.submit(&moving).unwrap();
+        assert_eq!(wait(&studio, from_words, State::is_terminal), State::Done);
+        moving.init = Some(sanggar_core::job::Init {
+            image: "a.png".into(),
+            mask: None,
+            strength: 50,
+        });
+        let from_a_picture = studio.submit(&moving).unwrap();
+        let state = wait(&studio, from_a_picture, State::is_terminal);
+        assert_eq!(state, State::Failed(Failure::Download));
+    }
+
     /// A desktop application exits without dropping what its threads share.
     #[test]
     fn shutting_down_releases_the_engine() {
@@ -741,6 +791,7 @@ mod tests {
         );
         let manifest = Manifest {
             id: "m".into(),
+            folder: None,
             name: "M".into(),
             files: Vec::new(),
         };

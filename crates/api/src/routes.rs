@@ -424,6 +424,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             let manifest = Manifest {
                 id: "m".into(),
+                folder: None,
                 name: "M".into(),
                 files: Vec::new(),
             };
@@ -628,5 +629,30 @@ mod tests {
             "",
         ));
         assert_eq!((output.status, output.content_type), (200, "video/webm"));
+    }
+
+    #[test]
+    fn animates_the_picture_of_an_earlier_job() {
+        let server = Server::new("animate");
+        let make = |body: String| {
+            let (status, made) = server.call("POST", "/api/jobs", &body);
+            assert_eq!(status, 201, "{made}");
+            let id = made["id"].as_u64().unwrap();
+            let started = Instant::now();
+            loop {
+                let (_, job) = server.call("GET", &format!("/api/jobs/{id}"), "");
+                if job["state"] == "done" {
+                    return (id, job);
+                }
+                assert!(started.elapsed() < Duration::from_secs(5), "{job}");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let (still, _) = make(r#"{"prompt":"a","width":1024,"height":1024}"#.to_owned());
+        let (clip, job) = make(json!({"prompt":"b","init_job":still,"frames":49}).to_string());
+        assert_eq!((&job["width"], &job["height"]), (&json!(608), &json!(608)));
+        assert_eq!((&job["steps"], &job["frames"]), (&json!(4), &json!(49)));
+        let again = json!({"prompt":"c","init_job":clip,"frames":49}).to_string();
+        assert_eq!(server.call("POST", "/api/jobs", &again).0, 400);
     }
 }
