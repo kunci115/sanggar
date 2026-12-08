@@ -69,7 +69,17 @@ Gate: a 3 s 480p clip in under 15 minutes on 16 GB. Wan 2.1 1.3B Q4, 832x480, 49
 | 4 steps, tiny decoder, one piece | out of memory |
 | 4 steps, tiny decoder, spatial and temporal tiling | 275 s in all, decoding 21 s: passes |
 
-Quality is draft grade: coherent scene and motion, but shapes drift and objects appear.
+The sampler matters more than the step count: LCM, which re-noises between steps as the
+distilled model was trained to, replaced Euler. Same seed, about the same time (255-270 s):
+
+| Prompt | Euler | LCM |
+| --- | --- | --- |
+| cat on a surfboard | painted-over fur, speckled sky | clean |
+| waves at sunset | harsh contrast, painted look | looks filmed |
+| steaming coffee | warped saucer and table | clean |
+
+It remains a "draft": three calm scenes are all that was judged with LCM, and a vehicle
+scene, tried only with Euler, drifted badly.
 It is offered as "draft video", text only, at most 832x480 and 81 frames. Only 49 frames
 were measured.
 
