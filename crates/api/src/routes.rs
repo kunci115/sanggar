@@ -739,6 +739,18 @@ mod tests {
     }
 
     #[test]
+    fn video_quality_and_download_size_can_be_chosen() {
+        has(&[
+            "Draft 480p",
+            "HD 720p",
+            "MP4 720p",
+            "MP4 1080p (enlarged)",
+            "/export?size=",
+            "1080 × 1920",
+        ]);
+    }
+
+    #[test]
     fn a_build_is_picked_up_again_and_shared_between_tabs() {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));

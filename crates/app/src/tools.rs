@@ -43,6 +43,11 @@ pub trait Tools: Send + Sync {
         sound: &Path,
         out: &Path,
     ) -> Result<Box<dyn Encoder>, String>;
+    /// Writes `source` as an MP4 at `out` whose shorter side is `short` pixels.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn resize(&self, source: &Path, short: u32, out: &Path) -> Result<(), String>;
 }
 
 /// The arguments that make `ffmpeg` turn raw frames and a sound into an MP4.
@@ -62,6 +67,14 @@ pub fn encode_args(size: (u32, u32), fps: u32, sound: &Path, out: &Path) -> Vec<
     args.extend(rest.split_whitespace().map(str::to_owned));
     args.push(out.display().to_string());
     args
+}
+
+/// The arguments that make `ffmpeg` write a video as an MP4 whose shorter side is `short`.
+///
+/// # Complexity
+/// O(1).
+pub fn export_args(_source: &Path, _short: u32, _out: &Path) -> Vec<String> {
+    Vec::new()
 }
 
 /// The first of `candidates` that is a file.
@@ -131,6 +144,14 @@ fn complaint(name: &str, output: &std::process::Output) -> String {
 }
 
 impl Tools for SystemTools {
+    /// Runs `ffmpeg`.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn resize(&self, _source: &Path, _short: u32, _out: &Path) -> Result<(), String> {
+        Err("not yet".into())
+    }
+
     /// Runs the cutter.
     ///
     /// # Complexity

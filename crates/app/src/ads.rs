@@ -557,6 +557,9 @@ mod tests {
     }
 
     impl Tools for Fake {
+        fn resize(&self, _: &Path, _: u32, out: &Path) -> Result<(), String> {
+            std::fs::write(out, b"mp4").map_err(|e| e.to_string())
+        }
         fn cut(&self, photo: &Path, out: &Path) -> Result<(), String> {
             let bytes = std::fs::read(photo).map_err(|e| e.to_string())?;
             self.seen.lock().unwrap().cut.push(bytes);

@@ -197,6 +197,7 @@ mod tests {
     use sanggar_models::manifest::Manifest;
 
     use super::*;
+    use crate::routes::{Guard, Incoming, handle};
 
     struct Instantly;
 
@@ -238,6 +239,9 @@ mod tests {
     }
 
     impl Tools for Fake {
+        fn resize(&self, _: &Path, _: u32, out: &Path) -> Result<(), String> {
+            std::fs::write(out, b"mp4").map_err(|e| e.to_string())
+        }
         fn cut(&self, _: &Path, out: &Path) -> Result<(), String> {
             std::fs::write(out, small()).map_err(|e| e.to_string())
         }
@@ -302,6 +306,11 @@ mod tests {
 
         /// A finished picture job whose file is a real PNG.
         fn scene(&self) -> u64 {
+            self.job(1)
+        }
+
+        /// A finished job of that many frames, its file written over with a real PNG.
+        fn job(&self, frames: u32) -> u64 {
             let studio = self.0.as_ref().unwrap();
             let request = Request {
                 prompt: "garage".into(),
@@ -311,7 +320,7 @@ mod tests {
                 seed: 1,
                 init: None,
                 loras: Vec::new(),
-                frames: 1,
+                frames,
             };
             let id = studio.submit(&request).unwrap();
             let start = Instant::now();
@@ -322,6 +331,39 @@ mod tests {
             std::fs::write(studio.image(id).unwrap(), small()).unwrap();
             JobId::get(id)
         }
+    }
+
+    #[test]
+    fn a_clip_is_downloaded_as_mp4_in_the_size_asked_for() {
+        let bench = Bench::new("export");
+        let studio = bench.0.as_ref().unwrap();
+        let guard = Guard {
+            port: 1,
+            token: "t".into(),
+        };
+        let get = |url: String| {
+            handle(
+                studio,
+                &guard,
+                &Incoming {
+                    method: "GET".into(),
+                    url,
+                    host: "127.0.0.1:1".into(),
+                    authorization: "Bearer t".into(),
+                    body: Vec::new(),
+                },
+            )
+        };
+        let still = bench.scene();
+        let clip = bench.job(9);
+        let made = get(format!("/api/jobs/{clip}/export?size=1080"));
+        assert_eq!((made.status, made.content_type), (200, "video/mp4"));
+        assert_eq!(get(format!("/api/jobs/{clip}/export?size=99")).status, 400);
+        assert_eq!(get(format!("/api/jobs/{clip}/export")).status, 400);
+        assert_eq!(
+            get(format!("/api/jobs/{still}/export?size=720")).status,
+            409
+        );
     }
 
     #[test]

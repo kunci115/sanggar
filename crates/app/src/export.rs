@@ -1,0 +1,94 @@
+//! Videos handed out at the size asked for.
+
+use std::path::{Path, PathBuf};
+
+use crate::studio::Error;
+use crate::tools::Tools;
+
+/// The sizes offered, named by the shorter side.
+pub const SIZES: [u32; 2] = [720, 1080];
+
+/// `source` as an MP4 with the shorter side `short`, kept in `folder` as `name` for next time.
+///
+/// # Complexity
+/// O(1) when already made, else O(f p) for f frames of p pixels.
+pub fn resized(
+    _tools: &dyn Tools,
+    _source: &Path,
+    _folder: &Path,
+    _name: &str,
+    _short: u32,
+) -> Result<PathBuf, Error> {
+    Err(Error::NotRunnable)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Mutex;
+
+    use sanggar_ad::raster::Picture;
+
+    use super::*;
+    use crate::tools::{Encoder, export_args};
+
+    #[derive(Default)]
+    struct Counting(Mutex<Vec<u32>>);
+
+    impl Tools for Counting {
+        fn cut(&self, _: &Path, _: &Path) -> Result<(), String> {
+            Err("not here".into())
+        }
+        fn clip(&self, _: &Path, _: (u32, u32)) -> Result<Vec<Picture>, String> {
+            Err("not here".into())
+        }
+        fn encoder(
+            &self,
+            _: (u32, u32),
+            _: u32,
+            _: &Path,
+            _: &Path,
+        ) -> Result<Box<dyn Encoder>, String> {
+            Err("not here".into())
+        }
+        fn resize(&self, _: &Path, short: u32, out: &Path) -> Result<(), String> {
+            self.0.lock().unwrap().push(short);
+            std::fs::write(out, b"mp4").map_err(|e| e.to_string())
+        }
+    }
+
+    #[test]
+    fn a_size_is_made_once_and_then_reused() {
+        let folder = std::env::temp_dir().join(format!("sanggar-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let tools = Counting::default();
+        let source = Path::new("clip.webm");
+        let first = resized(&tools, source, &folder, "7", 1080).unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"mp4");
+        assert_eq!(resized(&tools, source, &folder, "7", 1080).unwrap(), first);
+        assert_ne!(resized(&tools, source, &folder, "7", 720).unwrap(), first);
+        assert_eq!(*tools.0.lock().unwrap(), vec![1080, 720]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn only_the_offered_sizes_are_made() {
+        let tools = Counting::default();
+        for short in [0, 64, 4320] {
+            let asked = resized(&tools, Path::new("a"), Path::new("b"), "1", short);
+            assert!(matches!(asked, Err(Error::Invalid(_))), "{short}");
+        }
+        assert!(tools.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_shorter_side_gets_the_size_asked_for() {
+        let args = export_args(Path::new("in.webm"), 1080, Path::new("out.part"));
+        let line = args.join(" ");
+        assert!(line.contains("-i in.webm"), "{line}");
+        assert!(line.contains("if(lt(iw,ih),1080,-2)"), "{line}");
+        assert!(line.contains("if(lt(iw,ih),-2,1080)"), "{line}");
+        assert!(line.ends_with("-f mp4 out.part"), "{line}");
+    }
+}
