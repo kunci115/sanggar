@@ -41,7 +41,36 @@ pub struct Request {
     pub frames: u32,
 }
 
+/// What a request asks for; each kind has its own model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// One image.
+    Still,
+    /// A video from words alone.
+    Video,
+    /// A video that starts from a picture.
+    Animation,
+}
+
+/// The largest size of the same shape as `width` x `height`, on a 32-pixel grid, within
+/// `area` pixels.
+///
+/// # Complexity
+/// O(1).
+pub fn fit(width: u32, height: u32, area: u64) -> (u32, u32) {
+    let _ = area;
+    (width, height)
+}
+
 impl Request {
+    /// Which model serves this request.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn kind(&self) -> Kind {
+        Kind::Still
+    }
+
     /// Why the engine should not be given this request, if it should not.
     ///
     /// # Complexity
@@ -397,6 +426,55 @@ mod tests {
         let mut adapted = video(832, 480, 49);
         adapted.loras = adapted_loras();
         assert!(adapted.check().is_err());
+    }
+
+    fn animation(width: u32, height: u32, frames: u32) -> Request {
+        let mut request = video(width, height, frames);
+        request.init = Some(Init {
+            image: "a.png".into(),
+            mask: None,
+            strength: 50,
+        });
+        request
+    }
+
+    #[test]
+    fn tells_stills_videos_and_animations_apart() {
+        assert_eq!(video(832, 480, 1).kind(), Kind::Still);
+        assert_eq!(video(832, 480, 49).kind(), Kind::Video);
+        assert_eq!(animation(832, 480, 49).kind(), Kind::Animation);
+    }
+
+    #[test]
+    fn animates_a_picture_up_to_what_was_measured() {
+        assert_eq!(animation(832, 480, 49).check(), Ok(()));
+        assert_eq!(animation(1280, 704, 49).check(), Ok(()));
+        for request in [
+            animation(1280, 704, 53),
+            animation(1312, 704, 49),
+            animation(848, 480, 49),
+        ] {
+            assert!(
+                request.check().is_err(),
+                "{}x{}",
+                request.width,
+                request.height
+            );
+        }
+        let mut masked = animation(832, 480, 49);
+        masked
+            .init
+            .iter_mut()
+            .for_each(|i| i.mask = Some("m.png".into()));
+        assert!(masked.check().is_err());
+    }
+
+    #[test]
+    fn keeps_the_shape_of_the_picture_when_choosing_a_video_size() {
+        assert_eq!(fit(832, 480, 832 * 480), (832, 480));
+        assert_eq!(fit(1024, 1024, 832 * 480), (608, 608));
+        assert_eq!(fit(512, 512, 832 * 480), (608, 608));
+        assert_eq!(fit(1280, 704, 832 * 480), (832, 448));
     }
 
     fn adapted_loras() -> Vec<Lora> {
