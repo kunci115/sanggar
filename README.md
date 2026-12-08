@@ -452,7 +452,8 @@ Issues and pull requests are welcome, above all from machines we do not have. Se
 
 ## License and credits
 
-No license file yet, which means all rights are reserved until one is added.
+[MIT](LICENSE). This covers Sanggar's own code only: the engine and every model carry their own
+licenses.
 
 Sanggar stands on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) and
 [ggml](https://github.com/ggml-org/ggml) for inference, and on the model authors named above.

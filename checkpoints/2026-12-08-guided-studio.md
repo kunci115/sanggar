@@ -50,7 +50,7 @@ Machine: Apple M5, 16 GB, macOS. Engine: stable-diffusion.cpp `da1c031`. No othe
 - HTTP range requests for video (Safari and the desktop window may need them; not checked).
 - Cutter and voice inside the desktop bundle; signing and notarisation; clean-account install.
 - Linux and Windows (see [HARDWARE.md](../docs/HARDWARE.md)).
-- A license file.
+- ~~A license file.~~ MIT was added later the same day.
 
 ## Lessons
 

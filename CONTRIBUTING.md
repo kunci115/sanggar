@@ -53,6 +53,10 @@ Include: machine, GPU and memory; operating system; engine commit and backend; m
 quantisation; size, frames and steps; seconds (cold and warm); peak memory; and the picture or
 clip itself. Say what failed, too.
 
+## License
+
+Sanggar is [MIT](LICENSE) licensed, and contributions are accepted under the same terms.
+
 ## Before opening a pull request
 
 Run `scripts/check.sh`. Say what you verified for real and what only the tests cover. Do not
