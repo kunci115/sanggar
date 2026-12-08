@@ -5,14 +5,17 @@ Prompts, pictures and results stay on your machine. No account, no cloud, no per
 
 *Sanggar* is Indonesian for a studio or workshop where art is made.
 
-> **Status: early (0.1).** It works end to end on an Apple M5 with 16 GB. It has not been tried
-> on another machine or on a clean macOS account, and video is draft quality.
+> **Status: early (0.1).** It works on an Apple M5 with 16 GB. It has not been tried on another
+> machine or on a clean macOS account, and video is draft quality.
+
+**More:** [hardware and quality tiers](docs/HARDWARE.md) · [contributing](CONTRIBUTING.md) ·
+[what is built and checked](checkpoints/README.md) · [architecture](docs/ARCHITECTURE.md)
 
 ## Contents
 
 - [Features](#features)
 - [Requirements](#requirements)
-- [Quick start](#quick-start)
+- [Install](#install)
 - [Using the studio](#using-the-studio)
 - [Models](#models)
 - [Performance](#performance)
@@ -39,35 +42,63 @@ Prompts, pictures and results stay on your machine. No account, no cloud, no per
 | Animate a picture | from a still or your own PNG/JPEG, up to 1280x704 and 49 frames at 24 fps |
 | Queue that survives | jobs are kept in SQLite; a killed engine or application resumes |
 | Settings travel | each PNG carries the settings that made it |
-| Product ad | 15 s vertical video from your own product photos, with text and music |
+| Product ad | 15 s vertical video from your own product photos, with text, music and optional voice-over |
+| Anime look | redraw a picture as anime, then set it in motion |
+| Download | video as 720p or 1080p (enlarged) MP4, optionally smoothed to 48 fps |
 | Local API and MCP | script it, or let an assistant drive it |
 | Model downloads | on first use, resumable, checked against SHA-256 |
 
-Voice, lip sync, free-form multi-shot films and user accounts are **not** there.
+Lip sync, free-form multi-shot films and user accounts are **not** there.
 
 ## Requirements
 
-- macOS on Apple silicon. 16 GB of memory is what everything was measured on.
-- [Rust](https://rustup.rs) 1.100.1 (picked up from `rust-toolchain.toml`).
-- `sd-server` from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp),
-  tested at commit `da1c031`. Use a release build or build it from source as that project
-  describes. Keep `libstable-diffusion.dylib` beside it.
-- For product ads: macOS 14 or later, the Swift compiler (`xcode-select --install`) and
-  `ffmpeg` (`brew install ffmpeg`).
-- Disk space for the models you use: 6.7 GB for images, up to 15.3 GB for everything.
+| Need | For | Get it |
+| --- | --- | --- |
+| macOS on Apple silicon, 16 GB | everything (only this was measured) | other machines: [HARDWARE.md](docs/HARDWARE.md) |
+| [Rust](https://rustup.rs) | building; the version comes from `rust-toolchain.toml` | rustup |
+| `sd-server` from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), tested at `da1c031` | all generation | its releases, or build it |
+| `ffmpeg` | product ads and MP4 downloads | `brew install ffmpeg` |
+| macOS 14+ and the Swift compiler | product cut-out | `xcode-select --install` |
+| Python 3 and a 3.2 GB model | voice-over only | below |
+| Disk | models: 6.7 GB for images, 15.3 GB for images and video | downloaded on first use |
 
-## Quick start
+## Install
+
+**1. The engine.** Download or build stable-diffusion.cpp for macOS (Metal). Keep
+`libstable-diffusion.dylib` in the same folder as `sd-server`.
+
+**2. Sanggar.**
 
 ```sh
 git clone https://github.com/kunci115/sanggar.git
 cd sanggar
 cargo build --release
-scripts/vision.sh        # photo cutter, only for product ads
+```
+
+**3. Product cut-out** (optional, for product ads):
+
+```sh
+brew install ffmpeg
+scripts/vision.sh
+```
+
+**4. Voice-over** (optional). Download
+[VoxCPM2 8-bit](https://huggingface.co/mlx-community/VoxCPM2-8bit), then:
+
+```sh
+scripts/tts.sh /path/to/VoxCPM2-8bit
+```
+
+This makes a Python environment under `target/` and installs `mlx-audio` into it.
+
+**5. Run.**
+
+```sh
 target/release/sanggar serve --engine /path/to/sd-server --open
 ```
 
-The page opens in your browser. The first image downloads the image models, so expect a wait;
-after that no network is needed.
+The page opens in your browser. The first picture downloads the image models, so expect a wait.
+After the downloads no network is needed.
 
 | Option of `serve` | Default | Meaning |
 | --- | --- | --- |
@@ -83,9 +114,9 @@ program, then at `<home>/engine/sd-server`. `SANGGAR_HOME` replaces the default 
 
 1. **Make a picture.** Write a prompt and submit. Progress and a time estimate are shown; the
    estimate improves as your machine builds up history.
-2. **Animate it.** Press **Gerakkan** on a finished picture, describe the movement, choose 480p
-   or 720p. **Kamera diam** (still camera, on by default) asks for a locked-off tripod shot,
-   which reduced camera shake a lot in testing.
+2. **Animate it.** Press **Make it move** on a finished picture, describe the movement, choose
+   480p or 720p. **Still camera** (on by default) asks for a locked-off tripod shot, which
+   reduced camera shake a lot in testing.
 3. **Make a draft video** from words alone, for quick ideas.
 
 The first screen asks what you want to make. Each tool leads you one step at a time:
@@ -108,9 +139,7 @@ stay exact.
 
 **Voice-over** (optional, under step 3): write up to 220 characters and pick Energetic,
 Friendly or Serious. The language follows your words, and the music gives way to the voice. It
-needs a speech model on this machine: download
-[VoxCPM2 8-bit](https://huggingface.co/mlx-community/VoxCPM2-8bit) (3.2 GB) and run
-`scripts/tts.sh <its folder>`.
+needs the speech model from [step 4 of Install](#install).
 
 The opening scene is animated while you type (about 5 minutes); choose *Calm* under Motion to
 skip it. The music is a simple beat made by the program, so it carries no third-party rights.
@@ -316,15 +345,16 @@ Tests need neither a model nor the engine.
 | Image alpha on macOS | done, except signing, notarisation and a clean-account install |
 | LoRA, editing, upscaling, API, MCP | done |
 | Video | draft quality, in the application |
-| Windows with NVIDIA | not started |
-| Audio, remote engines | to be decided |
+| Voice-over for ads | in the application, Mac only |
+| Linux and Windows with NVIDIA | not started; see [HARDWARE.md](docs/HARDWARE.md) |
+| Remote engines | to be decided |
 
 Being considered: a local language model that drafts the storyboard and its text.
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `scripts/check.sh` before opening one, and say what
-you measured when you claim something is faster or better.
+Issues and pull requests are welcome, above all from machines we do not have. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License and credits
 
