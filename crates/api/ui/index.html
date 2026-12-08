@@ -46,8 +46,8 @@ input[type=checkbox],input[type=range]{accent-color:var(--accent);padding:0;bord
 .work{margin-top:48px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px}
 .work-card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
-.work-card .art{aspect-ratio:3/4;display:grid;place-items:center;background:var(--soft)}
-.work-card img{width:100%;height:100%;object-fit:cover;display:block}
+.work-card .art{position:relative;aspect-ratio:3/4;display:grid;place-items:center;background:var(--soft)}
+.work-card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .work-card .txt{padding:12px;display:grid;gap:8px}
 
 .drop{display:block;border:2px dashed var(--line);border-radius:16px;background:var(--card);padding:36px;text-align:center;cursor:pointer;margin-bottom:24px}
