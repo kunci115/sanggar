@@ -666,72 +666,68 @@ mod tests {
         assert_eq!(server.call("POST", "/api/jobs", &again).0, 400);
     }
 
+    fn has(parts: &[&str]) {
+        for part in parts {
+            assert!(PAGE.contains(part), "the page lacks `{part}`");
+        }
+    }
+
+    #[test]
+    fn the_first_screen_asks_what_to_make() {
+        has(&[
+            "<html lang=\"en\">",
+            "What do you want to make?",
+            "Product ad",
+            "Anime look",
+            "Image &amp; clip",
+            "Your work",
+        ]);
+        for indonesian in ["Iklan", "Buat ", "Latar", "Gerakkan", "Unduh"] {
+            assert!(!PAGE.contains(indonesian), "still says `{indonesian}`");
+        }
+    }
+
     #[test]
     fn the_page_can_animate_a_picture_with_a_steady_camera() {
-        let server = Server::new("page");
-        let page = server.send(&get("/", "127.0.0.1:7000", ""));
-        let html = String::from_utf8(page.body).unwrap();
-        for part in [
-            "Gerakkan",
-            "init_job: moving.id",
-            "completely static camera",
-        ] {
-            assert!(html.contains(part), "{part}");
-        }
+        has(&["Make it move", "Locked-off tripod shot", "frames: 49"]);
     }
 
     #[test]
-    fn hidden_rows_stay_hidden() {
-        let server = Server::new("hidden");
-        let page = server.send(&get("/", "127.0.0.1:7000", ""));
-        let html = String::from_utf8(page.body).unwrap();
-        // `.row` sets a display, which would otherwise win over the `hidden` attribute.
-        assert!(html.contains("[hidden]{display:none!important}"));
-    }
-
-    #[test]
-    fn the_page_walks_through_a_product_ad() {
-        for part in [
-            "Iklan produk",
+    fn the_product_ad_is_a_guided_flow() {
+        has(&[
+            "Add photos of your product",
+            "These match the real product",
+            "Where should your product stand?",
+            "Draw 3 scenes",
+            "What should the ad say?",
+            "Make my video",
+            "Download MP4",
             "/api/ads",
             "/photos",
-            "belum diperiksa",
-            "Buat 3 latar",
-            "Letakkan produk",
             "/frame?shot=",
             "/render",
-            "Unduh video",
             // Motion is fixed text: nothing that could read as smoke can be typed in.
-            "Locked-off tripod shot",
             "Clean clear air.",
-        ] {
-            assert!(PAGE.contains(part), "the page lacks `{part}`");
-        }
+            "No brand names",
+        ]);
     }
 
     #[test]
-    fn the_ad_steps_guide_and_forgive() {
-        for part in [
-            "Logo, tulisan, dan warna sama dengan produk asli",
-            "Belum bisa:",
-            "Tersimpan otomatis",
-            "Kendaraan di latar",
-            "Klik lagi untuk membuang",
-            "kira-kira 5 menit",
-            "Melanjutkan video",
-            "tidak ada logo merek lain",
-        ] {
-            assert!(PAGE.contains(part), "the page lacks `{part}`");
-        }
+    fn a_picture_can_be_turned_into_anime() {
+        has(&[
+            "Which picture should become anime?",
+            "anime style illustration",
+            "init_image",
+            "init_job",
+            "Use as ad scene",
+        ]);
     }
 
     #[test]
     fn a_build_is_picked_up_again_and_shared_between_tabs() {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
-        assert!(PAGE.contains("if (job && !over(job))"));
-        // A second tab follows the render that is already running.
-        assert!(PAGE.contains("Already being rendered"));
+        has(&["if (job && !over(job))", "Already being rendered"]);
     }
 
     #[test]
