@@ -535,13 +535,13 @@ async function openAd(id) {
   peek();
   await scenes();
   outcome(found);
-  // A reload in the middle of a build carries on where it was.
-  if (ad.animation && !found.video && !found.render && !building.has(adId)) {
+  // A reload in the middle of a build carries on where it was, older video or not.
+  if (ad.animation && !found.render && !building.has(adId)) {
     const job = await api("GET", `/api/jobs/${ad.animation}`).catch(() => null);
     if (job && !over(job)) {
       $("buildState").textContent = "Melanjutkan video yang tadi dibuat…";
       make();
-    } else if (job && job.state === "done") {
+    } else if (job && job.state === "done" && !found.video) {
       $("buildState").textContent = "Latar sudah bergerak. Tekan Buat video untuk merakitnya.";
     }
   }
@@ -918,7 +918,12 @@ async function make() {
       await pause(2000);
     }
     say("Menyiapkan perakitan…", true);
-    await api("POST", `/api/ads/${id}/render`, { captions: HINTS.map((_, shot) => caption(project, shot)) });
+    try {
+      await api("POST", `/api/ads/${id}/render`, { captions: HINTS.map((_, shot) => caption(project, shot)) });
+    } catch (error) {
+      // Already being rendered, from another tab: follow that one.
+      if ((await api("GET", `/api/ads/${id}`)).render?.state !== "working") throw error;
+    }
     for (;;) {
       const found = await api("GET", `/api/ads/${id}`);
       const render = found.render;
