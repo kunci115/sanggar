@@ -155,8 +155,12 @@ fn video(request: &Request) -> serde_json::Value {
             "guidance": { "txt_cfg": 1.0 },
         },
         "lora": [{ "path": WAN_SPEED_LORA, "multiplier": 1.0 }],
-        // Decoding the whole clip at once runs out of memory on 16 GB.
-        "vae_tiling_params": { "enabled": true, "temporal_tiling": true },
+        // Tiled in space to fit 16 GB, whole in time: seams in time flicker.
+        "vae_tiling_params": {
+            "enabled": true,
+            "temporal_tiling": true,
+            "extra_tiling_args": "temporal_tile_frames=21",
+        },
     })
 }
 
