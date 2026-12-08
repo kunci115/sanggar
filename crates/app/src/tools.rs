@@ -53,6 +53,19 @@ pub trait Tools: Send + Sync {
     /// # Complexity
     /// O(n) in the length of the speech.
     fn narrate(&self, text: &str, manner: &str, music: &Path, out: &Path) -> Result<(), String>;
+    /// Joins `clips` into the MP4 `out`, each fading into the next, over `sound`.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn join(&self, clips: &[PathBuf], sound: &Path, out: &Path) -> Result<(), String>;
+}
+
+/// The arguments that make `ffmpeg` join clips over a sound.
+///
+/// # Complexity
+/// O(c) for c clips.
+pub fn join_args(_clips: &[PathBuf], _sound: &Path, _out: &Path) -> Vec<String> {
+    Vec::new()
 }
 
 /// The arguments that make `ffmpeg` turn raw frames and a sound into an MP4.
@@ -192,6 +205,14 @@ fn complaint(name: &str, output: &std::process::Output) -> String {
 }
 
 impl Tools for SystemTools {
+    /// Runs `ffmpeg`.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn join(&self, _clips: &[PathBuf], _sound: &Path, _out: &Path) -> Result<(), String> {
+        Err("not yet".into())
+    }
+
     /// Runs the voice program and mixes what it says.
     ///
     /// # Complexity

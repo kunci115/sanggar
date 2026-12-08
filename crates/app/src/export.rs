@@ -117,6 +117,9 @@ mod tests {
         fn narrate(&self, _: &str, _: &str, _: &Path, _: &Path) -> Result<(), String> {
             Err("not here".into())
         }
+        fn join(&self, _: &[std::path::PathBuf], _: &Path, out: &Path) -> Result<(), String> {
+            std::fs::write(out, b"mp4").map_err(|e| e.to_string())
+        }
         fn resize(&self, _: &Path, short: u32, smooth: bool, out: &Path) -> Result<(), String> {
             self.0.lock().unwrap().push((short, smooth));
             std::thread::sleep(std::time::Duration::from_millis(50));

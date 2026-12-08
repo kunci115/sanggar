@@ -548,7 +548,7 @@ impl Work {
 const MOST_SPOKEN: usize = 220;
 
 /// The ways a voice-over can be spoken.
-const STYLES: [&str; 3] = ["energetic", "friendly", "serious"];
+pub(crate) const STYLES: [&str; 3] = ["energetic", "friendly", "serious"];
 
 /// The description of a voice given to the speech model.
 ///
@@ -682,6 +682,9 @@ mod tests {
                 .spoken
                 .push(format!("{manner}|{text}"));
             std::fs::write(out, b"voice and music").map_err(|e| e.to_string())
+        }
+        fn join(&self, _: &[std::path::PathBuf], _: &Path, out: &Path) -> Result<(), String> {
+            std::fs::write(out, b"mp4").map_err(|e| e.to_string())
         }
         fn resize(&self, _: &Path, _: u32, _: bool, out: &Path) -> Result<(), String> {
             std::fs::write(out, b"mp4").map_err(|e| e.to_string())
