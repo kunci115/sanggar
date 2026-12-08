@@ -78,7 +78,7 @@ pub fn encode_args(size: (u32, u32), fps: u32, sound: &Path, out: &Path) -> Vec<
 ///
 /// # Complexity
 /// O(1).
-pub fn export_args(source: &Path, short: u32, _smooth: bool, out: &Path) -> Vec<String> {
+pub fn export_args(source: &Path, short: u32, smooth: bool, out: &Path) -> Vec<String> {
     // The longer side follows the shape, kept even as H.264 requires.
     let scale = format!(
         "scale=w='if(lt(iw,ih),{short},-2)':h='if(lt(iw,ih),-2,{short})':flags=lanczos,\
@@ -87,7 +87,12 @@ pub fn export_args(source: &Path, short: u32, _smooth: bool, out: &Path) -> Vec<
     let mut args: Vec<String> = ["-v", "error", "-y", "-i"].map(str::to_owned).to_vec();
     args.push(source.display().to_string());
     args.push("-vf".to_owned());
-    args.push(scale);
+    args.push(if smooth {
+        // The frames in between are drawn from the movement of what is in them.
+        format!("minterpolate=fps=48:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,{scale}")
+    } else {
+        scale
+    });
     let rest = "-c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -c:a aac \
                 -movflags +faststart -f mp4";
     args.extend(rest.split_whitespace().map(str::to_owned));

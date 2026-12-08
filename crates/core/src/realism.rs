@@ -3,12 +3,97 @@
 //! A video model does not know that towers stand still or that a bus does not drive backwards.
 //! Saying so in the prompt steers it; it cannot guarantee it.
 
+use std::collections::BTreeSet;
+
+/// Said of every video, and the mark that the rules are already there.
+const FIXED: &str = "Buildings, roads, rocks and other fixed things stay completely still and \
+                     keep their shape.";
+
+/// A rule and the words that call for it, in English and Indonesian.
+const RULES: [(&[&str], &str); 3] = [
+    (
+        &[
+            "car",
+            "cars",
+            "bus",
+            "truck",
+            "vehicle",
+            "vehicles",
+            "traffic",
+            "motorcycle",
+            "motorbike",
+            "scooter",
+            "bike",
+            "ride",
+            "riding",
+            "drive",
+            "driving",
+            "road",
+            "mobil",
+            "motor",
+            "bis",
+            "truk",
+            "kendaraan",
+            "jalanan",
+        ],
+        "Vehicles move only forward, in the direction they face, with their wheels on the road.",
+    ),
+    (
+        &[
+            "person", "people", "man", "woman", "child", "rider", "walking", "walks", "orang",
+            "pria", "wanita", "anak", "berjalan",
+        ],
+        "People walk forward with their feet on the ground and keep the same body and face.",
+    ),
+    (
+        &[
+            "water",
+            "river",
+            "sea",
+            "ocean",
+            "lake",
+            "rain",
+            "waterfall",
+            "hujan",
+            "sungai",
+            "laut",
+            "danau",
+        ],
+        "Water flows downhill and rain falls downward.",
+    ),
+];
+
+/// Words that mean there is wind, and words that name what wind would move.
+const WIND: [&str; 6] = ["wind", "windy", "breeze", "storm", "angin", "badai"];
+const PLANTS: [&str; 8] = [
+    "tree", "trees", "leaves", "grass", "garden", "forest", "pohon", "daun",
+];
+
 /// `prompt` followed by the rules that bear on what it mentions. Asking twice changes nothing.
 ///
 /// # Complexity
 /// O(n) in the length of the prompt: each of its words is looked up in a few short lists.
 pub fn grounded(prompt: &str) -> String {
-    prompt.to_owned()
+    if prompt.contains(FIXED) {
+        return prompt.to_owned();
+    }
+    let lower = prompt.to_lowercase();
+    let words: BTreeSet<&str> = lower.split(|c: char| !c.is_alphabetic()).collect();
+    let mentions = |list: &[&str]| list.iter().any(|word| words.contains(word));
+    let mut made = format!("{prompt} {FIXED}");
+    for (calls, rule) in RULES {
+        if mentions(calls) {
+            made.push(' ');
+            made.push_str(rule);
+        }
+    }
+    // Wind moves what is loose; without it, plants barely stir.
+    if mentions(&WIND) {
+        made.push_str(" Leaves, grass and loose cloth sway with the same wind.");
+    } else if mentions(&PLANTS) {
+        made.push_str(" Trees stay rooted; their leaves move only very slightly.");
+    }
+    made
 }
 
 #[cfg(test)]

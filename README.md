@@ -117,6 +117,11 @@ skip it. The music is a simple beat made by the program, so it carries no third-
 Check that anything else visible in the scene, such as a vehicle that resembles a real brand,
 is acceptable to publish.
 
+**Videos and the real world:** every video request is followed by rules that bear on its words
+(fixed things stay still, vehicles move forward, wind moves leaves). They steer the model and
+cannot guarantee anything; untick *Keep it realistic* for dreamlike clips. Finished clips download
+as 720p or 1080p MP4, optionally with in-between frames for 48 fps.
+
 **LoRAs:** put `.safetensors` files (real files, not links) in `<home>/models/loras`. Style
 LoRAs usually need their trigger words in the prompt.
 

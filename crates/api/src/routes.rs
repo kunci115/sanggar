@@ -6,6 +6,7 @@ use sanggar_app::studio::{Error, Studio};
 use sanggar_app::system::free_memory;
 use sanggar_core::job::{Init, Lora, Request, VIDEO_AREA, fit};
 use sanggar_core::queue::JobId;
+use sanggar_core::realism::grounded;
 use sanggar_store::queue::Job;
 use sanggar_store::state::encode;
 use serde_json::{Value, json};
@@ -206,8 +207,15 @@ fn parse(studio: &Studio, body: &[u8]) -> Result<Request, String> {
     let random = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| i64::from(since.subsec_nanos()));
+    // A video is told how the real world behaves, unless asked not to.
+    let realism = value.get("realism").and_then(Value::as_bool) != Some(false);
+    let prompt = if frames > 1 && realism {
+        grounded(prompt)
+    } else {
+        prompt.to_owned()
+    };
     Ok(Request {
-        prompt: prompt.to_owned(),
+        prompt,
         width: size("width", default_width)?,
         height: size("height", default_height)?,
         steps: size("steps", default_steps)?,

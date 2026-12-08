@@ -263,6 +263,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
         <button type="button" class="chip" data-area="399360" aria-pressed="false">Draft 480p · about 2 min</button>
         <button type="button" class="chip" data-area="901120" aria-pressed="true">HD 720p · about 5 min</button>
       </div>
+      <p><label><input type="checkbox" id="smooth"> Smoother motion (48 fps) in the download</label></p>
       <div class="row">
         <button type="button" class="btn primary" id="move">Make it move</button>
         <a class="btn" id="getPicture" download="anime.png">Download picture</a>
@@ -297,6 +298,9 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     </label>
     <label><input id="steady" type="checkbox" checked> Still camera</label>
     <button type="button" id="still">Stop animating</button>
+  </div>
+  <div class="row">
+    <label title="Adds rules to a video: towers stay still, vehicles move forward, wind moves leaves"><input id="realism" type="checkbox" checked> Keep it realistic (videos)</label>
   </div>
   <div class="row">
     <label>Change a picture file <input id="file" type="file" accept="image/png,image/jpeg"></label>
@@ -392,6 +396,7 @@ function asked() {
   if ($("kind").value === "video") {
     return { prompt: request.prompt, seed: request.seed, width: 832, height: 480, frames: 49 };
   }
+  if (!$("realism").checked) request.realism = false;
   if ($("lora").value) request.loras = [{ name: $("lora").value, weight: Number($("weight").value) }];
   return request;
 }
@@ -486,10 +491,10 @@ function render(job) {
   // An animation's start picture is not part of its settings, so it cannot be reused.
   if (!(job.frames > 1 && job.strength !== null)) actions.append(reuse);
   if (job.image_path && job.frames > 1) {
-    for (const [label, size] of [["MP4 720p", 720], ["MP4 1080p (enlarged)", 1080]]) {
+    for (const [label, size] of [["MP4 720p", "720"], ["MP4 1080p (enlarged)", "1080"], ["720p smooth 48 fps", "720&smooth=1"]]) {
       const get = element("a", label);
       get.href = `/api/jobs/${job.id}/export?size=${size}&token=${encodeURIComponent(token)}`;
-      get.download = `clip-${job.id}-${size}p.mp4`;
+      get.download = `clip-${job.id}-${parseInt(size, 10)}p.mp4`;
       actions.append(get);
     }
   }
@@ -1496,8 +1501,9 @@ const anime = {
     $("result").src = $("getPicture").href = jobImage(this.job);
     if (!this.clip) return;
     $("moving").src = jobImage(this.clip);
-    $("get720").href = exportUrl(this.clip, 720);
-    $("get1080").href = exportUrl(this.clip, 1080);
+    const smooth = $("smooth").checked ? "&smooth=1" : "";
+    $("get720").href = exportUrl(this.clip, 720) + smooth;
+    $("get1080").href = exportUrl(this.clip, 1080) + smooth;
   },
 
   async animate() {
@@ -1534,6 +1540,7 @@ document.querySelectorAll("[data-strength]").forEach((node) => {
   };
 });
 $("move").onclick = () => anime.animate();
+$("smooth").onchange = () => anime.job && anime.result();
 document.querySelectorAll("[data-area]").forEach((node) => {
   node.onclick = () => {
     anime.area = Number(node.dataset.area);

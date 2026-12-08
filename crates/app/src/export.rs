@@ -23,7 +23,8 @@ pub fn resized(
     if !SIZES.contains(&short) {
         return Err(Error::Invalid("the size must be 720 or 1080".to_owned()));
     }
-    let out = folder.join(format!("{name}-{short}.mp4"));
+    let kind = if smooth { "-smooth" } else { "" };
+    let out = folder.join(format!("{name}-{short}{kind}.mp4"));
     if out.is_file() {
         return Ok(out);
     }
