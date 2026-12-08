@@ -19,8 +19,43 @@ pub const MOST_PIXELS: u64 = 48_000_000;
 /// # Complexity
 /// O(p) for p pixels.
 pub fn decode(png: &[u8]) -> Result<Rgba, String> {
-    let _ = png;
-    Err("not written".into())
+    let bad = |e: png::DecodingError| format!("not a readable PNG: {e}");
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let info = decoder.read_header_info().map_err(bad)?;
+    let (width, height) = (info.width, info.height);
+    if u64::from(width) * u64::from(height) > MOST_PIXELS {
+        return Err("the picture is too large".into());
+    }
+    let mut reader = decoder.read_info().map_err(bad)?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or("the picture is too large")?;
+    let mut raw = vec![0; size];
+    let frame = reader.next_frame(&mut raw).map_err(bad)?;
+    raw.truncate(frame.buffer_size());
+    let data = match frame.color_type {
+        png::ColorType::Rgba => raw,
+        png::ColorType::Rgb => raw
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|&[v, a]| [v, v, v, a])
+            .collect(),
+        png::ColorType::Grayscale => raw.iter().flat_map(|&v| [v, v, v, 255]).collect(),
+        png::ColorType::Indexed => return Err("the palette could not be expanded".into()),
+    };
+    Ok(Rgba {
+        width,
+        height,
+        data,
+    })
 }
 
 /// Writes RGBA rows as a PNG.
@@ -28,8 +63,18 @@ pub fn decode(png: &[u8]) -> Result<Rgba, String> {
 /// # Complexity
 /// O(p) for p pixels.
 pub fn encode(width: u32, height: u32, data: &[u8]) -> Result<Vec<u8>, String> {
-    let _ = (width, height, data);
-    Err("not written".into())
+    if (width as usize) * (height as usize) * 4 != data.len() {
+        return Err("the bytes do not fit the size".into());
+    }
+    let bad = |e: png::EncodingError| format!("cannot write the PNG: {e}");
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(bad)?;
+    writer.write_image_data(data).map_err(bad)?;
+    writer.finish().map_err(bad)?;
+    Ok(out)
 }
 
 #[cfg(test)]
