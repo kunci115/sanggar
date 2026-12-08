@@ -2,5 +2,7 @@
 
 pub mod frame;
 pub mod music;
+pub mod product;
 pub mod raster;
+pub mod render;
 pub mod storyboard;
