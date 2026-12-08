@@ -724,6 +724,11 @@ mod tests {
     }
 
     #[test]
+    fn a_step_is_not_opened_before_the_ones_it_needs() {
+        has(&["if (!reachable(\"ad\", step)) return adStep(step - 1);"]);
+    }
+
+    #[test]
     fn a_build_is_picked_up_again_and_shared_between_tabs() {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
