@@ -23,6 +23,9 @@ pub struct Piece<'a> {
     pub lines: &'a [String],
     /// The words inside the picture.
     pub labels: &'a [String],
+    /// For each line, when parts of it were heard: the second and the share of its letters
+    /// spoken before then. Empty where nothing was heard, and the timing is then estimated.
+    pub marks: &'a [Vec<(f64, f64)>],
 }
 
 /// Quiet before the first line, between two lines and after the last, in seconds.
@@ -583,6 +586,7 @@ mod tests {
             template: "weight",
             lines: &lines,
             labels: &labels,
+            marks: &[],
         };
         let times = estimate_times(&lines);
         let early = draw(piece, &times, 0.3);
@@ -593,6 +597,28 @@ mod tests {
     }
 
     #[test]
+    fn captions_follow_what_was_heard() {
+        let lines = words(&["alpha beta gamma delta epsilon zeta.", "two."]);
+        let labels = words(&["1"]);
+        // The first three words were rushed: the second half starts early.
+        let marks = vec![vec![(0.2, 0.0), (0.5, 14.0 / 31.0)], Vec::new()];
+        let piece = Piece {
+            template: "number",
+            lines: &lines,
+            labels: &labels,
+            marks: &marks,
+        };
+        let times = vec![(0.2, 4.2), (4.5, 5.5)];
+        assert!(draw(piece, &times, 0.3).contains(">alpha beta gamma<"));
+        assert!(draw(piece, &times, 0.6).contains(">delta epsilon zeta.<"));
+        let unheard = Piece {
+            marks: &[],
+            ..piece
+        };
+        assert!(draw(unheard, &times, 0.6).contains(">alpha beta gamma<"));
+    }
+
+    #[test]
     fn the_picture_is_never_still() {
         let lines = words(&["one?", "two.", "three.", "four.", "five.", "six?"]);
         let labels = words(&["a", "b", "c", "d", "e"]);
@@ -600,6 +626,7 @@ mod tests {
             template: "weight",
             lines: &lines,
             labels: &labels,
+            marks: &[],
         };
         let times = estimate_times(&lines);
         let end = length(&times);
@@ -617,6 +644,7 @@ mod tests {
             template: "number",
             lines: &lines,
             labels: &labels,
+            marks: &[],
         };
         let times = estimate_times(&lines);
         let picture = draw(piece, &times, 1.5);
@@ -632,6 +660,7 @@ mod tests {
             template: "number",
             lines: &lines,
             labels: &labels,
+            marks: &[],
         };
         let picture = draw(piece, &estimate_times(&lines), 0.4);
         assert!(!picture.contains("<script>") && !picture.contains("<b>"));

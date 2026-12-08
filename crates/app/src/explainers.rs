@@ -258,6 +258,7 @@ fn piece(one: &Explainer) -> Piece<'_> {
         template: &one.template,
         lines: &one.lines,
         labels: &one.labels,
+        marks: &[],
     }
 }
 
@@ -451,7 +452,7 @@ mod tests {
     use sanggar_ad::raster::Picture;
 
     use super::*;
-    use crate::tools::{Encoder, read_times};
+    use crate::tools::{Encoder, read_marks, read_times};
 
     #[derive(Default)]
     struct Seen {
@@ -692,6 +693,21 @@ mod tests {
         assert!(explainers.preview(id, 1).unwrap().starts_with(b"\x89PNG"));
         assert!(matches!(explainers.preview(id, 7), Err(Error::Missing)));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn heard_words_are_read_after_the_line_times() {
+        let noted = "0.000 1.500 0.000:0 0.700:0.5\n1.850 3.000\n";
+        assert_eq!(read_times(noted), Some(vec![(0.0, 1.5), (1.85, 3.0)]));
+        assert_eq!(
+            read_marks(noted),
+            vec![vec![(0.0, 0.0), (0.7, 0.5)], Vec::new()]
+        );
+        // A mark that makes no sense is left out rather than believed.
+        assert_eq!(
+            read_marks("0 1 x:y 0.5:2 0.4:0.3\n"),
+            vec![vec![(0.4, 0.3)]]
+        );
     }
 
     #[test]

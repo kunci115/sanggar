@@ -82,6 +82,14 @@ pub trait Tools: Send + Sync {
 /// How far into a mix the voice starts, in seconds.
 pub const VOICE_DELAY: f64 = 0.5;
 
+/// What the voice program heard of each line: the "second:share" pairs after its times.
+///
+/// # Complexity
+/// O(n) in the length of the text.
+pub fn read_marks(_text: &str) -> Vec<Vec<(f64, f64)>> {
+    Vec::new()
+}
+
 /// The "start end" lines the voice program writes beside its sound.
 ///
 /// # Complexity
