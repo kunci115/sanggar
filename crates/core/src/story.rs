@@ -1,7 +1,7 @@
 //! A short film told in scenes: what each model is asked.
 
 /// The looks a film can have: a name and the words that give it.
-pub const LOOKS: [(&str, &str); 3] = [
+pub const LOOKS: [(&str, &str); 4] = [
     (
         "film",
         "Hand-painted anime movie art, clean line art, cel animation, vivid saturated colours, \
@@ -13,6 +13,11 @@ pub const LOOKS: [(&str, &str); 3] = [
          shadows, not a photograph",
     ),
     (
+        "retro",
+        "Retro 1990s anime cel, bold ink lines, soft film grain, muted warm colours, not a \
+         photograph",
+    ),
+    (
         "real",
         "Photorealistic action camera footage, natural light",
     ),
@@ -21,7 +26,7 @@ pub const LOOKS: [(&str, &str); 3] = [
 /// The words of the look `name`.
 ///
 /// # Complexity
-/// O(1): there are three.
+/// O(1): there are four.
 pub fn look(name: &str) -> Option<&'static str> {
     LOOKS
         .iter()
@@ -29,12 +34,62 @@ pub fn look(name: &str) -> Option<&'static str> {
         .map(|(_, words)| *words)
 }
 
+/// Words, in English and Indonesian, that bring vehicles into a scene.
+const VEHICLES: &[&str] = &[
+    "car",
+    "cars",
+    "bus",
+    "buses",
+    "truck",
+    "trucks",
+    "vehicle",
+    "vehicles",
+    "traffic",
+    "motorcycles",
+    "scooter",
+    "scooters",
+    "bikes",
+    "train",
+    "mobil",
+    "bis",
+    "truk",
+    "kendaraan",
+];
+
+/// Words that bring people into a scene.
+const PEOPLE: &[&str] = &[
+    "person", "people", "man", "men", "woman", "women", "child", "children", "boy", "girl",
+    "crowd", "driver", "vendor", "orang", "pria", "wanita", "anak", "penjual",
+];
+
+/// Whether any word of `text` is in `list`.
+///
+/// # Complexity
+/// O(n m) for n words and a list of m: both are short.
+fn mentions(text: &str, list: &[&str]) -> bool {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .any(|word| list.contains(&word))
+}
+
 /// What to draw for a scene: the look, what is in every scene, then what is seen in this one.
+///
+/// With `alone`, a scene that mentions nobody is told to stay empty, since models like to add
+/// riders and cars; and vehicles seen from a rider's own eyes are told to drive away.
 ///
 /// # Complexity
 /// O(n) in the length of the texts.
-pub fn picture_prompt(name: &str, always: &str, seen: &str, _alone: bool) -> String {
-    [look(name).unwrap_or_default(), always, seen]
+pub fn picture_prompt(name: &str, always: &str, seen: &str, alone: bool) -> String {
+    let vehicles = mentions(seen, VEHICLES);
+    let own_eyes = mentions(always, &["pov"]) || always.to_lowercase().contains("first-person");
+    let rule = if alone && !vehicles && !mentions(seen, PEOPLE) {
+        "No other people and no vehicles"
+    } else if vehicles && own_eyes {
+        "Every vehicle ahead drives away from the camera, seen from behind"
+    } else {
+        ""
+    };
+    [look(name).unwrap_or_default(), always, seen, rule]
         .into_iter()
         .map(|part| part.trim().trim_end_matches('.'))
         .filter(|part| !part.is_empty())
@@ -47,7 +102,7 @@ pub fn picture_prompt(name: &str, always: &str, seen: &str, _alone: bool) -> Str
 ///
 /// # Complexity
 /// O(n) in the length of the texts.
-pub fn motion_prompt(name: &str, seen: &str, moves: &str, _camera: &str) -> String {
+pub fn motion_prompt(name: &str, seen: &str, moves: &str, camera: &str) -> String {
     let tidy = |text: &str| text.trim().trim_end_matches('.').to_owned();
     let moves = match tidy(moves) {
         given if given.is_empty() => "The scene comes alive with gentle movement".to_owned(),
@@ -58,7 +113,11 @@ pub fn motion_prompt(name: &str, seen: &str, moves: &str, _camera: &str) -> Stri
     } else {
         " Anime film shot."
     };
-    format!("{}. {moves}. Clean clear air.{shot}", tidy(seen))
+    let camera = match tidy(camera) {
+        given if given.is_empty() => String::new(),
+        given => format!(" {given}."),
+    };
+    format!("{}. {moves}.{camera} Clean clear air.{shot}", tidy(seen))
 }
 
 #[cfg(test)]

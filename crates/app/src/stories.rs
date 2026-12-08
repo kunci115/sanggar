@@ -110,6 +110,7 @@ impl Stories {
             name: name.to_owned(),
             look: "film".to_owned(),
             tall: true,
+            alone: true,
             ..Story::default()
         };
         check(&story)?;
@@ -152,7 +153,9 @@ impl Stories {
         let _held = lock(&self.writing);
         let old = self.get(id)?;
         // Another look, shape or subject means every picture has to be drawn again.
-        let redraw = (&old.look, old.tall, &old.always) != (&asked.look, asked.tall, &asked.always);
+        let redraw = (&old.look, old.tall, &old.always, old.alone)
+            != (&asked.look, asked.tall, &asked.always, asked.alone);
+        let refilm = (old.hd, &old.camera) != (asked.hd, &asked.camera);
         let mut known: BTreeMap<String, Vec<Scene>> = BTreeMap::new();
         if !redraw {
             for scene in old.scenes.into_iter().rev() {
@@ -171,7 +174,7 @@ impl Stories {
                     .filter(|k| k.change == scene.change)
                     .and_then(|k| k.still);
                 let clip = kept
-                    .filter(|k| still.is_some() && k.moves == scene.moves && old.hd == asked.hd)
+                    .filter(|k| still.is_some() && k.moves == scene.moves && !refilm)
                     .and_then(|k| k.clip);
                 Scene {
                     still,
@@ -339,13 +342,13 @@ fn check(story: &Story) -> Result<(), Error> {
         return refuse("the name has 1 to 60 characters");
     }
     if look(&story.look).is_none() {
-        return refuse("the look is film, tv or real");
+        return refuse("the look is film, tv, retro or real");
     }
     if story.scenes.len() > MOST_SCENES {
         return refuse("at most 15 scenes");
     }
     let long = |text: &str| text.chars().count() > 300;
-    if long(&story.always) || story.scenes.iter().any(|s| long(&s.text)) {
+    if long(&story.always) || long(&story.camera) || story.scenes.iter().any(|s| long(&s.text)) {
         return refuse("a scene is limited to 300 characters");
     }
     if story.scenes.iter().any(|s| long(&s.moves)) {
