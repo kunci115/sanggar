@@ -2,18 +2,17 @@
 //!
 //! The pictures and clips are ordinary jobs; a project only remembers their numbers.
 
-#![allow(dead_code, unused_imports)] // red: not written yet
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use sanggar_ad::music::{RATE, beat};
 use sanggar_core::story::look;
 use sanggar_media::file::write_atomically;
 use serde::{Deserialize, Serialize};
 
-use crate::ads::{Error, Render, STYLES};
-use crate::tools::Tools;
+use crate::ads::{Error, Render, STYLES, manner, soundtrack};
+use crate::tools::{CLIP_SECONDS, FADE, Tools};
 
 /// The most scenes a film holds.
 pub const MOST_SCENES: usize = 15;
@@ -91,8 +90,19 @@ impl Stories {
     ///
     /// # Complexity
     /// O(n) projects.
-    pub fn create(&self, _name: &str) -> Result<u32, Error> {
-        Err(Error::Missing)
+    pub fn create(&self, name: &str) -> Result<u32, Error> {
+        let story = Story {
+            name: name.to_owned(),
+            look: "film".to_owned(),
+            tall: true,
+            ..Story::default()
+        };
+        check(&story)?;
+        let _held = lock(&self.writing);
+        let id = self.numbers()?.into_iter().max().unwrap_or(0) + 1;
+        std::fs::create_dir_all(self.folder(id)).map_err(storage)?;
+        self.write(id, &story)?;
+        Ok(id)
     }
 
     /// Every project's number and name, newest first.
@@ -100,39 +110,100 @@ impl Stories {
     /// # Complexity
     /// O(n log n) projects.
     pub fn list(&self) -> Result<Vec<(u32, String)>, Error> {
-        Err(Error::Missing)
+        Ok(self
+            .numbers()?
+            .into_iter()
+            .rev()
+            .filter_map(|id| self.get(id).ok().map(|story| (id, story.name)))
+            .collect())
     }
 
     /// One project.
     ///
     /// # Complexity
     /// O(s) in its size.
-    pub fn get(&self, _id: u32) -> Result<Story, Error> {
-        Err(Error::Missing)
+    pub fn get(&self, id: u32) -> Result<Story, Error> {
+        let path = self.folder(id).join("story.json");
+        let bytes = std::fs::read(path).map_err(|_| Error::Missing)?;
+        serde_json::from_slice(&bytes).map_err(|e| Error::Storage(e.to_string()))
     }
 
     /// Takes the words and choices of `asked`, keeping the work that still matches them.
     ///
     /// # Complexity
     /// O(s log s) in its size.
-    pub fn save(&self, _id: u32, _asked: &Story) -> Result<Story, Error> {
-        Err(Error::Missing)
+    pub fn save(&self, id: u32, asked: &Story) -> Result<Story, Error> {
+        check(asked)?;
+        let _held = lock(&self.writing);
+        let old = self.get(id)?;
+        // Another look, shape or subject means every picture has to be drawn again.
+        let redraw = (&old.look, old.tall, &old.always) != (&asked.look, asked.tall, &asked.always);
+        let mut known: BTreeMap<String, Vec<Scene>> = BTreeMap::new();
+        if !redraw {
+            for scene in old.scenes.into_iter().rev() {
+                known.entry(scene.text.clone()).or_default().push(scene);
+            }
+        }
+        // Job numbers come only from what is kept here, never from what was sent.
+        let scenes = asked
+            .scenes
+            .iter()
+            .map(|scene| {
+                let kept = known.get_mut(&scene.text).and_then(Vec::pop);
+                kept.unwrap_or_else(|| Scene {
+                    text: scene.text.clone(),
+                    ..Scene::default()
+                })
+            })
+            .collect();
+        let story = Story {
+            scenes,
+            anchor: old.anchor.filter(|_| !redraw),
+            ..asked.clone()
+        };
+        self.write(id, &story)?;
+        Ok(story)
     }
 
     /// Records a job: `change` is applied to the project as it is now.
     ///
     /// # Complexity
     /// O(s) in its size.
-    pub fn record(&self, _id: u32, _change: impl FnOnce(&mut Story)) -> Result<Story, Error> {
-        Err(Error::Missing)
+    pub fn record(&self, id: u32, change: impl FnOnce(&mut Story)) -> Result<Story, Error> {
+        let _held = lock(&self.writing);
+        let mut story = self.get(id)?;
+        change(&mut story);
+        self.write(id, &story)?;
+        Ok(story)
     }
 
     /// Starts joining `clips` into the film on another thread.
     ///
     /// # Complexity
     /// O(s) to check; the film itself is O(f p).
-    pub fn render(&self, _id: u32, _clips: Vec<PathBuf>) -> Result<(), Error> {
-        Err(Error::Missing)
+    pub fn render(&self, id: u32, clips: Vec<PathBuf>) -> Result<(), Error> {
+        let story = self.get(id)?;
+        if clips.is_empty() || clips.len() != story.scenes.len() {
+            return Err(Error::Invalid(
+                "every scene needs its clip first".to_owned(),
+            ));
+        }
+        {
+            let mut board = lock(&self.board);
+            if board.values().any(|r| matches!(r, Render::Working(..))) {
+                return Err(Error::Busy);
+            }
+            board.insert(id, Render::Working(0, 1));
+        }
+        let (board, tools, folder) = (self.board.clone(), self.tools.clone(), self.folder(id));
+        std::thread::spawn(move || {
+            let end = match film(tools.as_ref(), &folder, &story, &clips) {
+                Ok(()) => Render::Done,
+                Err(why) => Render::Failed(why),
+            };
+            lock(&board).insert(id, end);
+        });
+        Ok(())
     }
 
     /// How the last join of a project stands.
@@ -148,9 +219,110 @@ impl Stories {
     /// # Complexity
     /// O(1).
     pub fn video(&self, id: u32) -> Option<PathBuf> {
-        let path = self.root.join(id.to_string()).join("film.mp4");
+        let path = self.folder(id).join("film.mp4");
         path.is_file().then_some(path)
     }
+
+    /// Where a project keeps its files.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn folder(&self, id: u32) -> PathBuf {
+        self.root.join(id.to_string())
+    }
+
+    /// The numbers of the projects on disk.
+    ///
+    /// # Complexity
+    /// O(n).
+    fn numbers(&self) -> Result<BTreeSet<u32>, Error> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(BTreeSet::new());
+            }
+            Err(error) => return Err(storage(error)),
+        };
+        Ok(entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect())
+    }
+
+    /// Replaces a project file whole.
+    ///
+    /// # Complexity
+    /// O(s) in its size.
+    fn write(&self, id: u32, story: &Story) -> Result<(), Error> {
+        let bytes = serde_json::to_vec_pretty(story).map_err(|e| Error::Storage(e.to_string()))?;
+        write_atomically(&self.folder(id).join("story.json"), &bytes).map_err(storage)
+    }
+}
+
+/// Makes the film of `story` from its clips.
+///
+/// # Complexity
+/// O(f p) for f frames of p pixels.
+fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> Result<(), String> {
+    let count = clips.len() as f64;
+    let seconds = (count * CLIP_SECONDS - (count - 1.0) * FADE).ceil() as u32;
+    let music = if story.music {
+        beat(seconds)
+    } else {
+        vec![0; seconds as usize * RATE as usize]
+    };
+    let voice = (story.voice.trim(), manner(&story.tone));
+    let sound = soundtrack(tools, folder, &music, voice)?;
+    let part = folder.join("film.part");
+    let video = folder.join("film.mp4");
+    let made = tools
+        .join(clips, &sound, &part)
+        .and_then(|()| std::fs::rename(&part, &video).map_err(|e| e.to_string()));
+    if made.is_err() {
+        // A half-made file is of no use; it may not even exist.
+        let _ = std::fs::remove_file(&part);
+    }
+    made
+}
+
+/// Refuses what could not be drawn, filmed or spoken.
+///
+/// # Complexity
+/// O(s) in the size of the project.
+fn check(story: &Story) -> Result<(), Error> {
+    let refuse = |why: &str| Err(Error::Invalid(why.to_owned()));
+    let name = story.name.chars().count();
+    if story.name.trim().is_empty() || name > 60 {
+        return refuse("the name has 1 to 60 characters");
+    }
+    if look(&story.look).is_none() {
+        return refuse("the look is film, tv or real");
+    }
+    if story.scenes.len() > MOST_SCENES {
+        return refuse("at most 15 scenes");
+    }
+    let long = |text: &str| text.chars().count() > 300;
+    if long(&story.always) || story.scenes.iter().any(|s| long(&s.text)) {
+        return refuse("a scene is limited to 300 characters");
+    }
+    if story.scenes.iter().any(|s| s.text.trim().is_empty()) {
+        return refuse("a scene needs words");
+    }
+    if story.voice.chars().count() > MOST_SPOKEN {
+        return refuse("the narration is limited to 600 characters");
+    }
+    if !(story.tone.is_empty() || STYLES.contains(&story.tone.as_str())) {
+        return refuse("the voice is energetic, friendly or serious");
+    }
+    Ok(())
+}
+
+/// A storage failure.
+///
+/// # Complexity
+/// O(n) in the length of its message.
+fn storage(error: std::io::Error) -> Error {
+    Error::Storage(error.to_string())
 }
 
 /// Locks, carrying on if another thread panicked: the data is only ever replaced whole.

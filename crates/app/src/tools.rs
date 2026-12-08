@@ -64,9 +64,40 @@ pub trait Tools: Send + Sync {
 ///
 /// # Complexity
 /// O(c) for c clips.
-pub fn join_args(_clips: &[PathBuf], _sound: &Path, _out: &Path) -> Vec<String> {
-    Vec::new()
+pub fn join_args(clips: &[PathBuf], sound: &Path, out: &Path) -> Vec<String> {
+    let mut args: Vec<String> = ["-v", "error", "-y"].map(str::to_owned).to_vec();
+    for input in clips.iter().map(PathBuf::as_path).chain([sound]) {
+        args.push("-i".to_owned());
+        args.push(input.display().to_string());
+    }
+    // Every clip is brought to the first one's size and pace before they are laid together.
+    let mut graph: Vec<String> = (0..clips.len())
+        .map(|i| format!("[{i}:v]fps=24,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[c{i}]"))
+        .collect();
+    let mut last = "c0".to_owned();
+    for i in 1..clips.len() {
+        let offset = i as f64 * (CLIP_SECONDS - FADE);
+        graph.push(format!(
+            "[{last}][c{i}]xfade=transition=fade:duration={FADE}:offset={offset:.4}[x{i}]"
+        ));
+        last = format!("x{i}");
+    }
+    args.extend(["-filter_complex".to_owned(), graph.join(";")]);
+    args.extend(["-map".to_owned(), format!("[{last}]")]);
+    args.extend(["-map".to_owned(), format!("{}:a", clips.len())]);
+    let rest = "-c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p \
+                -af loudnorm=I=-15:TP=-1.5 -ar 44100 -c:a aac -b:a 160k \
+                -movflags +faststart -shortest -f mp4";
+    args.extend(rest.split_whitespace().map(str::to_owned));
+    args.push(out.display().to_string());
+    args
 }
+
+/// How long a clip from a picture lasts: 49 frames at 24 a second.
+pub const CLIP_SECONDS: f64 = 49.0 / 24.0;
+
+/// How long one clip takes to give way to the next.
+pub const FADE: f64 = 0.25;
 
 /// The arguments that make `ffmpeg` turn raw frames and a sound into an MP4.
 ///
@@ -209,8 +240,16 @@ impl Tools for SystemTools {
     ///
     /// # Complexity
     /// O(f p) for f frames of p pixels.
-    fn join(&self, _clips: &[PathBuf], _sound: &Path, _out: &Path) -> Result<(), String> {
-        Err("not yet".into())
+    fn join(&self, clips: &[PathBuf], sound: &Path, out: &Path) -> Result<(), String> {
+        let output = Command::new(self.video_tool()?)
+            .args(join_args(clips, sound, out))
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(complaint("ffmpeg", &output))
+        }
     }
 
     /// Runs the voice program and mixes what it says.

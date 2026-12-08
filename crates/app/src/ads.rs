@@ -507,26 +507,9 @@ impl Work {
         let partial = self.folder.join("video.part");
         let _ = std::fs::remove_file(&video);
         let total: u32 = self.scene.shots.iter().map(|s| s.frames).sum();
-        let sound = self.folder.join("music.wav");
-        let music = wav::mono(RATE, &beat(total / FPS));
-        write_atomically(&sound, &music).map_err(|e| e.to_string())?;
-        let sound = if self.voice.is_empty() {
-            sound
-        } else {
-            let spoken = self.folder.join("spoken.wav");
-            let record = self.folder.join("spoken.txt");
-            let manner = manner(&self.style);
-            // Speaking takes far longer than anything else here, so it is done again only
-            // when the manner, the words or the length of the music differ.
-            let script = format!("{manner}\n{total}\n{}", self.voice);
-            let same = std::fs::read_to_string(&record).is_ok_and(|old| old == script);
-            if !(same && spoken.is_file()) {
-                let _ = std::fs::remove_file(&record);
-                self.tools.narrate(&self.voice, manner, &sound, &spoken)?;
-                write_atomically(&record, script.as_bytes()).map_err(|e| e.to_string())?;
-            }
-            spoken
-        };
+        let music = beat(total / FPS);
+        let voice = (self.voice.as_str(), manner(&self.style));
+        let sound = soundtrack(self.tools.as_ref(), &self.folder, &music, voice)?;
         let mut encoder = self.tools.encoder(self.output, FPS, &sound, &partial)?;
         let mut done = 0;
         let ran = render(&self.scene, self.output, &mut |made| {
@@ -544,6 +527,42 @@ impl Work {
     }
 }
 
+/// The sound of a video, written into `folder`: `music`, with the words of `voice` spoken
+/// over it in its manner when there are any.
+///
+/// # Complexity
+/// O(n) samples; speaking is skipped when it was already done for the same script.
+pub(crate) fn soundtrack(
+    tools: &dyn Tools,
+    folder: &Path,
+    music: &[i16],
+    (words, manner): (&str, &str),
+) -> Result<PathBuf, String> {
+    let under = folder.join("music.wav");
+    write_atomically(&under, &wav::mono(RATE, music)).map_err(|e| e.to_string())?;
+    if words.is_empty() {
+        return Ok(under);
+    }
+    let spoken = folder.join("spoken.wav");
+    let record = folder.join("spoken.txt");
+    // Speaking takes far longer than anything else here, so it is done again only when the
+    // manner, the words or the music differ.
+    let mut heard = 0u64;
+    for sample in music {
+        heard = heard
+            .wrapping_mul(31)
+            .wrapping_add(sample.unsigned_abs().into());
+    }
+    let script = format!("{manner}\n{} {heard}\n{words}", music.len());
+    let same = std::fs::read_to_string(&record).is_ok_and(|old| old == script);
+    if !(same && spoken.is_file()) {
+        let _ = std::fs::remove_file(&record);
+        tools.narrate(words, manner, &under, &spoken)?;
+        write_atomically(&record, script.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    Ok(spoken)
+}
+
 /// The most characters a voice-over holds: about what fits in the video.
 const MOST_SPOKEN: usize = 220;
 
@@ -554,7 +573,7 @@ pub(crate) const STYLES: [&str; 3] = ["energetic", "friendly", "serious"];
 ///
 /// # Complexity
 /// O(1).
-fn manner(style: &str) -> &'static str {
+pub(crate) fn manner(style: &str) -> &'static str {
     match style {
         "energetic" => "A young man, energetic and excited advertising voice, fast pace",
         "serious" => "A middle-aged man, deep serious voice, confident, steady pace",
