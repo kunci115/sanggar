@@ -2,3 +2,5 @@
 
 pub mod file;
 pub mod metadata;
+pub mod picture;
+pub mod wav;

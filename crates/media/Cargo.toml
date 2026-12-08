@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 crc32fast = "1"
+png = "0.18.1"
 sanggar-core = { path = "../core" }
 serde_json = "1"
 
