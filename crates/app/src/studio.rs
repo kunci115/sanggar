@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use sanggar_ad::frame::{MASTER, OUTPUT};
 use sanggar_core::estimate::{Sample, estimate};
 use sanggar_core::job::{Failure, Kind, Request, State};
 use sanggar_core::queue::{JobId, JobQueue};
@@ -16,7 +17,9 @@ use sanggar_models::download::{self, fetch};
 use sanggar_models::manifest::Manifest;
 use sanggar_store::queue::{Job, SqliteQueue};
 
+use crate::ads::Ads;
 use crate::layout::Layout;
+use crate::tools::{SystemTools, Tools};
 
 /// Why the studio refused or failed.
 #[derive(Debug, PartialEq, Eq)]
@@ -68,6 +71,8 @@ impl From<Manifest> for Catalog {
 
 /// A running studio. Dropping it stops the engine and leaves unfinished work for next time.
 pub struct Studio {
+    ads: Ads,
+    tools: SystemTools,
     layout: Layout,
     queue: Mutex<SqliteQueue>,
     shared: Arc<Shared>,
@@ -145,7 +150,16 @@ impl Studio {
             .name("sanggar-worker".to_owned())
             .spawn(move || worker.serve(backend))
             .map_err(storage)?;
+        let tools = SystemTools::find(layout.root());
+        let ads = Ads::new(
+            &layout.root().join("ads"),
+            Arc::new(tools.clone()),
+            MASTER,
+            OUTPUT,
+        );
         Ok(Self {
+            ads,
+            tools,
             layout,
             queue: Mutex::new(queue),
             shared,
@@ -182,6 +196,30 @@ impl Studio {
         let id = self.queue().submit(request).map_err(database)?;
         self.shared.wake.notify_all();
         Ok(id)
+    }
+
+    /// The product ads.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn ads(&self) -> &Ads {
+        &self.ads
+    }
+
+    /// The outside programs ads need, as found on this machine.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn tools(&self) -> &SystemTools {
+        &self.tools
+    }
+
+    /// Replaces where ads get their programs and how large they are drawn, for tests.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn use_ads(&mut self, tools: Arc<dyn Tools>, master: (u32, u32), output: (u32, u32)) {
+        self.ads = Ads::new(&self.layout.root().join("ads"), tools, master, output);
     }
 
     /// Cancels a waiting or running job.

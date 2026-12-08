@@ -484,9 +484,11 @@ name = "sanggar-api"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "sanggar-ad",
  "sanggar-app",
  "sanggar-core",
  "sanggar-engine",
+ "sanggar-media",
  "sanggar-models",
  "sanggar-store",
  "serde_json",

@@ -8,12 +8,14 @@ publish.workspace = true
 base64 = "0.22"
 sanggar-app = { path = "../app" }
 sanggar-core = { path = "../core" }
+sanggar-media = { version = "0.1.0", path = "../media" }
 sanggar-store = { path = "../store" }
 serde_json = "1"
 tiny_http = "0.12"
 ureq = "3"
 
 [dev-dependencies]
+sanggar-ad = { path = "../ad" }
 sanggar-engine = { path = "../engine" }
 sanggar-models = { path = "../models" }
 

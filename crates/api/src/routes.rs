@@ -10,6 +10,8 @@ use sanggar_store::queue::Job;
 use sanggar_store::state::encode;
 use serde_json::{Value, json};
 
+use crate::ads;
+
 /// What the socket layer read.
 #[derive(Debug, Default)]
 pub struct Incoming {
@@ -86,6 +88,9 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
             Ok(asked) => reply(200, &json!({ "seconds": studio.estimate(&asked) })),
             Err(why) => refusal(400, &why),
         },
+        (method, ["api", "ads", rest @ ..]) => {
+            ads::route(studio, method, rest, query, &request.body)
+        }
         (method, ["api", "jobs", id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, JobId::new(id), rest),
             Err(_) => refusal(404, "no such job"),
@@ -326,7 +331,7 @@ fn describe(studio: &Studio, job: &Job) -> Value {
 ///
 /// # Complexity
 /// O(n) in the size of the value.
-fn reply(status: u16, value: &Value) -> Outgoing {
+pub(crate) fn reply(status: u16, value: &Value) -> Outgoing {
     Outgoing {
         status,
         content_type: "application/json",
@@ -338,7 +343,7 @@ fn reply(status: u16, value: &Value) -> Outgoing {
 ///
 /// # Complexity
 /// O(n) in the length of the message.
-fn refusal(status: u16, why: &str) -> Outgoing {
+pub(crate) fn refusal(status: u16, why: &str) -> Outgoing {
     reply(status, &json!({ "error": why }))
 }
 
@@ -359,7 +364,7 @@ fn failure(error: &Error) -> Outgoing {
 ///
 /// # Complexity
 /// O(n) in the length of the query.
-fn parameter<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn parameter<'a>(query: &'a str, name: &str) -> Option<&'a str> {
     query
         .split('&')
         .filter_map(|pair| pair.split_once('='))
