@@ -724,4 +724,13 @@ mod tests {
             assert!(PAGE.contains(part), "the page lacks `{part}`");
         }
     }
+
+    #[test]
+    fn a_build_is_picked_up_again_and_shared_between_tabs() {
+        // An older video must not stop a new build from resuming after a reload.
+        assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
+        assert!(PAGE.contains("if (job && !over(job))"));
+        // A second tab follows the render that is already running.
+        assert!(PAGE.contains("Already being rendered"));
+    }
 }
