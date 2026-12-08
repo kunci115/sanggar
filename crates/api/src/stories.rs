@@ -595,6 +595,26 @@ mod tests {
     }
 
     #[test]
+    fn a_rewritten_first_scene_is_not_given_the_old_picture() {
+        let bench = Bench::new("rewrite");
+        bench.started();
+        bench.call("POST", "1/anchor", &json!({}));
+        let story = bench.settled();
+        let mut asked = story.clone();
+        asked["scenes"][0]["text"] = json!("a harbour");
+        assert_eq!(bench.call("PUT", "1", &asked).0, 200);
+        bench.call("POST", "1/stills", &json!({}));
+        let made = bench.settled();
+        assert_ne!(made["scenes"][0]["still"], made["anchor"]);
+        assert!(
+            bench
+                .prompt(&made["scenes"][0]["still"])
+                .prompt
+                .contains("a harbour")
+        );
+    }
+
+    #[test]
     fn unknown_things_are_missing_or_refused() {
         let bench = Bench::new("unknown");
         assert_eq!(bench.call("GET", "9", &json!(null)).0, 404);
