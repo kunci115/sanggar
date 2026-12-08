@@ -42,6 +42,9 @@ Machine: Apple M5, 16 GB, macOS. Engine: stable-diffusion.cpp `da1c031`. No othe
 - **Voice:** VoxCPM2 8-bit speaks Indonesian and English, follows a style instruction and can
   clone a reference take; 10 to 35 s a sentence, peak 6.5 GB.
 
+- **Anime film from words:** the same 15 scenes drawn as anime from one anchor, then animated.
+  Far better than redrawing the video; see the [README](../README.md) for both films.
+
 ## Not done
 
 - Your own music, logo, brand colour and font in ads; more camera motions.

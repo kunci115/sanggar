@@ -16,8 +16,42 @@ Prompts, pictures and results stay on your machine. No account, no cloud, no per
 **More:** [hardware and quality tiers](docs/HARDWARE.md) · [contributing](CONTRIBUTING.md) ·
 [what is built and checked](checkpoints/README.md) · [architecture](docs/ARCHITECTURE.md)
 
+## Proof of concept: a 27 s motorcycle vlog
+
+Made entirely on an Apple M5 with 16 GB: no cloud, no stock footage, no filmed footage.
+
+| Realistic | Anime |
+| --- | --- |
+| ![Realistic ride through a city](docs/media/ride-realistic.gif) | ![The same story drawn as anime](docs/media/ride-anime.gif) |
+| [Watch with sound](docs/media/ride-realistic.mp4) | [Watch with sound](docs/media/ride-anime.mp4) |
+
+The previews above are silent highlights; the MP4 files have the voice-over (Indonesian).
+
+| Step | Model | Time each |
+| --- | --- | --- |
+| 15 scenes drawn at 480x832 | Z-Image Turbo | about 50 s |
+| Each scene set in motion, 2 s | Wan 2.2 TI2V 5B | 90 to 120 s |
+| Narration, 7 lines in one cloned voice | VoxCPM2 8-bit | 10 to 35 s a line |
+| Joined with short cross-fades | ffmpeg | seconds |
+
+About 40 minutes of generation for each version, plus the scenes that had to be redone.
+
+**What it took, and where it falls short**
+
+- This was driven by a script against the [HTTP API](#http-api). The web page does not make
+  multi-scene films yet.
+- Every scene starts from one anchor picture, which keeps the motorcycle consistent. It still
+  changes a little between shots.
+- Models invent things: a bus drawn facing the camera seemed to reverse, and an extra rider
+  appeared in most anime scenes until the prompt said the road was empty. Look at the stills
+  before spending time on motion.
+- In the realistic version the last scenes were meant to be night and are not.
+- Redrawing an existing video as anime (edge-guided Wan VACE) looked like a filter, not like
+  anime. The anime version here is drawn from words, so its motion differs from the realistic one.
+
 ## Contents
 
+- [Proof of concept](#proof-of-concept-a-27-s-motorcycle-vlog)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Install](#install)
