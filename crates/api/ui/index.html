@@ -28,11 +28,33 @@ article{background:var(--card);border:1px solid var(--line);border-radius:12px;o
 .meta{padding:10px 12px;display:grid;gap:6px}
 .prompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 progress{width:80%;accent-color:var(--accent)}
+nav{display:flex;gap:8px;margin-bottom:16px}
+nav button[aria-current="true"]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.step{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px;display:grid;gap:12px}
+.step h2{font-size:16px;margin:0}
+.tiles{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+.tile{width:190px;display:grid;gap:6px}
+.cut{position:relative;background:#6a6a6a;border-radius:8px;overflow:hidden;cursor:crosshair;touch-action:none}
+.cut img,.scene img{display:block;width:100%;user-select:none;-webkit-user-drag:none}
+.choice{width:150px;padding:4px}
+.choice[aria-pressed="true"]{border:3px solid var(--accent)}
+.choice img{display:block;width:100%;border-radius:4px}
+.scene{position:relative;width:300px;cursor:crosshair}
+#ghost{position:absolute;border:2px dashed #fff;box-shadow:0 0 0 2px #0008;transform:translate(-50%,-100%);pointer-events:none}
+.preview{width:200px;border-radius:8px}
+#video{width:270px;border-radius:12px}
+.shots{display:grid;gap:8px}
+.shots .row input{flex:1;min-width:150px}
 </style>
 </head>
 <body>
 <main>
 <h1>Sanggar</h1>
+<nav>
+  <button type="button" id="tabStudio" aria-current="true">Studio</button>
+  <button type="button" id="tabAd" aria-current="false">Iklan produk</button>
+</nav>
+<div id="studio">
 <form id="form">
   <label for="prompt" class="dim">Prompt</label>
   <textarea id="prompt" required maxlength="4000" placeholder="Skuter merah di depan kedai kopi, cahaya pagi, foto"></textarea>
@@ -80,6 +102,64 @@ progress{width:80%;accent-color:var(--accent)}
 </form>
 <p id="banner" role="status"></p>
 <section id="grid" aria-live="polite"></section>
+</div>
+<div id="ads" hidden>
+  <p id="adBanner" role="status" class="dim"></p>
+  <section class="step">
+    <h2>1. Proyek</h2>
+    <div class="row">
+      <label>Buka <select id="adList"></select></label>
+      <input id="adName" maxlength="100" placeholder="Nama iklan baru">
+      <button type="button" id="adNew">Buat proyek</button>
+    </div>
+  </section>
+  <div id="adBody" hidden>
+    <section class="step">
+      <h2>2. Foto produk</h2>
+      <span class="dim">Urutan: depan, serong, samping. Produk dipotong dari foto, tidak digambar ulang. Tarik kotak di atas foto untuk menutup kode atau nomor unik.</span>
+      <input id="adPhotos" type="file" accept="image/png,image/jpeg,image/heic" multiple>
+      <div class="tiles" id="photoList"></div>
+    </section>
+    <section class="step">
+      <h2>3. Latar</h2>
+      <div class="row">
+        <label>Suasana <select id="mood"></select></label>
+        <input id="bike" size="50" aria-label="Kendaraan di latar" value="blue motocross trail dirt bike with a tall front fender and knobby tyres">
+        <button type="button" id="draw">Buat 3 latar</button>
+      </div>
+      <div class="tiles" id="backList"></div>
+    </section>
+    <section class="step">
+      <h2>4. Letakkan produk</h2>
+      <span class="dim">Klik permukaan tempat produk berdiri, lalu atur tingginya.</span>
+      <div class="tiles">
+        <div class="scene" id="scene" hidden><img id="sceneImage" alt="Latar terpilih"><div id="ghost"></div></div>
+        <div class="row">
+          <label>Tinggi <input id="tall" type="range" min="0.15" max="0.6" step="0.01"></label>
+          <button type="button" id="peek">Lihat pratinjau</button>
+        </div>
+        <img id="peek1" class="preview" alt="Pratinjau produk" hidden>
+        <img id="peek2" class="preview" alt="Pratinjau dekat" hidden>
+      </div>
+    </section>
+    <section class="step">
+      <h2>5. Teks tiap adegan</h2>
+      <span class="dim">Kosongkan baris yang tidak perlu. Tulis hanya hal yang benar tentang produk.</span>
+      <div class="shots" id="shotList"></div>
+    </section>
+    <section class="step">
+      <h2>6. Video 15 detik</h2>
+      <div class="row">
+        <label><input id="alive" type="checkbox" checked> Gerakkan latar di pembukaan (sekitar 5 menit)</label>
+        <button type="button" class="primary" id="build">Buat video</button>
+        <progress id="buildBar" hidden></progress>
+        <span id="buildState" class="dim"></span>
+      </div>
+      <video id="video" controls loop hidden></video>
+      <a id="save" hidden download="iklan.mp4">Unduh video</a>
+    </section>
+  </div>
+</div>
 </main>
 <script>
 "use strict";
@@ -357,6 +437,341 @@ async function loop() {
 }
 estimate();
 loop();
+</script>
+<script>
+"use strict";
+// Product ads: the model only draws the empty scene; the product comes from the photos.
+const MOODS = {
+  "Garasi malam": "Vertical smartphone photo at night in a garage, an empty dark metal tool cabinet top fills the lower third of the frame, eye level, blurred {bike} behind, with a soft green and orange light, moody, nothing on the surface. Indoors, dim concrete walls and ceiling, shallow depth of field.",
+  "Bengkel pagi": "Vertical smartphone photo inside a small motorcycle workshop, an empty worn wooden workbench fills the lower third of the frame, seen from slightly above, blurred {bike} behind, warm morning light from a side window, nothing on the table.",
+  "Teras sore": "Vertical smartphone photo taken slightly from above, a wide flat empty wooden table top fills the bottom half of the frame, blurred {bike} parked on a quiet street behind, golden hour sunlight, nothing on the table.",
+};
+// Fixed on purpose: smoke, haze or dust would read as the engine smoking.
+const MOTION = "The lights slowly brighten and glide across the motorcycle. The motorcycle stays still. Clean clear air." +
+  " Locked-off tripod shot, completely static camera, the background does not move.";
+const HINTS = [
+  "Pembuka, misalnya: Motor siap tempur?", "Merek", "Jenis atau ukuran", "Dipakai untuk apa",
+  "Standar mutu (teks di bawah)", "Misalnya: Cek keasliannya", "Penutup: nama produk, situs",
+];
+let adId = null;
+let ad = null;
+let ready = false;
+
+const secret = () => "token=" + encodeURIComponent(token);
+const tell = (error) => ($("adBanner").textContent = error.message || error);
+
+function tab(ads) {
+  $("studio").hidden = ads;
+  $("ads").hidden = !ads;
+  $("tabStudio").setAttribute("aria-current", String(!ads));
+  $("tabAd").setAttribute("aria-current", String(ads));
+  if (ads) projects().catch(tell);
+}
+$("tabStudio").onclick = () => tab(false);
+$("tabAd").onclick = () => tab(true);
+
+async function projects() {
+  const { ads } = await api("GET", "/api/ads");
+  $("adList").replaceChildren(new Option("pilih proyek", ""), ...ads.map((a) => new Option(a.name, a.id)));
+  if (adId) $("adList").value = adId;
+  else if (ads.length) await open(ads[0].id);
+}
+
+async function open(id) {
+  adId = Number(id) || null;
+  $("adBody").hidden = !adId;
+  if (!adId) return;
+  $("adList").value = adId;
+  const found = await api("GET", `/api/ads/${adId}`);
+  ad = found.ad;
+  const missing = [];
+  if (!found.tools.vision) missing.push("alat potong foto belum dibuat (jalankan scripts/vision.sh)");
+  if (!found.tools.ffmpeg) missing.push("ffmpeg belum terpasang (brew install ffmpeg)");
+  $("adBanner").textContent = missing.join("; ");
+  $("peek1").hidden = $("peek2").hidden = true;
+  $("tall").value = ad.tall;
+  photos();
+  texts();
+  place();
+  await scenes();
+  outcome(found);
+}
+
+async function keep() {
+  await api("PUT", `/api/ads/${adId}`, ad);
+}
+
+function photos() {
+  $("photoList").replaceChildren(...ad.photos.map((photo, index) => {
+    const tile = element("div", undefined, "tile");
+    const frame = element("div", undefined, "cut");
+    const image = element("img");
+    image.alt = `Foto produk ${index + 1}`;
+    image.src = `/api/ads/${adId}/photos/${photo.id}?${secret()}&v=${Date.now()}`;
+    frame.append(image);
+    let from = null;
+    const at = (event) => {
+      const box = image.getBoundingClientRect();
+      const share = (v) => Math.min(1, Math.max(0, v));
+      return [share((event.clientX - box.left) / box.width), share((event.clientY - box.top) / box.height)];
+    };
+    frame.onpointerdown = (event) => { from = at(event); frame.setPointerCapture(event.pointerId); };
+    frame.onpointerup = (event) => {
+      if (!from) return;
+      const to = at(event);
+      const patch = [Math.min(from[0], to[0]), Math.min(from[1], to[1]),
+        Math.abs(from[0] - to[0]), Math.abs(from[1] - to[1])];
+      from = null;
+      if (patch[2] < 0.02 || patch[3] < 0.01) return;
+      photo.patches.push(patch);
+      photo.checked = false;
+      keep().then(photos, tell);
+    };
+    const toggle = (label, key) => {
+      const row = element("label");
+      const box = element("input");
+      box.type = "checkbox";
+      box.checked = photo[key];
+      box.onchange = () => {
+        photo[key] = box.checked;
+        keep().then(() => key === "clean" && photos(), tell);
+      };
+      row.append(box, " " + label);
+      return row;
+    };
+    const button = (label, act) => {
+      const node = element("button", label);
+      node.type = "button";
+      node.onclick = () => { act(); keep().then(photos, tell); };
+      return node;
+    };
+    tile.append(element("small", index === 0 ? "Foto 1 (depan)" : `Foto ${index + 1}`, "dim"), frame,
+      toggle("Bersihkan debu", "clean"), toggle("Sudah saya periksa", "checked"));
+    if (photo.patches.length) tile.append(button("Hapus kotak tutup", () => (photo.patches = [])));
+    if (index > 0) tile.append(button("Majukan", () => ad.photos.splice(index - 1, 0, ...ad.photos.splice(index, 1))));
+    tile.append(button("Buang", () => ad.photos.splice(index, 1)));
+    return tile;
+  }));
+}
+
+$("adPhotos").onchange = async () => {
+  try {
+    for (const file of $("adPhotos").files) {
+      tell(`Memotong ${file.name}…`);
+      const response = await fetch(`/api/ads/${adId}/photos`, {
+        method: "POST", headers: { Authorization: "Bearer " + token }, body: file,
+      });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error || response.status);
+      ad = value.ad;
+      photos();
+    }
+    tell("");
+  } catch (error) {
+    tell(error);
+  }
+  $("adPhotos").value = "";
+};
+
+async function scenes() {
+  const jobs = await Promise.all(ad.backgrounds.map((id) => api("GET", `/api/jobs/${id}`).catch(() => null)));
+  const found = jobs.filter(Boolean);
+  $("backList").replaceChildren(...found.map((job) => {
+    const choice = element("button", job.image_path ? undefined : LABELS[job.state] || job.state, "choice");
+    choice.type = "button";
+    choice.setAttribute("aria-pressed", String(ad.background === job.id));
+    if (job.image_path) {
+      const image = element("img");
+      image.alt = `Latar ${job.id}`;
+      image.src = `/api/jobs/${job.id}/image?${secret()}`;
+      choice.append(image);
+      choice.onclick = () => {
+        if (ad.background !== job.id) ad.animation = null;
+        ad.background = job.id;
+        keep().then(() => { place(); return scenes(); }, tell);
+      };
+    }
+    return choice;
+  }));
+  // Look again while any is still being drawn.
+  const waiting = found.some((j) => !["done", "cancelled"].includes(j.state) && !j.state.startsWith("failed"));
+  if (waiting) {
+    const shown = adId;
+    setTimeout(() => shown === adId && scenes().catch(tell), 3000);
+  }
+}
+
+$("mood").append(...Object.keys(MOODS).map((name) => new Option(name, name)));
+$("draw").onclick = async () => {
+  try {
+    const prompt = MOODS[$("mood").value].replace("{bike}", $("bike").value);
+    const first = Math.floor(Math.random() * 1e6);
+    ad.backgrounds = [];
+    for (let i = 0; i < 3; i++) {
+      const { id } = await api("POST", "/api/jobs", { prompt, width: 704, height: 1280, seed: first + i });
+      ad.backgrounds.push(id);
+    }
+    await keep();
+    await scenes();
+  } catch (error) {
+    tell(error);
+  }
+};
+
+function place() {
+  $("scene").hidden = !ad.background;
+  if (!ad.background) return;
+  const image = $("sceneImage");
+  const source = `/api/jobs/${ad.background}/image?${secret()}`;
+  if (image.getAttribute("src") !== source) image.src = source;
+  const ghost = $("ghost").style;
+  ghost.left = ad.anchor[0] * 100 + "%";
+  ghost.top = ad.anchor[1] * 100 + "%";
+  ghost.height = ad.tall * 100 + "%";
+  ghost.width = ad.tall * 100 + "%";
+}
+$("scene").onclick = (event) => {
+  const box = $("sceneImage").getBoundingClientRect();
+  ad.anchor = [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height]
+    .map((v) => Math.min(1, Math.max(0, v)));
+  place();
+  keep().catch(tell);
+};
+$("tall").oninput = () => { ad.tall = Number($("tall").value); place(); };
+$("tall").onchange = () => keep().catch(tell);
+$("peek").onclick = () => {
+  keep().then(() => {
+    for (const [node, shot] of [["peek1", 1], ["peek2", 4]]) {
+      $(node).src = `/api/ads/${adId}/frame?shot=${shot}&${secret()}&v=${Date.now()}`;
+      $(node).hidden = false;
+    }
+  }, tell);
+};
+
+function texts() {
+  $("shotList").replaceChildren(...HINTS.map((hint, shot) => {
+    const row = element("div", undefined, "row");
+    row.append(element("small", `Adegan ${shot + 1}`, "dim"));
+    for (let line = 0; line < (shot === 6 ? 3 : 2); line++) {
+      const input = element("input");
+      input.maxLength = 60;
+      input.placeholder = line ? "baris kecil (boleh kosong)" : hint;
+      input.value = ad.captions[shot]?.[line] || "";
+      input.onchange = () => {
+        while (ad.captions.length <= shot) ad.captions.push([]);
+        const lines = ad.captions[shot];
+        while (lines.length <= line) lines.push("");
+        lines[line] = input.value;
+        keep().catch(tell);
+      };
+      row.append(input);
+    }
+    return row;
+  }));
+}
+
+// The text of one shot as a transparent picture the size of the video.
+function caption(shot) {
+  const lines = (ad.captions[shot] || []).filter((line) => line.trim());
+  if (!lines.length) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080;
+  canvas.height = 1920;
+  const pen = canvas.getContext("2d");
+  pen.textAlign = "center";
+  pen.textBaseline = "top";
+  pen.fillStyle = "#fff";
+  pen.shadowColor = "rgba(0,0,0,0.85)";
+  pen.shadowBlur = 22;
+  // The close-up fills the top of the frame, so its text goes below.
+  let y = shot === 4 ? 1450 : 150;
+  lines.forEach((line, index) => {
+    let size = index ? 56 : 84;
+    do pen.font = `${index ? 400 : 700} ${size--}px system-ui, sans-serif`;
+    while (size > 20 && pen.measureText(line).width > 980);
+    pen.fillText(line, 540, y);
+    pen.fillText(line, 540, y);
+    y += size * 1.3;
+  });
+  return canvas.toDataURL("image/png").split(",")[1];
+}
+
+async function finished(job) {
+  for (;;) {
+    const found = await api("GET", `/api/jobs/${job}`);
+    if (found.state === "done") return;
+    if (found.state === "cancelled" || found.state.startsWith("failed")) {
+      ad.animation = null;
+      await keep();
+      throw new Error("Animasi latar gagal: " + (LABELS[found.state] || found.state));
+    }
+    $("buildState").textContent = "Menggerakkan latar: " + (LABELS[found.state] || found.state);
+    await new Promise((done) => setTimeout(done, 3000));
+  }
+}
+
+$("build").onclick = async () => {
+  $("build").disabled = true;
+  try {
+    await keep();
+    if (!ad.background) throw new Error("Pilih latar dulu.");
+    if (!ad.photos.length || ad.photos.some((p) => !p.checked)) {
+      throw new Error("Centang \"Sudah saya periksa\" di setiap foto.");
+    }
+    const opening = $("alive").checked;
+    if (!opening) ad.animation = null;
+    if (opening && !ad.animation) {
+      const { id } = await api("POST", "/api/jobs", {
+        prompt: MOTION, init_job: ad.background, width: 704, height: 1280, frames: 49,
+      });
+      ad.animation = id;
+    }
+    await keep();
+    if (opening) await finished(ad.animation);
+    await api("POST", `/api/ads/${adId}/render`, { captions: HINTS.map((_, shot) => caption(shot)) });
+    outcome(await api("GET", `/api/ads/${adId}`));
+  } catch (error) {
+    $("buildState").textContent = error.message;
+    $("build").disabled = false;
+  }
+};
+
+// Shows how the video stands, looking again while it is being made.
+function outcome(found) {
+  const render = found.render;
+  const working = render?.state === "working";
+  $("build").disabled = working;
+  $("buildBar").hidden = !working;
+  $("buildState").textContent = working ? `Merakit frame ${render.done} dari ${render.total}`
+    : render?.state === "failed" ? "Gagal: " + render.error : "";
+  const have = found.video && !working;
+  $("video").hidden = $("save").hidden = !have;
+  if (have && (!ready || render?.state === "done")) {
+    const source = `/api/ads/${found.id}/video?${secret()}&v=${Date.now()}`;
+    $("video").src = $("save").href = source;
+  }
+  ready = have;
+  if (working) {
+    $("buildBar").max = render.total;
+    $("buildBar").value = render.done;
+    const shown = adId;
+    setTimeout(() => shown === adId && api("GET", `/api/ads/${shown}`).then(outcome, tell), 1000);
+  }
+}
+
+$("adList").onchange = () => { ready = false; open($("adList").value).catch(tell); };
+$("adNew").onclick = async () => {
+  try {
+    const { id } = await api("POST", "/api/ads", { name: $("adName").value || "Iklan tanpa nama" });
+    $("adName").value = "";
+    adId = id;
+    ready = false;
+    await projects();
+    await open(id);
+  } catch (error) {
+    tell(error);
+  }
+};
 </script>
 </body>
 </html>
