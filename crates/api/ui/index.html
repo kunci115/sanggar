@@ -804,8 +804,11 @@ async function adStep(step) {
   if (step === 4) await outcome(found);
 }
 
-async function keep(id = adId, value = ad) {
-  await api("PUT", `/api/ads/${id}`, value);
+// One save at a time: two sent together can land the wrong way round and lose a choice.
+let saving = Promise.resolve();
+function keep(id = adId, value = ad) {
+  saving = saving.catch(() => {}).then(() => api("PUT", `/api/ads/${id}`, value));
+  return saving;
 }
 
 function photos() {
