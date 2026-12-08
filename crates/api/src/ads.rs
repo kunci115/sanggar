@@ -375,6 +375,18 @@ mod tests {
     }
 
     #[test]
+    fn the_list_says_where_each_ad_stands() {
+        let bench = Bench::new("summary");
+        bench.call("POST", "", &json!({"name": "oli"}));
+        let ads = bench.call("GET", "", &json!(null)).1["ads"].clone();
+        assert_eq!(
+            ads[0],
+            json!({"id": 1, "name": "oli", "step": 1, "photo": null,
+                   "working": false, "video": false})
+        );
+    }
+
+    #[test]
     fn an_ad_goes_from_photo_to_video() {
         let bench = Bench::new("whole");
         let (status, made) = bench.call("POST", "", &json!({"name": "oli"}));

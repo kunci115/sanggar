@@ -270,6 +270,14 @@ impl Ads {
         picture::encode(made.width(), made.height(), made.data()).map_err(Error::Storage)
     }
 
+    /// A small picture of the project for lists, kept until the project changes.
+    ///
+    /// # Complexity
+    /// O(1) once made, else O(p) pixels.
+    pub fn thumbnail(&self, _id: u32, _scene: &Path) -> Result<Vec<u8>, Error> {
+        Err(Error::Missing)
+    }
+
     /// Starts rendering on another thread.
     ///
     /// # Complexity
@@ -849,6 +857,53 @@ mod tests {
         assert!(line.contains("sidechaincompress"), "{line}");
         assert!(line.contains("duration=first"), "{line}");
         assert!(line.ends_with("o.wav"), "{line}");
+    }
+
+    #[test]
+    fn a_preview_reads_only_the_photo_it_shows() {
+        let bench = bench("preview-one", false);
+        let id = bench.checked();
+        let second = bench.ads.add_photo(id, b"\x89PNG other").unwrap().photos[1].id;
+        std::fs::remove_file(bench.ads.cutout(id, second)).unwrap();
+        assert!(bench.ads.preview(id, &bench.material().scene, 1).is_ok());
+    }
+
+    #[test]
+    fn a_thumbnail_is_drawn_once_until_the_project_changes() {
+        let bench = bench("thumb", false);
+        let id = bench.checked();
+        let scene = bench.material().scene;
+        let first = bench.ads.thumbnail(id, &scene).unwrap();
+        let gone = bench.ads.cutout(id, 1);
+        let kept = std::fs::read(&gone).unwrap();
+        std::fs::remove_file(&gone).unwrap();
+        assert_eq!(bench.ads.thumbnail(id, &scene).unwrap(), first);
+        std::fs::write(&gone, kept).unwrap();
+        let moved = Ad {
+            anchor: (0.2, 0.9),
+            ..bench.ads.get(id).unwrap()
+        };
+        bench.ads.save(id, &moved).unwrap();
+        assert_ne!(bench.ads.thumbnail(id, &scene).unwrap(), first);
+    }
+
+    #[test]
+    fn a_voice_is_recorded_again_only_when_the_words_change() {
+        let bench = bench("voice-cache", false);
+        let id = bench.checked();
+        let say = |words: &str| {
+            let ad = Ad {
+                voice: words.into(),
+                ..bench.ads.get(id).unwrap()
+            };
+            bench.ads.save(id, &ad).unwrap();
+            bench.ads.render(id, bench.material()).unwrap();
+            assert_eq!(bench.wait(id), Render::Done);
+            bench.seen.lock().unwrap().spoken.len()
+        };
+        assert_eq!(say("one"), 1);
+        assert_eq!(say("one"), 1);
+        assert_eq!(say("two"), 2);
     }
 
     #[test]

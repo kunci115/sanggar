@@ -778,6 +778,12 @@ mod tests {
     }
 
     #[test]
+    fn the_first_screen_asks_once_and_shows_small_pictures() {
+        has(&["/thumb?", "of ads.slice(0, 24)"]);
+        assert!(!PAGE.contains("ads.slice(0, 12).map((a) => api("));
+    }
+
+    #[test]
     fn a_build_is_picked_up_again_and_shared_between_tabs() {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
