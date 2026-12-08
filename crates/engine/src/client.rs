@@ -150,7 +150,7 @@ fn video(request: &Request) -> serde_json::Value {
         "output_format": "webm",
         "sample_params": {
             "sample_steps": request.steps,
-            "sample_method": "euler",
+            "sample_method": "lcm",
             "flow_shift": 5.0,
             "guidance": { "txt_cfg": 1.0 },
         },
