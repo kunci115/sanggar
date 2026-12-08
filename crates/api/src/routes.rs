@@ -11,7 +11,7 @@ use sanggar_store::queue::Job;
 use sanggar_store::state::encode;
 use serde_json::{Value, json};
 
-use crate::{ads, stories};
+use crate::{ads, explainers, stories};
 
 /// What the socket layer read.
 #[derive(Debug, Default)]
@@ -117,6 +117,9 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
         },
         (method, ["api", "ads", rest @ ..]) => {
             ads::route(studio, method, rest, query, &request.body)
+        }
+        (method, ["api", "explainers", rest @ ..]) => {
+            explainers::route(studio, method, rest, query, &request.body)
         }
         (method, ["api", "stories", rest @ ..]) => {
             stories::route(studio, method, rest, query, &request.body)
@@ -913,6 +916,23 @@ mod tests {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
         has(&["if (job && !over(job))", "Already being rendered"]);
+    }
+
+    #[test]
+    fn the_page_guides_an_explainer_from_words_to_download() {
+        has(&[
+            "data-open=\"explain\"",
+            "data-screen=\"explain1\"",
+            "data-screen=\"explain2\"",
+            "/api/explainers",
+            "data-template=\"weight\"",
+            "data-template=\"number\"",
+            "data-language=\"id\"",
+            "data-language=\"other\"",
+            "id=\"explainVoice\"",
+            "id=\"explainHd\"",
+            "/art/explain.jpg",
+        ]);
     }
 
     #[test]

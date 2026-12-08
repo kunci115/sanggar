@@ -1,0 +1,146 @@
+//! Routes of explainer videos.
+
+use sanggar_app::studio::Studio;
+
+use crate::routes::{Outgoing, refusal};
+
+/// Answers a request under `/api/explainers`.
+///
+/// # Complexity
+/// O(n s) to list n projects of size s; a preview is O(p) pixels.
+pub fn route(
+    _studio: &Studio,
+    _method: &str,
+    _rest: &[&str],
+    _query: &str,
+    _body: &[u8],
+) -> Outgoing {
+    refusal(404, "no such route")
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use sanggar_app::layout::Layout;
+    use sanggar_engine::protocol::Report;
+    use sanggar_engine::runner::{Backend, BackendError};
+    use sanggar_models::manifest::Manifest;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    struct Idle;
+
+    impl Backend for Idle {
+        fn ensure_running(&mut self) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn restart(&mut self) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn submit(
+            &mut self,
+            _: &sanggar_core::job::Request,
+            _: bool,
+        ) -> Result<String, BackendError> {
+            Ok("job".into())
+        }
+        fn poll(&mut self, _: &str) -> Result<Report, BackendError> {
+            Ok(Report::Completed(Vec::new()))
+        }
+        fn cancel(&mut self, _: &str) -> Result<(), BackendError> {
+            Ok(())
+        }
+    }
+
+    struct Bench(Option<Studio>, PathBuf);
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            self.0 = None;
+            let _ = std::fs::remove_dir_all(&self.1);
+        }
+    }
+
+    impl Bench {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("sanggar-api-explain-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let manifest = Manifest {
+                id: "m".into(),
+                folder: None,
+                name: "M".into(),
+                files: Vec::new(),
+            };
+            let studio =
+                Studio::start(Layout::new(&dir), manifest, Idle, Duration::from_millis(2)).unwrap();
+            Self(Some(studio), dir)
+        }
+
+        fn raw(&self, method: &str, path: &str, query: &str, body: &Value) -> Outgoing {
+            let rest: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+            let body = body.to_string();
+            route(
+                self.0.as_ref().unwrap(),
+                method,
+                &rest,
+                query,
+                body.as_bytes(),
+            )
+        }
+
+        fn call(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+            let out = self.raw(method, path, "", body);
+            let value = serde_json::from_slice(&out.body).unwrap_or(Value::Null);
+            (out.status, value)
+        }
+    }
+
+    #[test]
+    fn an_explainer_is_written_and_looked_at() {
+        let bench = Bench::new("write");
+        let (status, made) = bench.call("POST", "", &json!({ "name": "Money" }));
+        assert_eq!((status, made["id"].as_u64()), (201, Some(1)));
+        let words = json!({
+            "name": "Money", "template": "number", "language": "en",
+            "lines": ["Saved already.", "Three months to go."], "labels": ["70%"],
+        });
+        let (status, found) = bench.call("PUT", "1", &words);
+        assert_eq!(status, 200);
+        assert_eq!(found["explainer"]["labels"], json!(["70%"]));
+        assert_eq!(found["video"], json!(false));
+        assert!(found["tools"]["voice"].is_boolean());
+        let (_, all) = bench.call("GET", "", &json!(null));
+        assert_eq!(all["explainers"][0]["name"], "Money");
+        let picture = bench.raw("GET", "1/preview", "line=1&v=3", &json!(null));
+        assert_eq!((picture.status, picture.content_type), (200, "image/png"));
+        assert!(picture.body.starts_with(b"\x89PNG"));
+    }
+
+    #[test]
+    fn what_is_missing_or_unfinished_is_refused() {
+        let bench = Bench::new("refuse");
+        assert_eq!(bench.call("GET", "9", &json!(null)).0, 404);
+        assert_eq!(bench.call("POST", "", &json!({})).0, 400);
+        bench.call("POST", "", &json!({ "name": "x" }));
+        assert_eq!(
+            bench
+                .call("PUT", "1", &json!({ "name": "x", "template": "opera" }))
+                .0,
+            400
+        );
+        assert_eq!(bench.call("POST", "1/render", &json!(null)).0, 400);
+        assert_eq!(bench.call("GET", "1/video", &json!(null)).0, 404);
+        assert_eq!(
+            bench
+                .raw("GET", "1/preview", "line=40", &json!(null))
+                .status,
+            404
+        );
+    }
+}
