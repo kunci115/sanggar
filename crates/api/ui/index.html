@@ -437,6 +437,16 @@ function element(tag, text, className) {
   return node;
 }
 
+// A clip is megabytes: fetch it when it comes into view, and let it rest when it leaves.
+// A hidden screen is never in view, so the first screen fetches none.
+const watching = new IntersectionObserver((seen) => {
+  for (const { target: video, isIntersecting } of seen) {
+    if (isIntersecting && !video.src) video.src = video.dataset.src;
+    else if (isIntersecting) video.play().catch(() => {});
+    else video.pause();
+  }
+}, { rootMargin: "200px" });
+
 function render(job) {
   const key = [job.state, job.step].join();
   let card = cards.get(job.id);
@@ -447,9 +457,10 @@ function render(job) {
   const active = !["done", "cancelled"].includes(job.state) && !job.state.startsWith("failed");
   if (job.image_path && job.frames > 1) {
     const video = element("video");
-    video.src = `/api/jobs/${job.id}/image?token=${encodeURIComponent(token)}`;
+    video.dataset.src = `/api/jobs/${job.id}/image?token=${encodeURIComponent(token)}`;
     video.controls = video.loop = video.muted = video.autoplay = true;
     video.style.width = "100%";
+    watching.observe(video);
     frame.append(video);
   } else if (job.image_path) {
     const image = element("img");
@@ -608,10 +619,12 @@ $("form").onsubmit = (event) => {
   api("POST", "/api/jobs", asked()).then(refresh, show);
 };
 
+const studioShown = () => !document.hidden && !document.querySelector('[data-screen="studio"]').hidden;
+
 let tick = 0;
 async function loop() {
   try {
-    await refresh();
+    if (studioShown()) await refresh();
     if (tick++ % 3 === 0) await status();
   } catch (error) {
     $("banner").textContent = "Cannot reach the studio: " + error.message;
