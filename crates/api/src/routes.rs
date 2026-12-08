@@ -734,6 +734,11 @@ mod tests {
     }
 
     #[test]
+    fn a_tall_cut_out_does_not_stretch_its_card() {
+        has(&[".work-card img{position:absolute;inset:0;"]);
+    }
+
+    #[test]
     fn a_build_is_picked_up_again_and_shared_between_tabs() {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
