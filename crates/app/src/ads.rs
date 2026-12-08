@@ -130,6 +130,14 @@ impl Ads {
         }
     }
 
+    /// The outside programs.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub(crate) fn programs(&self) -> &dyn Tools {
+        self.tools.as_ref()
+    }
+
     /// A new empty project; its number.
     ///
     /// # Complexity

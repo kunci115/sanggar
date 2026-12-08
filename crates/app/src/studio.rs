@@ -272,6 +272,22 @@ impl Studio {
             .find(|path| path.is_file())
     }
 
+    /// A finished clip as an MP4 whose shorter side is `short` pixels.
+    ///
+    /// # Complexity
+    /// O(log n) when already made, else O(f p) for f frames of p pixels.
+    pub fn export(&self, id: JobId, short: u32) -> Result<PathBuf, Error> {
+        let clip = self.job(id)?.is_some_and(|job| job.request.frames > 1);
+        let source = self.image(id).filter(|_| clip).ok_or(Error::NotRunnable)?;
+        crate::export::resized(
+            self.ads.programs(),
+            &source,
+            &self.layout.root().join("exports"),
+            &id.get().to_string(),
+            short,
+        )
+    }
+
     /// Keeps an uploaded PNG or JPEG and returns where.
     ///
     /// # Complexity

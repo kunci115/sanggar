@@ -92,7 +92,7 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
             ads::route(studio, method, rest, query, &request.body)
         }
         (method, ["api", "jobs", id, rest @ ..]) => match id.parse() {
-            Ok(id) => one(studio, method, JobId::new(id), rest),
+            Ok(id) => one(studio, method, JobId::new(id), rest, query),
             Err(_) => refusal(404, "no such job"),
         },
         _ => refusal(404, "no such route"),
@@ -103,7 +103,7 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
 ///
 /// # Complexity
 /// O(log n), plus O(b) to send an image of b bytes.
-fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str]) -> Outgoing {
+fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str], query: &str) -> Outgoing {
     match (method, rest) {
         ("GET", []) => match studio.job(id) {
             Ok(Some(job)) => reply(200, &describe(studio, &job)),
@@ -125,6 +125,21 @@ fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str]) -> Outgoing {
             },
             None => refusal(404, "no image"),
         },
+        ("GET", ["export"]) => {
+            // Anything that is not a number is refused like any size not offered.
+            let size = parameter(query, "size").and_then(|v| v.parse().ok());
+            match studio.export(id, size.unwrap_or(0)) {
+                Ok(path) => match std::fs::read(path) {
+                    Ok(body) => Outgoing {
+                        status: 200,
+                        content_type: "video/mp4",
+                        body,
+                    },
+                    Err(_) => refusal(404, "no video"),
+                },
+                Err(error) => failure(&error),
+            }
+        }
         ("POST", ["cancel"]) => match studio.cancel(id) {
             Ok(()) => reply(200, &json!({})),
             Err(error) => failure(&error),

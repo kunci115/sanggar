@@ -13,13 +13,34 @@ pub const SIZES: [u32; 2] = [720, 1080];
 /// # Complexity
 /// O(1) when already made, else O(f p) for f frames of p pixels.
 pub fn resized(
-    _tools: &dyn Tools,
-    _source: &Path,
-    _folder: &Path,
-    _name: &str,
-    _short: u32,
+    tools: &dyn Tools,
+    source: &Path,
+    folder: &Path,
+    name: &str,
+    short: u32,
 ) -> Result<PathBuf, Error> {
-    Err(Error::NotRunnable)
+    if !SIZES.contains(&short) {
+        return Err(Error::Invalid("the size must be 720 or 1080".to_owned()));
+    }
+    let out = folder.join(format!("{name}-{short}.mp4"));
+    if out.is_file() {
+        return Ok(out);
+    }
+    std::fs::create_dir_all(folder).map_err(|e| Error::Storage(e.to_string()))?;
+    // Two requests may arrive together, so each writes its own file and then names it.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let part = folder.join(format!("{name}-{short}-{stamp}.part"));
+    let made = tools
+        .resize(source, short, &part)
+        .map_err(Error::Storage)
+        .and_then(|()| std::fs::rename(&part, &out).map_err(|e| Error::Storage(e.to_string())));
+    if made.is_err() {
+        // What is left of a failed attempt is of no use; it may not even exist.
+        let _ = std::fs::remove_file(&part);
+    }
+    made.map(|()| out)
 }
 
 #[cfg(test)]

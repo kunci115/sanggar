@@ -206,6 +206,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     <div class="phone"><video id="video" controls loop playsinline></video></div>
     <div>
       <h2 id="videoTitle">Your ad</h2>
+      <p class="meta">1080 × 1920 · 15 seconds · ready for Reels, TikTok and Shorts</p>
       <p class="lead" id="buildState" role="status"></p>
       <progress id="buildBar" aria-label="Video progress" hidden></progress>
       <div class="row">
@@ -248,10 +249,15 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       <h2>Make it move?</h2>
       <p class="lead">Add gentle motion for a 2-second clip, or keep it as a picture.</p>
       <p class="note" id="moveState" role="status"></p>
+      <div class="chips" role="group" aria-label="Video quality" id="quality2">
+        <button type="button" class="chip" data-area="399360" aria-pressed="false">Draft 480p · about 2 min</button>
+        <button type="button" class="chip" data-area="901120" aria-pressed="true">HD 720p · about 5 min</button>
+      </div>
       <div class="row">
-        <button type="button" class="btn primary" id="move">Make it move (about 5 min)</button>
+        <button type="button" class="btn primary" id="move">Make it move</button>
         <a class="btn" id="getPicture" download="anime.png">Download picture</a>
-        <a class="btn" id="getClip" download="anime.webm" hidden>Download clip</a>
+        <a class="btn primary" id="get720" download="anime-720p.mp4" hidden>MP4 720p</a>
+        <a class="btn" id="get1080" download="anime-1080p.mp4" hidden>MP4 1080p (enlarged)</a>
         <button type="button" class="btn" id="asScene">Use as ad scene</button>
       </div>
     </div>
@@ -275,8 +281,8 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     <span id="picture" class="dim"></span>
     <label>Quality
       <select id="quality">
-        <option value="399360">480p (about 2 min)</option>
-        <option value="901120">720p (about 5 min)</option>
+        <option value="399360">Draft 480p (about 2 min)</option>
+        <option value="901120">HD 720p (about 5 min)</option>
       </select>
     </label>
     <label><input id="steady" type="checkbox" checked> Still camera</label>
@@ -469,6 +475,14 @@ function render(job) {
   };
   // An animation's start picture is not part of its settings, so it cannot be reused.
   if (!(job.frames > 1 && job.strength !== null)) actions.append(reuse);
+  if (job.image_path && job.frames > 1) {
+    for (const [label, size] of [["MP4 720p", 720], ["MP4 1080p (enlarged)", 1080]]) {
+      const get = element("a", label);
+      get.href = `/api/jobs/${job.id}/export?size=${size}&token=${encodeURIComponent(token)}`;
+      get.download = `clip-${job.id}-${size}p.mp4`;
+      actions.append(get);
+    }
+  }
   if (job.image_path && job.frames === 1) {
     const change = element("button", "Change");
     change.type = "button";
@@ -634,6 +648,7 @@ const clock = (since) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 const jobImage = (id) => `/api/jobs/${id}/image?${secret()}`;
+const exportUrl = (id, size) => `/api/jobs/${id}/export?size=${size}&${secret()}`;
 const button = (label, className, act) => {
   const node = element("button", label, className);
   node.type = "button";
@@ -1357,6 +1372,7 @@ const anime = {
   job: null,
   clip: null,
   strength: 0.65,
+  area: 901120,
   busy: false,
   size: [704, 1280],
   ready() { return !!this.from; },
@@ -1452,21 +1468,24 @@ const anime = {
 
   result() {
     $("result").hidden = !!this.clip;
-    $("moving").hidden = $("getClip").hidden = !this.clip;
-    $("move").hidden = !!this.clip;
+    $("moving").hidden = $("get720").hidden = $("get1080").hidden = !this.clip;
+    $("move").hidden = $("quality2").hidden = !!this.clip;
     $("result").src = $("getPicture").href = jobImage(this.job);
-    if (this.clip) $("moving").src = $("getClip").href = jobImage(this.clip);
+    if (!this.clip) return;
+    $("moving").src = jobImage(this.clip);
+    $("get720").href = exportUrl(this.clip, 720);
+    $("get1080").href = exportUrl(this.clip, 1080);
   },
 
   async animate() {
     $("move").disabled = true;
     try {
-      const [width, height] = fit(...this.size, 901120);
+      const [width, height] = fit(...this.size, this.area);
       const { id } = await api("POST", "/api/jobs", {
         prompt: "The scene comes gently alive, subtle movement of light. Clean clear air." + STEADY_CAMERA,
         init_job: this.job, width, height, frames: 49,
       });
-      await this.waitFor(id, $("moveState"), "Making it move, about 5 minutes.");
+      await this.waitFor(id, $("moveState"), "Making it move.");
       this.clip = id;
       $("moveState").textContent = "";
       if (screen === "anime3") show("anime3"), this.result();
@@ -1492,6 +1511,12 @@ document.querySelectorAll("[data-strength]").forEach((node) => {
   };
 });
 $("move").onclick = () => anime.animate();
+document.querySelectorAll("[data-area]").forEach((node) => {
+  node.onclick = () => {
+    anime.area = Number(node.dataset.area);
+    document.querySelectorAll("[data-area]").forEach((other) => other.setAttribute("aria-pressed", String(other === node)));
+  };
+});
 $("asScene").onclick = async () => {
   try {
     const { id } = await api("POST", "/api/ads", { name: "Anime ad" });

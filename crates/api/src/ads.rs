@@ -314,8 +314,9 @@ mod tests {
             let studio = self.0.as_ref().unwrap();
             let request = Request {
                 prompt: "garage".into(),
-                width: 704,
-                height: 1280,
+                // A video made from words alone has a smaller limit than a picture.
+                width: if frames > 1 { 480 } else { 704 },
+                height: if frames > 1 { 832 } else { 1280 },
                 steps: 8,
                 seed: 1,
                 init: None,
