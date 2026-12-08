@@ -86,6 +86,7 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 | Product ad | 15 s vertical video from your own product photos, with text, music and optional voice-over |
 | Anime look | redraw a picture as anime, then set it in motion |
 | Story video | up to 15 scenes, one line each, become a narrated anime or realistic film |
+| Explainer | a few lines in your language become an animated short with captions and a voice, drawn from code |
 | Download | video as 720p or 1080p (enlarged) MP4, optionally smoothed to 48 fps |
 | Local API and MCP | script it, or let an assistant drive it |
 | Model downloads | on first use, resumable, checked against SHA-256 |
@@ -99,7 +100,7 @@ Lip sync, free editing of a timeline and user accounts are **not** there.
 | macOS on Apple silicon, 16 GB | everything (only this was measured) | other machines: [HARDWARE.md](docs/HARDWARE.md) |
 | [Rust](https://rustup.rs) | building; the version comes from `rust-toolchain.toml` | rustup |
 | `sd-server` from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), tested at `da1c031` | all generation | its releases, or build it |
-| `ffmpeg` | product ads and MP4 downloads | `brew install ffmpeg` |
+| `ffmpeg` | product ads, explainers and MP4 downloads | `brew install ffmpeg` |
 | macOS 14+ and the Swift compiler | product cut-out | `xcode-select --install` |
 | Python 3 and a 3.2 GB model | voice-over only | below |
 | Disk | models: 6.7 GB for images, 15.3 GB for images and video | downloaded on first use |
@@ -183,6 +184,27 @@ Each line is one scene of about two seconds.
 
 On the M5 a scene takes about 3 minutes at 480p, and about 6 at 720p. Faces, hands and details
 can still change between scenes: only the starting picture is shared.
+
+### Explainer
+
+Pick a template, write one line for each beat and press **Make the video**. No video model is
+used: every frame is drawn from code, so it needs no model download and takes seconds, not
+minutes. The voice, if ticked, is the only slow part.
+
+| Template | Lines | What you see |
+| --- | --- | --- |
+| The weight | 6 | three things pile up on a figure, it lets them go and walks on |
+| Big number | 2 to 8 | one large number; a ring fills to it when written like `70%` |
+
+- Write in any language. The words are laid out with the fonts of your Mac; Japanese and
+  Arabic were checked by eye. The voice model lists 30 languages; Indonesian, English and
+  Japanese have been run, and Japanese was not listened to.
+- Captions follow the voice line by line; inside a line their timing is estimated.
+- 720x1280, or 1080x1920 drawn at full size.
+- New looks mean new templates, written in `crates/core/src/explain.rs`.
+
+For f frames of p pixels the work is O(f p), shared among up to 6 threads; only the frames
+being painted are held in memory.
 
 ### Product ads
 
