@@ -182,11 +182,11 @@ impl Ads {
     pub fn save(&self, id: u32, ad: &Ad) -> Result<(), Error> {
         check(ad)?;
         let _held = lock(&self.writing);
-        let before = self.get(id)?;
-        let known: BTreeSet<u32> = before.photos.iter().map(|p| p.id).collect();
+        self.get(id)?;
         let mut given = BTreeSet::new();
         for photo in &ad.photos {
-            if !known.contains(&photo.id) || !given.insert(photo.id) {
+            // A removed photo's cut-out stays on disk, so that removing can be undone.
+            if !self.cutout(id, photo.id).exists() || !given.insert(photo.id) {
                 return invalid("a photo that is not in the project");
             }
         }

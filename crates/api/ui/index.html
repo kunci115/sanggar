@@ -1,179 +1,319 @@
 <!doctype html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sanggar</title>
 <style>
-:root{color-scheme:light dark;--bg:#faf8f5;--card:#fff;--ink:#1d1a16;--dim:#6f675d;--line:#e4ded5;--accent:#b4501e}
-@media (prefers-color-scheme:dark){:root{--bg:#141210;--card:#1e1b18;--ink:#f1ece4;--dim:#a39a8e;--line:#332e29;--accent:#e07a44}}
+:root{color-scheme:light dark;--bg:#F6F5F2;--card:#fff;--ink:#16181D;--dim:#5E6470;--line:#E1DFD9;--accent:#C2410C;--on:#fff;--ok:#1F7A4D;--soft:#C2410C14}
+@media (prefers-color-scheme:dark){:root{--bg:#111317;--card:#1A1D23;--ink:#F1F2F4;--dim:#9BA1AC;--line:#2C3038;--accent:#FF8A4C;--on:#1A0E06;--ok:#4ADE80;--soft:#FF8A4C1f}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-main{max-width:1100px;margin:0 auto;padding:24px}
-h1{font-size:20px;margin:0 0 16px}
-form{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px}
-textarea,select,input,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:96px}
+header{display:flex;align-items:center;gap:24px;padding:12px 32px;border-bottom:1px solid var(--line);background:var(--card);min-height:70px}
+.logo{font-weight:700;letter-spacing:-.02em;font-size:18px;border:0;background:none;color:var(--ink);cursor:pointer;padding:8px 0}
+#close{margin-left:auto}
+.link{border:0;background:none;padding:0;color:var(--dim);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit;font-size:14px}
+#steps{display:flex;gap:4px;margin:0 auto}
+#steps button{border:0;background:none;color:var(--dim);font:inherit;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;border-radius:8px}
+#steps i{font-style:normal;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--line);font-size:12px}
+#steps button.now{color:var(--ink)} #steps button.now i{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#steps button.done i{color:var(--ok);border-color:var(--ok)}
+#steps button:disabled{cursor:default;opacity:.6}
+main{max-width:1040px;margin:0 auto;padding:40px 32px}
+h1{font-size:40px;line-height:1.1;letter-spacing:-.025em;margin:0 0 12px;text-wrap:balance}
+h2{font-size:28px;line-height:1.2;letter-spacing:-.02em;margin:0 0 8px}
+.lead{color:var(--dim);font-size:18px;max-width:56ch;margin:0 0 28px}
+.meta,.dim{color:var(--dim)} .meta{font-size:13px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn,#form button,#grid button{font:inherit;font-weight:600;min-height:44px;padding:8px 20px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.btn.primary,#form button.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.btn:disabled{opacity:.4;cursor:default}
+.row{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+.top{align-items:flex-start}
+input,textarea,select{font:inherit;color:inherit;background:var(--card);border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;max-width:100%}
+input[type=checkbox],input[type=range]{accent-color:var(--accent);padding:0;border:0}
+#banner,#problem{color:var(--accent);margin:0 0 12px}
+#problem{position:sticky;top:0;z-index:3;background:var(--bg);padding:8px 0}
+#banner:empty,#problem:empty{display:none}
+
+.tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.tool{display:flex;flex-direction:column;text-align:left;padding:0;overflow:hidden;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;cursor:pointer;font:inherit}
+.tool:hover{border-color:var(--ink)}
+.tool svg{width:100%;height:150px;background:var(--soft);color:var(--accent)}
+.tool .txt{padding:16px;display:grid;gap:6px}
+.tool b{font-size:20px;letter-spacing:-.01em}
+.work{margin-top:48px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px}
+.work-card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.work-card .art{aspect-ratio:3/4;display:grid;place-items:center;background:var(--soft)}
+.work-card img{width:100%;height:100%;object-fit:cover;display:block}
+.work-card .txt{padding:12px;display:grid;gap:8px}
+
+.drop{display:block;border:2px dashed var(--line);border-radius:16px;background:var(--card);padding:36px;text-align:center;cursor:pointer;margin-bottom:24px}
+.drop.over{border-color:var(--accent);background:var(--soft)}
+.drop strong{display:block;font-size:20px}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.drop:focus-within{outline:2px solid var(--accent)}
+.photo{width:210px;max-width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px}
+.cut{position:relative;background:repeating-conic-gradient(#8883 0 25%,#0000 0 50%) 0 0/16px 16px;border-radius:8px;overflow:hidden;touch-action:none}
+.cut.covering{cursor:crosshair;outline:3px solid var(--accent)}
+.cut img{display:block;width:100%;user-select:none;-webkit-user-drag:none}
+.band{position:absolute;border:2px dashed #fff;background:#0008;pointer-events:none}
+.confirm{display:flex;gap:12px;align-items:flex-start;background:var(--soft);border-radius:12px;padding:16px;margin-top:20px;cursor:pointer}
+.confirm input{width:20px;height:20px;margin:2px 0 0;flex:none}
+
+.chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 16px}
+.chip{border:1.5px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:8px 16px;cursor:pointer;font:inherit;font-size:14px}
+.chip[aria-pressed="true"]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.tile{width:200px;aspect-ratio:9/16;border-radius:12px;overflow:hidden;position:relative;border:3px solid transparent;background:var(--card);cursor:pointer;padding:0;color:var(--dim);font:inherit;font-size:13px;display:grid;place-items:center;text-align:center}
+.tile img{width:100%;height:100%;object-fit:cover;display:block}
+.tile[aria-pressed="true"]{border-color:var(--ink)}
+.tile[aria-pressed="true"]::after{content:"✓";position:absolute;top:8px;right:8px;background:var(--ink);color:var(--bg);width:26px;height:26px;border-radius:50%;display:grid;place-items:center}
+.tile.waiting{animation:pulse 1.6s ease-in-out infinite;cursor:default}
+@keyframes pulse{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.tile.waiting{animation:none}}
+.tile.small{width:120px}
+.place{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start;margin-top:24px;border-top:1px solid var(--line);padding-top:24px}
+.stage{position:relative;width:240px;max-width:100%;cursor:crosshair}
+.stage img{display:block;width:100%;border-radius:12px}
+#ghost{position:absolute;border:2px dashed #fff;box-shadow:0 0 0 2px #0008;transform:translate(-50%,-100%);pointer-events:none}
+
+.two{display:grid;grid-template-columns:300px 1fr;gap:48px;align-items:start}
+.phone{width:300px;max-width:100%;aspect-ratio:9/16;border-radius:28px;overflow:hidden;background:#000;border:8px solid #000;box-shadow:0 20px 50px #0003;position:relative}
+.phone img,.phone video,.phone canvas{width:100%;height:100%;object-fit:contain;display:block}
+.phone canvas{position:absolute;inset:0}
+.field{margin-bottom:14px}
+.field label{display:flex;justify-content:space-between;gap:12px;font-weight:600;font-size:13px;margin-bottom:4px}
+.field small{color:var(--dim);font-weight:400;font-variant-numeric:tabular-nums}
+.field input{width:100%}
+details{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:12px 16px;margin-top:12px}
+summary{cursor:pointer;font-weight:600}
+details>div{padding-top:12px;display:grid;gap:10px}
+.note{background:var(--soft);border-radius:10px;padding:12px 16px;margin-bottom:24px;font-size:14px}
+.note:empty{display:none}
+progress{width:100%;max-width:420px;accent-color:var(--accent)}
+figure{margin:0}
+.compare img,.compare canvas{width:260px;max-width:100%;height:auto;border-radius:12px;display:block}
+
+footer{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px 32px;display:flex;align-items:center;gap:16px;z-index:4}
+#say{margin-left:auto;color:var(--dim);font-size:14px;text-align:right}
+#back+#say{margin-left:auto}
+#toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;display:flex;gap:16px;z-index:5}
+#toast button{border:0;background:none;color:inherit;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
+
+#form{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px}
 textarea{width:100%;resize:vertical;min-height:72px}
-.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-button{cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;padding:8px 20px}
-.dim{color:var(--dim)}
-#banner{margin:12px 0;color:var(--accent)}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px;margin-top:20px}
 article{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
 .frame{aspect-ratio:1;display:grid;place-items:center;background:var(--bg);padding:12px;text-align:center}
-.frame video{margin:-12px}
+.frame video{margin:-12px;width:100%}
 .frame img{width:100%;height:100%;object-fit:contain;margin:-12px}
-.meta{padding:10px 12px;display:grid;gap:6px}
-.prompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-progress{width:80%;accent-color:var(--accent)}
-nav{display:flex;gap:8px;margin-bottom:16px}
-nav button[aria-current="true"]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
-:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-button:disabled{opacity:.5;cursor:default}
-#adBanner{position:sticky;top:0;z-index:2;background:var(--bg);color:var(--accent);margin:0;padding:6px 0}
-#adBanner:empty{padding:0}
-.step{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px;display:grid;gap:12px}
-.step h2{font-size:16px;margin:0}
-.step.complete h2::after{content:" ✓";color:var(--accent)}
-.tiles{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
-.tile{width:190px;max-width:100%;display:grid;gap:6px}
-.tile.todo .cut{outline:2px dashed var(--accent)}
-.cut{position:relative;background:#6a6a6a;border-radius:8px;overflow:hidden;cursor:crosshair;touch-action:none}
-.cut img,.scene img{display:block;width:100%;user-select:none;-webkit-user-drag:none}
-.band{position:absolute;border:2px dashed #fff;background:#0006;pointer-events:none}
-.choice{width:150px;min-height:60px;padding:4px}
-.choice[aria-pressed="true"]{border:3px solid var(--accent)}
-.choice img{display:block;width:100%;border-radius:4px}
-.scene{position:relative;width:270px;max-width:100%;cursor:crosshair;touch-action:none}
-#ghost{position:absolute;border:2px dashed #fff;box-shadow:0 0 0 2px #0008;transform:translate(-50%,-100%);pointer-events:none}
-figure{margin:0;width:200px;max-width:100%}
-figure .stack{position:relative}
-figure img{display:block;width:100%;border-radius:8px}
-figure .stack canvas{position:absolute;inset:0;width:100%;height:100%}
-#video{width:270px;max-width:100%;border-radius:12px}
-a.primary{background:var(--accent);color:#fff;font-weight:600;padding:8px 20px;border-radius:8px;text-decoration:none;justify-self:start}
-.shots{display:grid;gap:8px}
-.shots .row input{flex:1;min-width:150px}
-#bike{max-width:100%}
-@media (max-width:600px){main{padding:12px}.shots .row input{flex-basis:100%}.tile{width:calc(50% - 6px)}}
+article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
+.prompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--ink)}
+
+@media (max-width:760px){main{padding:24px 16px}header{padding:10px 16px;flex-wrap:wrap;gap:8px}#steps{order:3;width:100%;justify-content:space-between}#steps span{display:none}.two{grid-template-columns:1fr}h1{font-size:30px}.phone{margin:0 auto}footer{padding:10px 16px}#say{display:none}.photo{width:calc(50% - 8px)}.tile{width:calc(50% - 8px)}}
 </style>
 </head>
 <body>
+<header>
+  <button type="button" class="logo" id="home">Sanggar</button>
+  <nav id="steps" aria-label="Steps" hidden></nav>
+  <button type="button" class="link" id="close" hidden>Save &amp; close</button>
+</header>
+
 <main>
-<h1>Sanggar</h1>
-<nav>
-  <button type="button" id="tabStudio" aria-current="true">Studio</button>
-  <button type="button" id="tabAd" aria-current="false">Iklan produk</button>
-</nav>
-<div id="studio">
+<p id="problem" role="alert"></p>
+
+<section data-screen="home">
+  <h1>What do you want to make?</h1>
+  <p class="lead">Videos and pictures, made on this Mac. Nothing is uploaded anywhere. Pick one and you are guided step by step.</p>
+  <div class="tools">
+    <button type="button" class="tool" data-open="ad">
+      <svg viewBox="0 0 120 80" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><rect x="44" y="18" width="32" height="48" rx="4"/><path d="M50 18v-6h14v6M52 34h16M52 42h16"/><path d="M14 66h92"/></svg>
+      <span class="txt"><b>Product ad</b><span>Photos of your product become a 15-second video ad. The product is never redrawn.</span><span class="meta">3 photos · about 10 minutes</span></span>
+    </button>
+    <button type="button" class="tool" data-open="anime">
+      <svg viewBox="0 0 120 80" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><rect x="26" y="12" width="68" height="56" rx="6"/><path d="M26 56l20-18 14 12 12-10 22 18"/><path d="M76 20l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="currentColor"/></svg>
+      <span class="txt"><b>Anime look</b><span>Turn a picture into anime art, then make it move.</span><span class="meta">1 picture · about 7 minutes</span></span>
+    </button>
+    <button type="button" class="tool" data-open="studio">
+      <svg viewBox="0 0 120 80" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><rect x="20" y="22" width="80" height="36" rx="8"/><path d="M32 40h34M74 32v16"/></svg>
+      <span class="txt"><b>Image &amp; clip</b><span>Type what you want, for one picture or a short clip.</span><span class="meta">1 sentence · 2 to 5 minutes</span></span>
+    </button>
+  </div>
+  <div class="work" id="work" hidden>
+    <h2>Your work</h2>
+    <div class="cards" id="workList"></div>
+  </div>
+</section>
+
+<section data-screen="ad1" hidden>
+  <h2>Add photos of your product</h2>
+  <p class="lead">Three is best: front, angled, side. A plain phone photo is fine. The product is cut out of it.</p>
+  <label class="drop" id="dropzone"><strong>Drop photos here</strong><span class="meta">or click to choose · JPG, PNG, HEIC · up to 6</span><input id="adPhotos" type="file" accept="image/png,image/jpeg,image/heic" multiple></label>
+  <div class="row top" id="photoList"></div>
+  <label class="confirm" id="confirmRow" hidden><input type="checkbox" id="confirm"><span><b>These match the real product, and any unique codes or PINs are covered.</b><br><span class="meta">Look at each cut-out once: logo, text and colour.</span></span></label>
+  <p class="field" id="nameRow" hidden><label for="adName">Name of this ad</label><input id="adName" maxlength="100"></p>
+</section>
+
+<section data-screen="ad2" hidden>
+  <h2>Where should your product stand?</h2>
+  <p class="lead">The AI paints an empty scene. Your product is placed into it afterwards.</p>
+  <div class="chips" id="moods" role="group" aria-label="Scene"></div>
+  <div class="chips" id="bikes" role="group" aria-label="Behind it"><span class="meta">Behind it:</span></div>
+  <p class="field" id="ownRow" hidden><label for="own">Describe the empty place, in English</label><input id="own" maxlength="300" placeholder="a wooden shelf in a bright showroom"></p>
+  <div class="row top" id="scenes"></div>
+  <p><button type="button" class="btn" id="more" hidden>Draw 3 more</button> <span class="meta" id="sceneHint">Check each one for other brands' logos or odd objects.</span></p>
+  <div class="place" id="place" hidden>
+    <div class="stage" id="stage" tabindex="0" aria-label="Product position; move with the arrow keys"><img id="stageImage" alt="Chosen scene"><div id="ghost"></div></div>
+    <div>
+      <h2>Position and size</h2>
+      <p class="meta">Click where the product should stand.</p>
+      <label>Size <input id="tall" type="range" min="0.15" max="0.5" step="0.01"></label>
+      <p class="meta" id="crowded" role="status" hidden>⚠ Too tall for the frame: the text may cover it. Make it smaller or move it down.</p>
+    </div>
+    <figure><div class="phone" style="width:200px"><img id="placed" alt="Your product in the scene"></div><figcaption class="meta">Preview</figcaption></figure>
+  </div>
+</section>
+
+<section data-screen="ad3" hidden>
+  <p class="note" id="meanwhile" role="status"></p>
+  <div class="two">
+    <figure>
+      <div class="phone"><img id="shotImage" alt="Preview of one shot"><canvas id="shotText" width="1080" height="1920"></canvas></div>
+      <div class="chips" id="shotDots" role="group" aria-label="Preview shot" style="justify-content:center;margin-top:12px"></div>
+    </figure>
+    <div>
+      <h2>What should the ad say?</h2>
+      <p class="lead">Fill in three things. Only write what is true about the product.</p>
+      <div class="field"><label for="fName">Product name <small></small></label><input id="fName" maxlength="40" placeholder="CUPRUM 10W-60 4T"></div>
+      <div class="field"><label for="fBenefit">One true benefit <small></small></label><input id="fBenefit" maxlength="40" placeholder="Made for enduro"></div>
+      <div class="field"><label for="fSite">Where to buy <small></small></label><input id="fSite" maxlength="40" placeholder="yourshop.com"></div>
+      <details><summary>Edit every caption</summary><div id="shotList"></div></details>
+      <details><summary>Motion</summary><div>
+        <div class="chips" role="group" aria-label="Motion" style="margin:0">
+          <button type="button" class="chip" id="lively">Lively opening (adds about 5 min)</button>
+          <button type="button" class="chip" id="calm">Calm, camera moves only</button>
+        </div>
+      </div></details>
+    </div>
+  </div>
+</section>
+
+<section data-screen="ad4" hidden>
+  <div class="two">
+    <div class="phone"><video id="video" controls loop playsinline></video></div>
+    <div>
+      <h2 id="videoTitle">Your ad</h2>
+      <p class="lead" id="buildState" role="status"></p>
+      <progress id="buildBar" aria-label="Video progress" hidden></progress>
+      <div class="row">
+        <a class="btn primary" id="save" download="ad.mp4" hidden>Download MP4</a>
+        <button type="button" class="btn primary" id="build" hidden>Make my video</button>
+        <button type="button" class="btn" data-step="3">Change words</button>
+        <button type="button" class="btn" data-step="2">Change scene</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section data-screen="anime1" hidden>
+  <h2>Which picture should become anime?</h2>
+  <p class="lead">Use a photo, or something you already made here.</p>
+  <label class="drop" id="animeDrop"><strong>Drop a picture here</strong><span class="meta">or click to choose · JPG, PNG</span><input id="animeFile" type="file" accept="image/png,image/jpeg"></label>
+  <p class="meta" id="recentHint" hidden>Or pick from your work:</p>
+  <div class="row top" id="recent"></div>
+</section>
+
+<section data-screen="anime2" hidden>
+  <h2>How anime should it be?</h2>
+  <p class="lead">The layout stays; only the drawing style changes.</p>
+  <div class="chips" role="group" aria-label="Strength">
+    <button type="button" class="chip" data-strength="0.65" aria-pressed="true">Keep details</button>
+    <button type="button" class="chip" data-strength="0.8" aria-pressed="false">More drawn</button>
+  </div>
+  <p class="field"><label for="subject">What is in the picture? (helps it stay the same)</label><input id="subject" maxlength="300" placeholder="a blue trail bike in a night garage"></p>
+  <div class="row top compare">
+    <figure><canvas id="before"></canvas><figcaption class="meta">Before</figcaption></figure>
+    <figure id="afterBox" hidden><img id="after" alt="Anime version"><figcaption class="meta">Anime</figcaption></figure>
+  </div>
+  <p class="note" id="animeState" role="status"></p>
+</section>
+
+<section data-screen="anime3" hidden>
+  <div class="two">
+    <div class="phone"><img id="result" alt="Anime picture"><video id="moving" autoplay muted loop playsinline controls hidden></video></div>
+    <div>
+      <h2>Make it move?</h2>
+      <p class="lead">Add gentle motion for a 2-second clip, or keep it as a picture.</p>
+      <p class="note" id="moveState" role="status"></p>
+      <div class="row">
+        <button type="button" class="btn primary" id="move">Make it move (about 5 min)</button>
+        <a class="btn" id="getPicture" download="anime.png">Download picture</a>
+        <a class="btn" id="getClip" download="anime.webm" hidden>Download clip</a>
+        <button type="button" class="btn" id="asScene">Use as ad scene</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section data-screen="studio" hidden>
+  <h2>Image &amp; clip</h2>
+  <p class="lead">Describe what you want. Results appear below; press Animate on a picture to make it move.</p>
+  <p id="banner" role="status"></p>
 <form id="form">
   <label for="prompt" class="dim">Prompt</label>
-  <textarea id="prompt" required maxlength="4000" placeholder="Skuter merah di depan kedai kopi, cahaya pagi, foto"></textarea>
+  <textarea id="prompt" required maxlength="4000" placeholder="A red scooter in front of a coffee shop, morning light, photo"></textarea>
   <div class="row" id="editing" hidden>
     <span id="source" class="dim"></span>
-    <label>Seberapa berubah <input id="strength" type="range" min="0.1" max="1" step="0.05" value="0.5"></label>
+    <label>How much to change <input id="strength" type="range" min="0.1" max="1" step="0.05" value="0.5"></label>
     <output id="strengthValue">0.5</output>
-    <button type="button" id="drop">Batalkan ubah</button>
+    <button type="button" id="drop">Stop changing</button>
   </div>
   <div class="row" id="animating" hidden>
     <span id="picture" class="dim"></span>
-    <label>Kualitas
+    <label>Quality
       <select id="quality">
-        <option value="399360">480p (sekitar 2 menit)</option>
-        <option value="901120">720p (sekitar 5 menit)</option>
+        <option value="399360">480p (about 2 min)</option>
+        <option value="901120">720p (about 5 min)</option>
       </select>
     </label>
-    <label><input id="steady" type="checkbox" checked> Kamera diam</label>
-    <button type="button" id="still">Batal gerakkan</button>
+    <label><input id="steady" type="checkbox" checked> Still camera</label>
+    <button type="button" id="still">Stop animating</button>
   </div>
   <div class="row">
-    <label>Ubah dari file <input id="file" type="file" accept="image/png,image/jpeg"></label>
-    <label id="loraRow" hidden>LoRA <select id="lora"></select> <input id="weight" type="number" step="0.1" min="-2" max="2" value="1" aria-label="Bobot LoRA" style="width:5em"></label>
+    <label>Change a picture file <input id="file" type="file" accept="image/png,image/jpeg"></label>
+    <label id="loraRow" hidden>LoRA <select id="lora"></select> <input id="weight" type="number" step="0.1" min="-2" max="2" value="1" aria-label="LoRA weight" style="width:5em"></label>
   </div>
   <div class="row">
-    <label>Jenis
+    <label>Make a
       <select id="kind">
-        <option value="image">Gambar</option>
-        <option value="video">Video draf 3 detik (sekitar 5 menit)</option>
+        <option value="image">Picture</option>
+        <option value="video">3-second draft clip (about 5 min)</option>
       </select>
     </label>
-    <label>Ukuran
+    <label>Size
       <select id="size">
-        <option value="512x512">512 × 512 (cepat)</option>
+        <option value="512x512">512 × 512 (fast)</option>
         <option value="768x768">768 × 768</option>
         <option value="1024x1024" selected>1024 × 1024</option>
         <option value="1344x768">1344 × 768</option>
         <option value="768x1344">768 × 1344</option>
       </select>
     </label>
-    <label>Seed <input id="seed" type="number" placeholder="acak" size="10"></label>
-    <button class="primary" id="make">Buat gambar</button>
+    <label>Seed <input id="seed" type="number" placeholder="random" size="10"></label>
+    <button class="primary" id="make">Make picture</button>
     <span id="estimate" class="dim"></span>
   </div>
 </form>
-<p id="banner" role="status"></p>
-<section id="grid" aria-live="polite"></section>
-</div>
-<div id="ads" hidden>
-  <p id="adBanner" role="status"></p>
-  <section class="step">
-    <h2>1. Proyek</h2>
-    <div class="row">
-      <label>Buka <select id="adList"></select></label>
-      <input id="adName" maxlength="100" placeholder="Nama iklan baru" aria-label="Nama iklan baru">
-      <button type="button" id="adNew">Buat proyek</button>
-      <small id="saved" class="dim" role="status"></small>
-    </div>
-  </section>
-  <div id="adBody" hidden>
-    <section class="step" id="stepPhotos">
-      <h2>2. Foto produk</h2>
-      <span class="dim">Urutan: depan, serong, samping. Produk dipotong dari foto, tidak digambar ulang. Tarik kotak di atas foto untuk menutup kode atau nomor unik.</span>
-      <input id="adPhotos" type="file" accept="image/png,image/jpeg,image/heic" multiple aria-label="Pilih foto produk">
-      <div class="tiles" id="photoList"></div>
-    </section>
-    <section class="step" id="stepScene">
-      <h2>3. Latar</h2>
-      <div class="row">
-        <label>Suasana <select id="mood"></select></label>
-        <label>Kendaraan di latar <select id="bike"></select></label>
-        <button type="button" id="draw">Buat 3 latar</button>
-      </div>
-      <span class="dim">Klik satu untuk memilih. Cek dulu: tidak ada logo merek lain atau benda aneh di latar.</span>
-      <div class="tiles" id="backList"></div>
-    </section>
-    <section class="step" id="stepPlace">
-      <h2>4. Letakkan produk</h2>
-      <span class="dim">Pilih latar dulu, lalu klik permukaan tempat produk berdiri dan atur tingginya.</span>
-      <div class="tiles">
-        <div class="scene" id="scene" hidden tabindex="0" aria-label="Posisi produk, geser dengan tombol panah"><img id="sceneImage" alt="Latar terpilih"><div id="ghost"></div></div>
-        <label>Tinggi produk <input id="tall" type="range" min="0.15" max="0.5" step="0.01"></label>
-        <span id="crowded" class="dim" role="status" hidden>⚠ Produk terlalu tinggi di dalam frame: teks bisa menutupinya. Kecilkan atau turunkan posisinya.</span>
-        <figure id="peek1" hidden><div class="stack"><img alt="Pratinjau adegan 2"><canvas width="1080" height="1920"></canvas></div><figcaption class="dim">Adegan 2</figcaption></figure>
-        <figure id="peek2" hidden><div class="stack"><img alt="Pratinjau adegan dekat"><canvas width="1080" height="1920"></canvas></div><figcaption class="dim">Adegan 5 (dekat)</figcaption></figure>
-      </div>
-    </section>
-    <section class="step" id="stepText">
-      <h2>5. Teks tiap adegan</h2>
-      <span class="dim">Boleh dikosongkan. Tulis manfaat dan ajakan, hanya hal yang benar tentang produk. Teks adegan 2 dan 5 terlihat di pratinjau.</span>
-      <div class="shots" id="shotList"></div>
-    </section>
-    <section class="step" id="stepVideo">
-      <h2>6. Video 15 detik</h2>
-      <div class="row">
-        <label><input id="alive" type="checkbox" checked> Gerakkan latar di pembukaan (tambah kira-kira 5 menit)</label>
-        <button type="button" class="primary" id="build">Buat video</button>
-        <progress id="buildBar" hidden aria-label="Kemajuan video"></progress>
-      </div>
-      <span id="buildState" role="status"></span>
-      <video id="video" controls loop playsinline hidden></video>
-      <a id="save" class="primary" hidden download="iklan.mp4">Unduh video (MP4)</a>
-    </section>
-  </div>
-</div>
+  <section id="grid" aria-live="polite"></section>
+</section>
 </main>
+
+<div id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="undo">Undo</button></div>
+<footer id="foot" hidden><button type="button" class="btn" id="back">Back</button><span id="say" role="status"></span><button type="button" class="btn primary" id="next">Next</button></footer>
+
 <script>
 "use strict";
 const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
@@ -211,12 +351,12 @@ function fit(width, height, area) {
 function animate(job) {
   moving = job;
   $("animating").hidden = !job;
-  $("make").textContent = job ? "Gerakkan" : "Buat gambar";
+  $("make").textContent = job ? "Make it move" : "Make picture";
   $("kind").disabled = $("size").disabled = $("file").disabled = $("lora").disabled = !!job;
-  $("picture").textContent = job ? `Menggerakkan gambar #${job.id} · 2 detik` : "";
+  $("picture").textContent = job ? `Animating picture #${job.id} · 2 seconds` : "";
   $("prompt").placeholder = job
-    ? "Apa yang bergerak? Tulis dalam bahasa Inggris, misalnya: the scooter drives forward"
-    : "Skuter merah di depan kedai kopi, cahaya pagi, foto";
+    ? "What moves? For example: the scooter drives forward"
+    : "A red scooter in front of a coffee shop, morning light, photo";
   if (!job) kind();
 }
 
@@ -256,16 +396,16 @@ function size(value) {
 }
 
 function duration(seconds) {
-  return seconds < 90 ? Math.round(seconds) + " detik" : (seconds / 60).toFixed(1) + " menit";
+  return seconds < 90 ? Math.round(seconds) + " s" : (seconds / 60).toFixed(1) + " min";
 }
 
 const LABELS = {
-  queued: "Menunggu antrian", preflight: "Persiapan", downloading: "Mengunduh model",
-  loading: "Memuat model", encoding: "Membaca prompt", sampling: "Menggambar",
-  decoding: "Merapikan gambar", saving: "Menyimpan", done: "Selesai", cancelled: "Dibatalkan",
-  "failed:engine": "Gagal: engine mati", "failed:memory": "Gagal: memori habis",
-  "failed:request": "Gagal: permintaan ditolak", "failed:download": "Gagal: unduhan",
-  "failed:storage": "Gagal: tidak bisa menyimpan",
+  queued: "Waiting in line", preflight: "Getting ready", downloading: "Downloading a model",
+  loading: "Loading the model", encoding: "Reading your words", sampling: "Painting",
+  decoding: "Finishing the picture", saving: "Saving", done: "Done", cancelled: "Cancelled",
+  "failed:engine": "Failed: the engine stopped", "failed:memory": "Failed: out of memory",
+  "failed:request": "Failed: request refused", "failed:download": "Failed: download",
+  "failed:storage": "Failed: could not save",
 };
 
 function element(tag, text, className) {
@@ -315,7 +455,7 @@ function render(job) {
   const timing = job.seconds ? " · " + duration(job.seconds) : "";
   meta.append(element("small", `${job.width}×${job.height} · seed ${job.seed}${timing}`, "dim"));
   const actions = element("div", undefined, "row");
-  const reuse = element("button", "Pakai setelan ini");
+  const reuse = element("button", "Use these settings");
   reuse.type = "button";
   reuse.onclick = () => {
     animate(null);
@@ -330,17 +470,17 @@ function render(job) {
   // An animation's start picture is not part of its settings, so it cannot be reused.
   if (!(job.frames > 1 && job.strength !== null)) actions.append(reuse);
   if (job.image_path && job.frames === 1) {
-    const change = element("button", "Ubah");
+    const change = element("button", "Change");
     change.type = "button";
     change.onclick = () => {
       animate(null);
-      edit({ init_job: job.id }, `Mengubah gambar #${job.id}`);
+      edit({ init_job: job.id }, `Changing picture #${job.id}`);
       $("prompt").value = job.prompt;
       size(`${job.width}x${job.height}`);
       $("prompt").focus();
     };
     actions.append(change);
-    const move = element("button", "Gerakkan");
+    const move = element("button", "Animate");
     move.type = "button";
     move.onclick = () => {
       edit(null);
@@ -355,7 +495,7 @@ function render(job) {
     // A larger redraw that stays close to the picture.
     const [width, height] = [job.width * 2, job.height * 2];
     if (Math.max(width, height) <= 2048) {
-      const larger = element("button", "Perbesar 2×");
+      const larger = element("button", "Enlarge 2×");
       larger.type = "button";
       larger.onclick = () => api("POST", "/api/jobs", {
         prompt: job.prompt, seed: job.seed, init_job: job.id, strength: 0.35, width, height,
@@ -364,7 +504,7 @@ function render(job) {
     }
   }
   if (active) {
-    const cancel = element("button", "Batal");
+    const cancel = element("button", "Cancel");
     cancel.type = "button";
     cancel.onclick = () => api("POST", `/api/jobs/${job.id}/cancel`).then(refresh, show);
     actions.append(cancel);
@@ -393,9 +533,9 @@ async function status() {
   const { download, free_memory_percent: free } = await api("GET", "/api/status");
   if (download) {
     const percent = Math.floor((download.have / download.total) * 100);
-    $("banner").textContent = `Mengunduh ${download.file}: ${percent}%`;
+    $("banner").textContent = `Downloading ${download.file}: ${percent}%`;
   } else if (free !== null && free < 25) {
-    $("banner").textContent = `Memori bebas tinggal ${free}%. Tutup aplikasi lain supaya tidak lambat.`;
+    $("banner").textContent = `Only ${free}% of memory is free. Close other apps to avoid slowness.`;
   } else {
     $("banner").textContent = "";
   }
@@ -406,7 +546,7 @@ function estimate() {
   clearTimeout(estimating);
   estimating = setTimeout(async () => {
     const { seconds } = await api("POST", "/api/estimate", { ...asked(), prompt: "x" });
-    $("estimate").textContent = seconds ? "perkiraan " + duration(seconds) : "";
+    $("estimate").textContent = seconds ? "about " + duration(seconds) : "";
   }, 200);
 }
 
@@ -425,12 +565,12 @@ $("file").onchange = () => {
   const file = $("file").files[0];
   if (!file) return edit(null);
   const reader = new FileReader();
-  reader.onload = () => edit({ init_image: reader.result.split(",")[1] }, `Mengubah ${file.name}`);
+  reader.onload = () => edit({ init_image: reader.result.split(",")[1] }, `Changing ${file.name}`);
   reader.readAsDataURL(file);
 };
 api("GET", "/api/loras").then(({ loras }) => {
   if (!loras.length) return;
-  $("lora").append(new Option("tanpa", ""), ...loras.map((name) => new Option(name, name)));
+  $("lora").append(new Option("none", ""), ...loras.map((name) => new Option(name, name)));
   $("loraRow").hidden = false;
 }, show);
 $("form").onsubmit = (event) => {
@@ -444,7 +584,7 @@ async function loop() {
     await refresh();
     if (tick++ % 3 === 0) await status();
   } catch (error) {
-    $("banner").textContent = "Tidak tersambung ke studio: " + error.message;
+    $("banner").textContent = "Cannot reach the studio: " + error.message;
   }
   setTimeout(loop, 1000);
 }
@@ -453,144 +593,232 @@ loop();
 </script>
 <script>
 "use strict";
-// Product ads: the model only draws the empty scene; the product comes from the photos.
+// The guided tools. The studio script above provides $, token, api, element, fit and LABELS.
+(() => {
 const MOODS = {
-  "Garasi malam": "Vertical smartphone photo at night in a garage, an empty dark metal tool cabinet top fills the lower third of the frame, eye level, blurred {bike} behind, with a soft green and orange light, moody, nothing on the surface. Indoors, dim concrete walls and ceiling, shallow depth of field.",
-  "Bengkel pagi": "Vertical smartphone photo inside a small motorcycle workshop, an empty worn wooden workbench fills the lower third of the frame, seen from slightly above, blurred {bike} behind, warm morning light from a side window, nothing on the table.",
-  "Teras sore": "Vertical smartphone photo taken slightly from above, a wide flat empty wooden table top fills the bottom half of the frame, blurred {bike} parked on a quiet street behind, golden hour sunlight, nothing on the table.",
+  "Night garage": "Vertical smartphone photo at night in a garage, an empty dark metal tool cabinet top fills the lower third of the frame, eye level, blurred {bike} behind, with a soft green and orange light, moody, nothing on the surface. Indoors, dim concrete walls and ceiling, shallow depth of field.",
+  "Morning workshop": "Vertical smartphone photo inside a small motorcycle workshop, an empty worn wooden workbench fills the lower third of the frame, seen from slightly above, blurred {bike} behind, warm morning light from a side window, nothing on the table.",
+  "Evening porch": "Vertical smartphone photo taken slightly from above, a wide flat empty wooden table top fills the bottom half of the frame, blurred {bike} parked on a quiet street behind, golden hour sunlight, nothing on the table.",
+  "Describe your own": "Vertical smartphone photo, {own}, an empty flat surface fills the lower third of the frame, blurred {bike} behind, shallow depth of field, nothing on the surface.",
 };
 const BIKES = {
-  "Motor trail biru": "blue motocross trail dirt bike with a tall front fender and knobby tyres",
-  "Motor trail hijau": "green motocross trail dirt bike with a tall front fender and knobby tyres",
-  "Motor bebek": "small underbone commuter motorcycle",
-  "Skuter matik": "modern automatic scooter",
-  "Motor sport": "sport motorcycle with a full fairing",
+  "Trail bike": "a blue motocross trail dirt bike with a tall front fender and knobby tyres",
+  "Scooter": "a modern automatic scooter",
+  "Commuter bike": "a small underbone commuter motorcycle",
+  "Sport bike": "a sport motorcycle with a full fairing",
+  "Nothing": "plain background",
 };
 // Fixed on purpose: smoke, haze or dust would read as the engine smoking.
-const MOTION = "The lights slowly brighten and glide across the motorcycle. The motorcycle stays still. Clean clear air." +
-  " Locked-off tripod shot, completely static camera, the background does not move.";
-const HINTS = [
-  "Pertanyaan pembuka, misalnya: Motor siap tempur?", "Merek atau janji utama", "Manfaat pertama", "Dipakai untuk apa",
-  "Standar mutu (teks di bawah)", "Alasan percaya, misalnya: Cek keasliannya", "Ajakan, misalnya: Beli di cuprum.co.id",
-];
-// Refusals of the studio, in the user's language.
+const STEADY_CAMERA = " Locked-off tripod shot, completely static camera, the background does not move.";
+const AD_MOTION = "The lights slowly brighten and glide across the scene. Everything else stays still. Clean clear air." + STEADY_CAMERA;
+const ANIME = "anime style illustration, hand-drawn cel shading, clean bold line art, flat vivid colours, Japanese animation film art";
+const SHOTS = ["Opening", "Product appears", "Angled", "Side", "Close-up", "Second look", "End card"];
 const SAID = {
-  "another ad is being made": "Iklan lain sedang dibuat. Tunggu sampai selesai.",
-  "check every photo before making the video": "Centang pemeriksaan di setiap foto dulu.",
-  "choose a finished background first": "Pilih latar yang sudah jadi dulu.",
-  "a photo must be a PNG, JPEG or HEIC picture": "File itu bukan foto PNG, JPEG, atau HEIC.",
-  "at most 6 photos": "Paling banyak 6 foto.",
-  "add a product photo first": "Tambahkan foto produk dulu.",
+  "another ad is being made": "Another ad is being made. Try again when it has finished.",
+  "a photo must be a PNG, JPEG or HEIC picture": "That file is not a PNG, JPEG or HEIC photo.",
 };
+
+let screen = "home";
 let adId = null;
 let ad = null;
-// Projects whose video is being made by this page.
+let shot = 1;
 const building = new Set();
 
 const secret = () => "token=" + encodeURIComponent(token);
 const words = (error) => SAID[error.message] || error.message || String(error);
-const tell = (error) => ($("adBanner").textContent = error ? words(error) : "");
+const tell = (error) => ($("problem").textContent = error ? words(error) : "");
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const over = (job) => ["done", "cancelled"].includes(job.state) || job.state.startsWith("failed");
 const clock = (since) => {
   const s = Math.floor((Date.now() - since) / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
+const jobImage = (id) => `/api/jobs/${id}/image?${secret()}`;
+const button = (label, className, act) => {
+  const node = element("button", label, className);
+  node.type = "button";
+  node.onclick = act;
+  return node;
+};
 
-function tab(ads) {
-  $("studio").hidden = ads;
-  $("ads").hidden = !ads;
-  $("tabStudio").setAttribute("aria-current", String(!ads));
-  $("tabAd").setAttribute("aria-current", String(ads));
-  if (ads) projects().catch(tell);
+// ---------- moving between screens ----------
+
+const FLOWS = { ad: ["Photos", "Scene", "Words", "Video"], anime: ["Picture", "Style", "Result"] };
+const flowOf = (name) => name.replace(/\d$/, "");
+const stepOf = (name) => Number(name.slice(flowOf(name).length)) || 0;
+
+function show(name) {
+  screen = name;
+  tell();
+  document.querySelectorAll("[data-screen]").forEach((s) => (s.hidden = s.dataset.screen !== name));
+  const flow = FLOWS[flowOf(name)];
+  $("steps").hidden = !flow;
+  $("close").hidden = name === "home";
+  $("close").textContent = flow ? "Save & close" : "Back to start";
+  if (flow) {
+    $("steps").replaceChildren(...flow.map((label, index) => {
+      const step = index + 1;
+      const node = button("", step === stepOf(name) ? "now" : step < stepOf(name) ? "done" : "", () => go(flowOf(name) + step));
+      node.append(element("i", step < stepOf(name) ? "✓" : String(step)), element("span", label));
+      node.disabled = !reachable(flowOf(name), step);
+      return node;
+    }));
+  }
+  footer();
+  // Where we are survives a reload.
+  sessionStorage.setItem("where", JSON.stringify({ screen: name, adId, anime: anime.saved() }));
+  scrollTo(0, 0);
 }
-$("tabStudio").onclick = () => tab(false);
-$("tabAd").onclick = () => tab(true);
 
-async function projects() {
+function reachable(flow, step) {
+  if (flow === "anime") return step === 1 || (step === 2 && anime.ready()) || (step === 3 && !!anime.job);
+  if (step === 1) return true;
+  if (!ad || !ad.photos.length || ad.photos.some((p) => !p.checked)) return false;
+  return step === 2 || !!ad.background;
+}
+
+async function go(name) {
+  try {
+    if (name === "home") await home();
+    else if (name === "studio") show(name);
+    else if (name.startsWith("anime")) await anime.go(name);
+    else await adStep(stepOf(name));
+  } catch (error) {
+    tell(error);
+  }
+}
+
+// The one primary action of the screen, with the reason when it cannot be pressed.
+function footer() {
+  const bar = $("foot");
+  const next = $("next");
+  const say = (text) => ($("say").textContent = text);
+  const act = (label, run, why) => {
+    next.textContent = label;
+    next.onclick = run;
+    next.disabled = !!why;
+    say(why || "");
+  };
+  bar.hidden = ["home", "studio", "ad4", "anime1", "anime3"].includes(screen);
+  if (bar.hidden) return;
+  $("back").onclick = () => go(stepOf(screen) > 1 ? flowOf(screen) + (stepOf(screen) - 1) : "home");
+  if (screen === "ad1") {
+    const why = !ad?.photos.length ? "Add at least one photo to continue."
+      : ad.photos.some((p) => !p.checked) ? "Tick the check above to continue." : "";
+    act("Next: choose a scene", () => go("ad2"), why);
+  } else if (screen === "ad2") {
+    if (!ad.backgrounds.length) act("Draw 3 scenes (about 5 min)", draw);
+    else act("Use this scene", useScene, ad.background ? "" : "Pick the scene you like best.");
+  } else if (screen === "ad3") {
+    act("Make my video", () => { adStep(4).then(make, tell); });
+    say("Saved automatically.");
+  } else if (screen === "anime2") {
+    anime.footer(act);
+  }
+}
+
+$("home").onclick = () => go("home");
+$("close").onclick = () => go("home");
+document.querySelectorAll("[data-open]").forEach((node) => {
+  node.onclick = () => {
+    if (node.dataset.open === "ad") {
+      adId = null;
+      ad = null;
+      go("ad1");
+    } else if (node.dataset.open === "anime") {
+      anime.reset();
+      go("anime1");
+    } else {
+      go("studio");
+    }
+  };
+});
+document.querySelectorAll("[data-step]").forEach((node) => (node.onclick = () => go("ad" + node.dataset.step)));
+
+// ---------- home ----------
+
+async function home() {
+  show("home");
   const { ads } = await api("GET", "/api/ads");
-  $("adList").replaceChildren(new Option("pilih proyek", ""), ...ads.map((a) => new Option(a.name, a.id)));
-  if (adId) $("adList").value = adId;
-  else if (ads.length) await openAd(ads[0].id);
+  const found = await Promise.all(ads.slice(0, 12).map((a) => api("GET", `/api/ads/${a.id}`).catch(() => null)));
+  if (screen !== "home") return;
+  const cards = found.filter(Boolean).map(({ id, ad: project, video, render }) => {
+    const card = element("div", undefined, "work-card");
+    const art = element("div", undefined, "art");
+    const checked = project.photos.length && project.photos.every((p) => p.checked);
+    const source = checked && project.background ? `/api/ads/${id}/frame?shot=6&${secret()}`
+      : project.photos.length ? `/api/ads/${id}/photos/${project.photos[0].id}?${secret()}` : null;
+    if (source) {
+      const image = element("img");
+      image.src = source;
+      image.alt = "";
+      image.loading = "lazy";
+      art.append(image);
+    } else {
+      art.append(element("span", "No photo yet", "meta"));
+    }
+    const step = !checked ? 1 : !project.background ? 2 : 3;
+    const status = render?.state === "working" ? "Making the video" : video ? "Ready" : `Step ${step} of 4 · ${FLOWS.ad[step - 1]}`;
+    const text = element("div", undefined, "txt");
+    text.append(element("b", project.name), element("span", "Product ad · " + status, "meta"),
+      button(video ? "Watch" : "Continue", "btn", () => {
+        adId = id;
+        ad = project;
+        go("ad" + (video || render?.state === "working" ? 4 : step));
+      }));
+    card.append(art, text);
+    return card;
+  });
+  $("workList").replaceChildren(...cards);
+  $("work").hidden = !cards.length;
 }
 
-async function openAd(id) {
-  adId = Number(id) || null;
-  $("adBody").hidden = !adId;
-  $("saved").textContent = "";
-  if (!adId) return;
-  $("adList").value = adId;
+// ---------- product ad ----------
+
+async function adStep(step) {
+  if (step === 1 && !adId) {
+    show("ad1");
+    photos();
+    return;
+  }
   const found = await api("GET", `/api/ads/${adId}`);
   ad = found.ad;
+  show("ad" + step);
   const missing = [];
-  if (!found.tools.vision) missing.push("alat potong foto belum dipasang (jalankan scripts/vision.sh)");
-  if (!found.tools.ffmpeg) missing.push("ffmpeg belum terpasang (brew install ffmpeg)");
-  $("adBanner").textContent = missing.join("; ");
-  $("peek1").hidden = $("peek2").hidden = true;
-  $("video").removeAttribute("src");
-  $("buildState").textContent = "";
-  $("tall").value = ad.tall;
-  photos();
-  texts();
-  place();
-  peek();
-  await scenes();
-  outcome(found);
-  // A reload in the middle of a build carries on where it was, older video or not.
-  if (ad.animation && !found.render && !building.has(adId)) {
-    const job = await api("GET", `/api/jobs/${ad.animation}`).catch(() => null);
-    if (job && !over(job)) {
-      $("buildState").textContent = "Melanjutkan video yang tadi dibuat…";
-      make();
-    } else if (job && job.state === "done" && !found.video) {
-      $("buildState").textContent = "Latar sudah bergerak. Tekan Buat video untuk merakitnya.";
-    }
+  if (!found.tools.vision) missing.push("the photo cutter is not installed (run scripts/vision.sh)");
+  if (!found.tools.ffmpeg) missing.push("ffmpeg is not installed (brew install ffmpeg)");
+  if (missing.length) tell(new Error(missing.join("; ")));
+  if (step === 1) photos();
+  if (step === 2) {
+    $("tall").value = ad.tall;
+    await scenes();
+    place();
   }
+  if (step === 3) {
+    texts();
+    peek();
+    meanwhile();
+  }
+  if (step === 4) await outcome(found);
 }
 
 async function keep(id = adId, value = ad) {
   await api("PUT", `/api/ads/${id}`, value);
-  $("saved").textContent = "Tersimpan otomatis · " + new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
-  guide();
-}
-
-// What is still missing before a video can be made.
-function lacking() {
-  if (!ad.photos.length) return "tambahkan foto produk (langkah 2).";
-  const unchecked = ad.photos.findIndex((p) => !p.checked);
-  if (unchecked >= 0) return `Foto ${unchecked + 1} belum diperiksa (langkah 2).`;
-  if (!ad.background) return "pilih latar (langkah 3).";
-  return "";
-}
-
-// Marks finished steps and says why the button cannot be pressed yet.
-function guide() {
-  if (!ad) return;
-  const why = lacking();
-  $("build").disabled = !!why || building.has(adId);
-  if (!building.has(adId)) {
-    if (why) $("buildState").textContent = "Belum bisa: " + why;
-    else if ($("buildState").textContent.startsWith("Belum bisa:")) $("buildState").textContent = "Siap dibuat.";
-  }
-  const done = {
-    stepPhotos: ad.photos.length && ad.photos.every((p) => p.checked),
-    stepScene: ad.background,
-    stepPlace: ad.background && !$("peek1").hidden,
-    stepText: ad.captions.some((lines) => lines.some((l) => l.trim())),
-    stepVideo: !$("video").hidden,
-  };
-  for (const [step, yes] of Object.entries(done)) $(step).classList.toggle("complete", !!yes);
 }
 
 function photos() {
-  $("photoList").replaceChildren(...ad.photos.map((photo, index) => {
-    const tile = element("div", undefined, photo.checked ? "tile" : "tile todo");
+  const list = ad?.photos || [];
+  $("confirmRow").hidden = $("nameRow").hidden = !list.length;
+  $("confirm").checked = !!list.length && list.every((p) => p.checked);
+  $("adName").value = ad?.name || "";
+  $("photoList").replaceChildren(...list.map((photo, index) => {
+    const tile = element("div", undefined, "photo");
     const frame = element("div", undefined, "cut");
     const image = element("img");
-    image.alt = `Foto produk ${index + 1}`;
+    image.alt = `Cut-out ${index + 1}`;
     image.src = `/api/ads/${adId}/photos/${photo.id}?${secret()}&v=${Date.now()}`;
-    image.onload = place;
     frame.append(image);
+    let covering = false;
     let from = null;
     let band = null;
     const at = (event) => {
@@ -601,6 +829,7 @@ function photos() {
     const area = (to) => [Math.min(from[0], to[0]), Math.min(from[1], to[1]),
       Math.abs(from[0] - to[0]), Math.abs(from[1] - to[1])];
     frame.onpointerdown = (event) => {
+      if (!covering) return;
       from = at(event);
       band = element("div", undefined, "band");
       frame.append(band);
@@ -618,121 +847,136 @@ function photos() {
       band.remove();
       if (patch[2] < 0.02 || patch[3] < 0.01) return;
       photo.patches.push(patch);
-      photo.checked = false;
+      changed(photo);
+    };
+    const cover = button("Cover a code", "link", () => {
+      covering = !covering;
+      frame.classList.toggle("covering", covering);
+      cover.textContent = covering ? "Now drag over the code" : "Cover a code";
+    });
+    const dust = element("label", undefined, "meta");
+    const box = element("input");
+    box.type = "checkbox";
+    box.checked = photo.clean;
+    box.onchange = () => { photo.clean = box.checked; changed(photo); };
+    dust.append(box, " Remove dust");
+    const actions = element("div", undefined, "row");
+    actions.style.gap = "10px";
+    actions.append(cover);
+    if (photo.patches.length) actions.append(button("Uncover", "link", () => { photo.patches.pop(); changed(photo); }));
+    if (index > 0) actions.append(button("Move earlier", "link", () => {
+      ad.photos.splice(index - 1, 0, ...ad.photos.splice(index, 1));
       keep().then(photos, tell);
-    };
-    const toggle = (label, key) => {
-      const row = element("label");
-      const box = element("input");
-      box.type = "checkbox";
-      box.checked = photo[key];
-      box.onchange = () => {
-        photo[key] = box.checked;
-        // A changed picture has to be looked at again.
-        if (key === "clean") photo.checked = false;
-        keep().then(photos, tell);
-      };
-      row.append(box, " " + label);
-      return row;
-    };
-    const button = (label, act) => {
-      const node = element("button", label);
-      node.type = "button";
-      node.onclick = () => { act(); keep().then(() => { photos(); peek(); }, tell); };
-      return node;
-    };
-    tile.append(element("small", index === 0 ? "Foto 1 (depan)" : `Foto ${index + 1}`, "dim"), frame,
-      toggle("Bersihkan debu", "clean"),
-      toggle("Logo, tulisan, dan warna sama dengan produk asli; kode unik sudah ditutup", "checked"));
-    if (photo.patches.length) {
-      tile.append(button("Hapus kotak terakhir", () => { photo.patches.pop(); photo.checked = false; }));
-    }
-    if (index > 0) tile.append(button("Jadikan lebih depan", () => ad.photos.splice(index - 1, 0, ...ad.photos.splice(index, 1))));
-    const drop = element("button", "Buang");
-    drop.type = "button";
-    let sure = false;
-    drop.onclick = () => {
-      if (!sure) {
-        sure = true;
-        drop.textContent = "Klik lagi untuk membuang";
-        setTimeout(() => { sure = false; drop.textContent = "Buang"; }, 4000);
-        return;
-      }
-      ad.photos.splice(index, 1);
-      keep().then(() => { photos(); peek(); }, tell);
-    };
-    tile.append(drop);
+    }));
+    actions.append(button("Remove", "link", () => {
+      const [gone] = ad.photos.splice(index, 1);
+      const id = adId;
+      keep().then(photos, tell);
+      toast("Photo removed.", async () => {
+        if (id !== adId) return;
+        ad.photos.splice(index, 0, gone);
+        await keep();
+        photos();
+      });
+    }));
+    tile.append(element("b", ["Front", "Angled", "Side"][index] || `Photo ${index + 1}`), frame, actions, dust);
     return tile;
   }));
-  guide();
+  footer();
 }
 
-$("adPhotos").onchange = async () => {
-  const id = adId;
+// A changed picture has to be looked at again.
+function changed(photo) {
+  photo.checked = false;
+  keep().then(photos, tell);
+}
+
+function toast(text, undo) {
+  clearTimeout(toast.timer);
+  $("toast").hidden = false;
+  $("toastText").textContent = text;
+  $("undo").onclick = () => { $("toast").hidden = true; undo().catch(tell); };
+  toast.timer = setTimeout(() => ($("toast").hidden = true), 8000);
+}
+
+$("confirm").onchange = () => {
+  ad.photos.forEach((p) => (p.checked = $("confirm").checked));
+  keep().then(photos, tell);
+};
+$("adName").onchange = () => {
+  ad.name = $("adName").value.trim() || ad.name;
+  keep().catch(tell);
+};
+
+async function upload(files) {
   try {
-    for (const file of $("adPhotos").files) {
-      $("adBanner").textContent = `Memotong ${file.name}…`;
+    if (!adId) {
+      const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+      adId = (await api("POST", "/api/ads", { name: "Ad · " + today })).id;
+      ad = (await api("GET", `/api/ads/${adId}`)).ad;
+    }
+    const id = adId;
+    for (const file of files) {
+      $("dropzone").querySelector("strong").textContent = `Cutting out ${file.name}…`;
       const response = await fetch(`/api/ads/${id}/photos`, {
         method: "POST", headers: { Authorization: "Bearer " + token }, body: file,
       });
       const value = await response.json();
       if (!response.ok) throw new Error(value.error || response.status);
-      if (id !== adId) break;
+      if (id !== adId) return;
       ad = value.ad;
       photos();
     }
-    tell();
-    peek();
   } catch (error) {
     tell(error);
-  }
-  $("adPhotos").value = "";
-};
-
-async function scenes() {
-  const id = adId;
-  const jobs = await Promise.all(ad.backgrounds.map((job) => api("GET", `/api/jobs/${job}`).catch(() => null)));
-  if (id !== adId) return;
-  const found = jobs.filter(Boolean);
-  $("draw").textContent = found.length ? "Buat 3 latar lagi" : "Buat 3 latar";
-  $("backList").replaceChildren(...found.map((job, index) => {
-    const waiting = job.state === "queued" ? "Menunggu giliran" : over(job) ? LABELS[job.state] || job.state
-      : "Sedang digambar, kira-kira 2 menit";
-    const choice = element("button", job.image_path ? undefined : waiting, "choice");
-    choice.type = "button";
-    choice.setAttribute("aria-pressed", String(ad.background === job.id));
-    if (job.image_path) {
-      const image = element("img");
-      image.alt = `Latar pilihan ${index + 1}`;
-      image.src = `/api/jobs/${job.id}/image?${secret()}`;
-      choice.append(image);
-      choice.onclick = () => {
-        if (ad.background !== job.id) ad.animation = null;
-        ad.background = job.id;
-        keep().then(() => { place(); peek(); return scenes(); }, tell);
-      };
-    } else {
-      choice.disabled = true;
-    }
-    return choice;
-  }));
-  // Look again while any is still being drawn.
-  if (found.some((job) => !over(job))) {
-    clearTimeout(scenes.timer);
-    scenes.timer = setTimeout(() => id === adId && scenes().catch(tell), 3000);
+  } finally {
+    $("dropzone").querySelector("strong").textContent = "Drop photos here";
+    $("adPhotos").value = "";
+    if (screen === "ad1") show("ad1");
   }
 }
+$("adPhotos").onchange = () => upload([...$("adPhotos").files]);
 
-$("mood").append(...Object.keys(MOODS).map((name) => new Option(name, name)));
-$("bike").append(...Object.entries(BIKES).map(([name, value]) => new Option(name, value)));
-$("draw").onclick = async () => {
-  $("draw").disabled = true;
+function droppable(zone, take) {
+  zone.ondragover = (event) => { event.preventDefault(); zone.classList.add("over"); };
+  zone.ondragleave = () => zone.classList.remove("over");
+  zone.ondrop = (event) => {
+    event.preventDefault();
+    zone.classList.remove("over");
+    take([...event.dataTransfer.files]);
+  };
+}
+droppable($("dropzone"), upload);
+
+// ----- scene -----
+
+let mood = "Night garage";
+let bike = "Trail bike";
+function chips(box, names, current, pick) {
+  const made = names.map((name) => {
+    const node = button(name, "chip", () => {
+      pick(name);
+      made.forEach((other) => other.setAttribute("aria-pressed", String(other === node)));
+    });
+    node.setAttribute("aria-pressed", String(name === current));
+    return node;
+  });
+  box.append(...made);
+}
+chips($("moods"), Object.keys(MOODS), mood, (name) => { mood = name; $("ownRow").hidden = name !== "Describe your own"; });
+chips($("bikes"), Object.keys(BIKES), bike, (name) => (bike = name));
+
+const scenePrompt = () => MOODS[mood]
+  .replace("{bike}", BIKES[bike])
+  .replace("{own}", $("own").value.trim() || "a tidy workshop") + " No brand names, no logos, no text.";
+
+async function draw() {
+  $("next").disabled = $("more").disabled = true;
   try {
-    const prompt = MOODS[$("mood").value].replace("{bike}", $("bike").value) + " No brand names, no logos, no text.";
     const first = Math.floor(Math.random() * 1e6);
     const drawn = [];
     for (let i = 0; i < 3; i++) {
-      const { id } = await api("POST", "/api/jobs", { prompt, width: 704, height: 1280, seed: first + i });
+      const { id } = await api("POST", "/api/jobs", { prompt: scenePrompt(), width: 704, height: 1280, seed: first + i });
       drawn.push(id);
     }
     // Earlier scenes stay, so that a good one is never lost.
@@ -743,101 +987,224 @@ $("draw").onclick = async () => {
   } catch (error) {
     tell(error);
   }
-  $("draw").disabled = false;
-};
+  $("more").disabled = false;
+  footer();
+}
+$("more").onclick = draw;
+
+async function scenes() {
+  const id = adId;
+  const jobs = await Promise.all(ad.backgrounds.map((job) => api("GET", `/api/jobs/${job}`).catch(() => null)));
+  if (id !== adId || screen !== "ad2") return;
+  const found = jobs.filter(Boolean);
+  $("more").hidden = !found.length;
+  $("scenes").replaceChildren(...found.map((job, index) => {
+    const failed = over(job) && !job.image_path;
+    const tile = button("", "tile", null);
+    tile.setAttribute("aria-pressed", String(ad.background === job.id));
+    if (job.image_path) {
+      const image = element("img");
+      image.alt = `Scene ${index + 1}`;
+      image.src = jobImage(job.id);
+      tile.append(image);
+      tile.onclick = () => {
+        if (ad.background !== job.id) ad.animation = null;
+        ad.background = job.id;
+        keep().then(() => { place(); footer(); return scenes(); }, tell);
+      };
+    } else if (failed) {
+      tile.textContent = "Didn't work · Try again";
+      tile.onclick = async () => {
+        const again = await api("POST", "/api/jobs", { prompt: job.prompt, width: 704, height: 1280 });
+        ad.backgrounds[ad.backgrounds.indexOf(job.id)] = again.id;
+        await keep();
+        await scenes();
+      };
+    } else {
+      tile.classList.add("waiting");
+      tile.textContent = job.state === "queued" ? "Waiting its turn…" : "Painting, about 2 minutes…";
+      tile.disabled = true;
+    }
+    return tile;
+  }));
+  // Look again while any is still being drawn.
+  if (found.some((job) => !over(job))) {
+    clearTimeout(scenes.timer);
+    scenes.timer = setTimeout(() => id === adId && scenes().catch(tell), 3000);
+  }
+}
 
 function place() {
-  $("scene").hidden = !ad.background;
+  $("place").hidden = !ad.background;
   if (!ad.background) return;
-  const image = $("sceneImage");
-  const source = `/api/jobs/${ad.background}/image?${secret()}`;
+  const image = $("stageImage");
+  const source = jobImage(ad.background);
   if (image.getAttribute("src") !== source) image.src = source;
   $("crowded").hidden = ad.anchor[1] - ad.tall >= 0.27;
-  // The box takes the shape of the first cutout; the scene is 9:16.
-  const cut = document.querySelector("#photoList .cut img");
-  const shape = cut?.naturalHeight ? cut.naturalWidth / cut.naturalHeight : 0.6;
   const ghost = $("ghost").style;
   ghost.left = ad.anchor[0] * 100 + "%";
   ghost.top = ad.anchor[1] * 100 + "%";
   ghost.height = ad.tall * 100 + "%";
-  ghost.width = ad.tall * shape * (16 / 9) * 100 + "%";
+  ghost.width = ad.tall * 0.65 * (16 / 9) * 100 + "%";
+  clearTimeout(place.timer);
+  place.timer = setTimeout(() => {
+    if (ad.photos.length) $("placed").src = `/api/ads/${adId}/frame?shot=1&${secret()}&v=${Date.now()}`;
+  }, 300);
 }
-
 function moveTo(x, y) {
   ad.anchor = [x, y].map((v) => Math.min(1, Math.max(0, v)));
-  place();
-  keep().then(peek, tell);
+  keep().then(place, tell);
 }
-$("scene").onclick = (event) => {
-  const box = $("sceneImage").getBoundingClientRect();
+$("stage").onclick = (event) => {
+  const box = $("stageImage").getBoundingClientRect();
   moveTo((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
 };
-$("scene").onkeydown = (event) => {
+$("stage").onkeydown = (event) => {
   const step = { ArrowLeft: [-0.01, 0], ArrowRight: [0.01, 0], ArrowUp: [0, -0.01], ArrowDown: [0, 0.01] }[event.key];
   if (!step) return;
   event.preventDefault();
   moveTo(ad.anchor[0] + step[0], ad.anchor[1] + step[1]);
 };
-$("tall").oninput = () => { ad.tall = Number($("tall").value); place(); };
-$("tall").onchange = () => keep().then(peek, tell);
+$("tall").onchange = () => { ad.tall = Number($("tall").value); keep().then(place, tell); };
 
-// Shows two shots as they will look, with their text, shortly after a change.
-function peek() {
-  clearTimeout(peek.timer);
-  peek.timer = setTimeout(() => {
-    const ready = ad && ad.background && ad.photos.length;
-    for (const [node, shot] of [["peek1", 1], ["peek2", 4]]) {
-      $(node).hidden = !ready;
-      if (!ready) continue;
-      const picture = $(node).querySelector("img");
-      picture.onerror = () => tell(new Error("Pratinjau gagal dibuat."));
-      picture.src = `/api/ads/${adId}/frame?shot=${shot}&${secret()}&v=${Date.now()}`;
-      overlay($(node).querySelector("canvas"), shot);
-    }
-    guide();
-  }, 300);
+// ----- words -----
+
+const lively = () => localStorage.getItem("motion") !== "calm";
+
+// Starts bringing the scene to life, so that it happens while the words are typed.
+async function animateScene(id, project) {
+  if (!lively() || project.animation) return;
+  const job = await api("POST", "/api/jobs", {
+    prompt: AD_MOTION, init_job: project.background, width: 704, height: 1280, frames: 49,
+  });
+  project.animation = job.id;
+  await keep(id, project);
 }
 
-// Drawn on a canvas in the page: the content policy blocks pictures given as text.
-function overlay(node, shot) {
-  const pen = node.getContext("2d");
-  pen.clearRect(0, 0, node.width, node.height);
-  const text = caption(ad, shot);
-  if (text) pen.drawImage(text, 0, 0);
+async function useScene() {
+  try {
+    await animateScene(adId, ad);
+    await adStep(3);
+  } catch (error) {
+    tell(error);
+  }
+}
+
+async function meanwhile() {
+  clearTimeout(meanwhile.timer);
+  const id = adId;
+  const job = lively() && ad.animation ? await api("GET", `/api/jobs/${ad.animation}`).catch(() => null) : null;
+  if (id !== adId || screen !== "ad3") return;
+  if (!job || job.state === "done") {
+    $("meanwhile").textContent = job ? "The opening is ready. Your video will take only a few seconds." : "";
+    return;
+  }
+  if (over(job)) {
+    $("meanwhile").textContent = "Bringing the scene to life failed. It will be tried again when you make the video.";
+    ad.animation = null;
+    await keep();
+    return;
+  }
+  $("meanwhile").textContent = "Meanwhile the scene is being brought to life (about 5 minutes). Keep typing.";
+  meanwhile.timer = setTimeout(() => meanwhile().catch(tell), 3000);
+}
+
+function setMotion(value) {
+  localStorage.setItem("motion", value);
+  $("lively").setAttribute("aria-pressed", String(value === "lively"));
+  $("calm").setAttribute("aria-pressed", String(value === "calm"));
+}
+setMotion(lively() ? "lively" : "calm");
+$("lively").onclick = () => { setMotion("lively"); animateScene(adId, ad).then(meanwhile, tell); };
+$("calm").onclick = () => { setMotion("calm"); ad.animation = null; keep().then(meanwhile, tell); };
+
+const line = (index, at) => ad.captions[index]?.[at] || "";
+function setLine(index, at, value) {
+  while (ad.captions.length <= index) ad.captions.push([]);
+  const lines = ad.captions[index];
+  while (lines.length <= at) lines.push("");
+  lines[at] = value;
+}
+
+// Each of the three answers fills the places that show it, unless they were edited by hand.
+const ANSWERS = { fName: [[1, 0], [6, 0]], fBenefit: [[2, 0], [6, 1]], fSite: [[6, 2]] };
+function answer(id, value) {
+  const [first] = ANSWERS[id];
+  const before = line(...first);
+  for (const [index, at] of ANSWERS[id]) {
+    if (!line(index, at) || line(index, at) === before) setLine(index, at, value);
+  }
 }
 
 function texts() {
-  $("shotList").replaceChildren(...HINTS.map((hint, shot) => {
-    const row = element("div", undefined, "row");
-    row.append(element("small", `Adegan ${shot + 1}`, "dim"));
-    for (let line = 0; line < (shot === 6 ? 3 : 2); line++) {
-      const input = element("input");
-      input.maxLength = shot === 6 ? 40 : 60;
-      input.placeholder = line ? "baris kecil (boleh kosong)" : hint;
-      if (shot === 6 && line === 2) input.placeholder = "tombol ajakan, misalnya: cuprum.co.id";
-      input.setAttribute("aria-label", `Adegan ${shot + 1}, baris ${line + 1}`);
-      input.value = ad.captions[shot]?.[line] || "";
-      input.onchange = () => {
-        while (ad.captions.length <= shot) ad.captions.push([]);
-        const lines = ad.captions[shot];
-        while (lines.length <= line) lines.push("");
-        lines[line] = input.value;
-        keep().then(peek, tell);
-      };
-      row.append(input);
-    }
-    return row;
+  if (!ad.captions.length) setLine(0, 0, "Ready to ride?");
+  for (const [id, places] of Object.entries(ANSWERS)) {
+    const input = $(id);
+    const count = input.parentNode.querySelector("small");
+    input.value = line(...places[0]);
+    count.textContent = `${input.value.length}/${input.maxLength}`;
+    input.oninput = () => (count.textContent = `${input.value.length}/${input.maxLength}`);
+    input.onchange = () => {
+      answer(id, input.value);
+      keep().then(() => { everyCaption(); look(places[0][0]); }, tell);
+    };
+  }
+  everyCaption();
+  $("shotDots").replaceChildren(...SHOTS.map((name, index) => {
+    const dot = button(String(index + 1), "chip", () => look(index));
+    dot.setAttribute("aria-label", "Preview " + name);
+    dot.style.padding = "4px 11px";
+    return dot;
   }));
+}
+
+function everyCaption() {
+  $("shotList").replaceChildren(...SHOTS.flatMap((name, index) => {
+    const lines = index === 6 ? ["title", "second line", "button"] : ["title", "small line"];
+    return lines.map((label, at) => {
+      const field = element("div", undefined, "field");
+      const caption = element("label", `${index + 1}. ${name} · ${label}`);
+      const count = element("small");
+      const input = element("input");
+      input.maxLength = 40;
+      input.value = line(index, at);
+      input.setAttribute("aria-label", `${name}, ${label}`);
+      count.textContent = `${input.value.length}/40`;
+      input.oninput = () => (count.textContent = `${input.value.length}/40`);
+      input.onfocus = () => look(index);
+      input.onchange = () => { setLine(index, at, input.value); keep().then(() => look(index), tell); };
+      caption.append(count);
+      field.append(caption, input);
+      return field;
+    });
+  }));
+}
+
+function look(index) {
+  shot = index;
+  peek();
+}
+function peek() {
+  clearTimeout(peek.timer);
+  peek.timer = setTimeout(() => {
+    $("shotImage").src = `/api/ads/${adId}/frame?shot=${shot}&${secret()}&v=${Date.now()}`;
+    // Drawn on a canvas in the page: the content policy blocks pictures given as text.
+    const pen = $("shotText").getContext("2d");
+    pen.clearRect(0, 0, 1080, 1920);
+    const text = caption(ad, shot);
+    if (text) pen.drawImage(text, 0, 0);
+    [...$("shotDots").children].forEach((dot, index) => dot.setAttribute("aria-pressed", String(index === shot)));
+  }, 150);
 }
 
 // The text of one shot as a transparent picture the size of the video. It stays out of the
 // top and bottom bands that video applications cover with their own buttons.
-function caption(project, shot) {
-  const all = project.captions[shot] || [];
-  const closing = shot === 6;
+function caption(project, index) {
+  const all = project.captions[index] || [];
+  const closing = index === 6;
   // On the end card the third line is the call to action, drawn as a button.
   const call = closing ? (all[2] || "").trim() : "";
-  const lines = (closing ? all.slice(0, 2) : all).filter((line) => line.trim());
+  const lines = (closing ? all.slice(0, 2) : all).filter((text) => text.trim());
   if (!lines.length && !call) return null;
   const canvas = document.createElement("canvas");
   canvas.width = 1080;
@@ -846,30 +1213,30 @@ function caption(project, shot) {
   pen.textAlign = "center";
   pen.textBaseline = "top";
   pen.lineJoin = "round";
-  const fit = (line, size, weight) => {
+  const fitText = (text, size, weight) => {
     do pen.font = `${weight} ${size--}px system-ui, sans-serif`;
-    while (size > 28 && pen.measureText(line).width > 940);
+    while (size > 28 && pen.measureText(text).width > 940);
     return size + 1;
   };
-  const write = (line, y) => {
+  const write = (text, y) => {
     pen.shadowColor = "rgba(0,0,0,0.7)";
     pen.shadowBlur = 20;
     pen.lineWidth = 7;
     pen.strokeStyle = "rgba(0,0,0,0.55)";
-    pen.strokeText(line, 540, y);
+    pen.strokeText(text, 540, y);
     pen.shadowBlur = 0;
     pen.fillStyle = "#fff";
-    pen.fillText(line, 540, y);
+    pen.fillText(text, 540, y);
   };
   // The close-up fills the top of the frame, so its text goes below.
-  let y = shot === 4 ? 1360 : 270;
-  lines.forEach((line, index) => {
-    const size = fit(line, index ? 58 : 88, index ? 500 : 700);
-    write(line, y);
+  let y = index === 4 ? 1360 : 270;
+  lines.forEach((text, at) => {
+    const size = fitText(text, at ? 58 : 88, at ? 500 : 700);
+    write(text, y);
     y += size * 1.3;
   });
   if (call) {
-    const size = fit(call, 64, 700);
+    const size = fitText(call, 64, 700);
     const width = pen.measureText(call).width + 80;
     pen.fillStyle = "#fff";
     pen.beginPath();
@@ -881,6 +1248,49 @@ function caption(project, shot) {
   return canvas;
 }
 
+// ----- video -----
+
+function working(text, done, total) {
+  $("videoTitle").textContent = "Making your video";
+  $("buildState").textContent = text;
+  $("build").hidden = $("save").hidden = true;
+  $("buildBar").hidden = false;
+  if (total > 1) {
+    $("buildBar").max = total;
+    $("buildBar").value = done;
+  } else {
+    $("buildBar").removeAttribute("value");
+  }
+}
+
+function finished(id, again) {
+  $("videoTitle").textContent = "Your ad is ready";
+  $("buildState").textContent = "Watch it once to the end before you post it. Changing the words takes only a few seconds.";
+  $("buildBar").hidden = $("build").hidden = true;
+  $("save").hidden = false;
+  $("video").src = $("save").href = `/api/ads/${id}/video?${secret()}&v=${again}`;
+}
+
+// Shows what the project has, and picks up a build that was under way.
+async function outcome(found) {
+  const id = found.id;
+  if (building.has(id)) return;
+  $("video").removeAttribute("src");
+  $("buildBar").hidden = $("save").hidden = $("build").hidden = true;
+  if (found.render?.state === "working") return make();
+  if (lively() && found.ad.animation && !found.render) {
+    const job = await api("GET", `/api/jobs/${found.ad.animation}`).catch(() => null);
+    if (job && !over(job)) {
+      working("Picking up your video where it was…", 0, 0);
+      return make();
+    }
+  }
+  if (found.video) return finished(id, Date.now());
+  $("videoTitle").textContent = "Ready when you are";
+  $("buildState").textContent = found.render?.state === "failed" ? "It failed: " + found.render.error : "Your video has not been made yet.";
+  $("build").hidden = false;
+}
+
 // Animates the scene if asked, then renders. It keeps to its own project even when another
 // one is opened meanwhile.
 async function make() {
@@ -889,98 +1299,221 @@ async function make() {
   if (building.has(id)) return;
   building.add(id);
   const started = Date.now();
-  const say = (text, bar) => {
-    if (id !== adId) return;
-    $("buildState").textContent = text;
-    $("build").disabled = true;
-    $("buildBar").hidden = !bar;
-    $("buildBar").removeAttribute("value");
-  };
+  const here = () => id === adId && screen === "ad4";
+  const say = (text, done, total) => here() && working(text, done, total);
   try {
-    const why = lacking();
-    if (why) throw new Error("Belum bisa: " + why);
-    $("video").hidden = $("save").hidden = true;
-    const opening = $("alive").checked;
-    if (!opening) project.animation = null;
-    if (opening && !project.animation) {
-      say("Menyiapkan…", true);
-      const job = await api("POST", "/api/jobs", {
-        prompt: MOTION, init_job: project.background, width: 704, height: 1280, frames: 49,
-      });
-      project.animation = job.id;
-    }
-    await keep(id, project);
-    while (opening) {
+    say("Getting ready…");
+    await animateScene(id, project);
+    while (lively() && project.animation) {
       const job = await api("GET", `/api/jobs/${project.animation}`);
       if (job.state === "done") break;
       if (over(job)) {
         project.animation = null;
         await keep(id, project);
-        throw new Error("Animasi latar gagal (" + (LABELS[job.state] || job.state) + "). Tekan Buat video untuk mencoba lagi.");
+        throw new Error("Bringing the scene to life failed. Press Make my video to try again.");
       }
-      say(`Menggerakkan latar, kira-kira 5 menit. Sudah ${clock(started)}. Halaman ini boleh ditinggal.`, true);
+      say(`Bringing the scene to life, about 5 minutes. ${clock(started)} so far. You can leave this page.`);
       await pause(2000);
     }
-    say("Menyiapkan perakitan…", true);
+    say("Putting the video together…");
     try {
-      await api("POST", `/api/ads/${id}/render`, { captions: HINTS.map((_, shot) => caption(project, shot)?.toDataURL("image/png").split(",")[1] ?? null) });
+      await api("POST", `/api/ads/${id}/render`, {
+        captions: SHOTS.map((_, index) => caption(project, index)?.toDataURL("image/png").split(",")[1] ?? null),
+      });
     } catch (error) {
       // Already being rendered, from another tab: follow that one.
       if ((await api("GET", `/api/ads/${id}`)).render?.state !== "working") throw error;
     }
     for (;;) {
-      const found = await api("GET", `/api/ads/${id}`);
-      const render = found.render;
-      if (render?.state === "failed") throw new Error("Perakitan gagal: " + render.error);
-      if (render?.state !== "working") {
-        building.delete(id);
-        if (id === adId) {
-          outcome(found);
-          $("buildState").textContent = "Video selesai. Tonton sekali sampai habis sebelum diunggah.";
-          $("video").scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-        return;
-      }
-      say(render.total > 1 ? `Merakit frame ${render.done} dari ${render.total}` : "Menyiapkan perakitan…", true);
-      if (id === adId && render.total > 1) {
-        $("buildBar").max = render.total;
-        $("buildBar").value = render.done;
-      }
+      const { render } = await api("GET", `/api/ads/${id}`);
+      if (render?.state === "failed") throw new Error("Putting it together failed: " + render.error);
+      if (render?.state !== "working") break;
+      say(`Putting the video together: frame ${render.done} of ${render.total}`, render.done, render.total);
       await pause(500);
     }
+    if (here()) finished(id, Date.now());
   } catch (error) {
+    if (here()) {
+      $("videoTitle").textContent = "That did not work";
+      $("buildState").textContent = words(error);
+      $("buildBar").hidden = true;
+      $("build").hidden = false;
+    }
+  } finally {
     building.delete(id);
-    if (id !== adId) return;
-    $("buildBar").hidden = true;
-    $("build").disabled = !!lacking();
-    $("buildState").textContent = words(error);
   }
 }
 $("build").onclick = make;
 
-// Shows the video a project already has.
-function outcome(found) {
-  const have = found.video && found.render?.state !== "working";
-  $("video").hidden = $("save").hidden = !have;
-  $("buildBar").hidden = true;
-  if (have) {
-    $("video").src = $("save").href = `/api/ads/${found.id}/video?${secret()}&v=${Date.now()}`;
-  }
-  guide();
-}
+// ---------- anime ----------
 
-$("adList").onchange = () => openAd($("adList").value).catch(tell);
-$("adNew").onclick = async () => {
+const anime = {
+  from: null, // {init_job} or {init_image}
+  job: null,
+  clip: null,
+  strength: 0.65,
+  busy: false,
+  size: [704, 1280],
+  ready() { return !!this.from; },
+  reset() {
+    Object.assign(this, { from: null, job: null, clip: null, busy: false });
+    $("afterBox").hidden = true;
+    $("animeState").textContent = $("moveState").textContent = $("subject").value = "";
+  },
+  // Only references to finished work are worth keeping over a reload.
+  saved() { return this.job ? { job: this.job, clip: this.clip, size: this.size } : null; },
+
+  async go(name) {
+    if (name === "anime2" && !this.from) name = "anime1";
+    if (name === "anime3" && !this.job) name = "anime2";
+    show(name);
+    if (name === "anime1") await this.recent();
+    if (name === "anime3") this.result();
+  },
+
+  async recent() {
+    const { jobs } = await api("GET", "/api/jobs?limit=40");
+    const pictures = jobs.filter((j) => j.image_path && j.frames === 1).slice(0, 8);
+    $("recentHint").hidden = !pictures.length;
+    $("recent").replaceChildren(...pictures.map((job) => {
+      const tile = button("", "tile small", async () => {
+        const blob = await (await fetch(jobImage(job.id))).blob();
+        await this.take(blob, { init_job: job.id });
+      });
+      const image = element("img");
+      image.src = jobImage(job.id);
+      image.alt = job.prompt;
+      tile.append(image);
+      return tile;
+    }));
+  },
+
+  // Draws the source at the size the model will paint, which also turns phone photos upright.
+  async take(blob, from) {
+    try {
+      this.reset();
+      const bitmap = await createImageBitmap(blob);
+      const [width, height] = fit(bitmap.width, bitmap.height, 704 * 1280);
+      const canvas = $("before");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, width, height);
+      this.size = [width, height];
+      this.from = from || { init_image: canvas.toDataURL("image/png").split(",")[1] };
+      await this.go("anime2");
+    } catch (error) {
+      tell(error);
+    }
+  },
+
+  footer(act) {
+    if (this.busy) act("Painting…", null, "About 2 minutes.");
+    else if (this.job) act("Keep this one", () => this.go("anime3"));
+    else act("Make it anime (about 2 min)", () => this.paint());
+  },
+
+  async waitFor(id, box, text) {
+    const started = Date.now();
+    for (;;) {
+      const job = await api("GET", `/api/jobs/${id}`);
+      if (job.state === "done") return job;
+      if (over(job)) throw new Error(LABELS[job.state] || job.state);
+      box.textContent = `${text} ${clock(started)} so far (${LABELS[job.state] || job.state}).`;
+      await pause(2000);
+    }
+  },
+
+  async paint() {
+    this.busy = true;
+    footer();
+    try {
+      const subject = $("subject").value.trim();
+      const [width, height] = this.size;
+      const { id } = await api("POST", "/api/jobs", {
+        prompt: subject ? `${ANIME}, ${subject}` : ANIME, ...this.from, strength: this.strength, width, height,
+      });
+      await this.waitFor(id, $("animeState"), "Painting.");
+      this.job = id;
+      this.clip = null;
+      $("after").src = jobImage(id);
+      $("afterBox").hidden = false;
+      $("animeState").textContent = "Not what you wanted? Change the strength and make it again.";
+    } catch (error) {
+      $("animeState").textContent = words(error);
+    }
+    this.busy = false;
+    if (screen === "anime2") show("anime2");
+  },
+
+  result() {
+    $("result").hidden = !!this.clip;
+    $("moving").hidden = $("getClip").hidden = !this.clip;
+    $("move").hidden = !!this.clip;
+    $("result").src = $("getPicture").href = jobImage(this.job);
+    if (this.clip) $("moving").src = $("getClip").href = jobImage(this.clip);
+  },
+
+  async animate() {
+    $("move").disabled = true;
+    try {
+      const [width, height] = fit(...this.size, 901120);
+      const { id } = await api("POST", "/api/jobs", {
+        prompt: "The scene comes gently alive, subtle movement of light. Clean clear air." + STEADY_CAMERA,
+        init_job: this.job, width, height, frames: 49,
+      });
+      await this.waitFor(id, $("moveState"), "Making it move, about 5 minutes.");
+      this.clip = id;
+      $("moveState").textContent = "";
+      if (screen === "anime3") show("anime3"), this.result();
+    } catch (error) {
+      $("moveState").textContent = words(error);
+    }
+    $("move").disabled = false;
+  },
+};
+
+$("animeFile").onchange = () => {
+  const [file] = $("animeFile").files;
+  if (file) anime.take(file);
+  $("animeFile").value = "";
+};
+droppable($("animeDrop"), (files) => files[0] && anime.take(files[0]));
+document.querySelectorAll("[data-strength]").forEach((node) => {
+  node.onclick = () => {
+    anime.strength = Number(node.dataset.strength);
+    document.querySelectorAll("[data-strength]").forEach((other) => other.setAttribute("aria-pressed", String(other === node)));
+    anime.job = null;
+    footer();
+  };
+});
+$("move").onclick = () => anime.animate();
+$("asScene").onclick = async () => {
   try {
-    const { id } = await api("POST", "/api/ads", { name: $("adName").value || "Iklan tanpa nama" });
-    $("adName").value = "";
+    const { id } = await api("POST", "/api/ads", { name: "Anime ad" });
+    const found = await api("GET", `/api/ads/${id}`);
+    await api("PUT", `/api/ads/${id}`, { ...found.ad, backgrounds: [anime.job], background: anime.job });
     adId = id;
-    await projects();
-    await openAd(id);
+    await go("ad1");
   } catch (error) {
     tell(error);
   }
 };
+
+// ---------- start ----------
+
+const where = JSON.parse(sessionStorage.getItem("where") || "null");
+if (where?.anime && where.screen === "anime3") {
+  Object.assign(anime, where.anime);
+  go("anime3");
+} else if (where?.adId && where.screen.startsWith("ad")) {
+  adId = where.adId;
+  go(where.screen);
+} else if (where?.screen === "studio") {
+  go("studio");
+} else {
+  go("home");
+}
+})();
 </script>
 </body>
 </html>
