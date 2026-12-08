@@ -124,3 +124,17 @@ Few scenes have been judged; motion can be too small, or smear when the subject 
 | 3 video | gate passed with draft quality; in the application |
 | 4 Windows with NVIDIA | not started: no such machine here |
 | 5 audio, remote engines | to be decided |
+
+## Product ads
+
+The model draws and animates only the empty scene. The product is cut from the user's photos
+(`helpers/vision`, Apple Vision, a separate program because calling it needs `unsafe`) and
+composited by `sanggar-ad`, which does no I/O. `sanggar-app` keeps each ad as files under
+`<home>/ads/<id>` and renders on its own thread, one at a time, piping raw frames to `ffmpeg`.
+Captions are drawn by the page and sent as transparent PNGs, so preview and video agree.
+
+Measured on the M5 with 3 photos: scene 704x1280 about 110 s, its animation about 260 s,
+composing and encoding 360 frames at 1080x1920 about 6 s.
+
+Known limits: one 7-shot layout; cutting tried on one metal can; a render is not kept across a
+restart; the desktop bundle has no cutter and ad video playback there is untried.
