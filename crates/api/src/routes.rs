@@ -915,6 +915,24 @@ mod tests {
     }
 
     #[test]
+    fn the_page_guides_a_story_video_from_scenes_to_download() {
+        has(&[
+            "data-open=\"story\"",
+            "data-screen=\"story1\"",
+            "data-screen=\"story4\"",
+            "/api/stories",
+            "data-look=\"retro\"",
+            "id=\"scenesText\"",
+            "id=\"camera\"",
+            "id=\"alone\"",
+            "What moves",
+            "id=\"tone\"",
+            "id=\"storyMusic\"",
+            "/art/story.jpg",
+        ]);
+    }
+
+    #[test]
     fn the_page_loads_nothing_its_own_policy_blocks() {
         // The content policy is `default-src 'self'`: a `data:` picture never shows.
         assert!(!PAGE.contains("\"data:image"));
