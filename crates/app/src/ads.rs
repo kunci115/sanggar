@@ -347,6 +347,8 @@ impl Ads {
             folder: self.folder(id),
             tools: self.tools.clone(),
             output: self.output,
+            voice: ad.voice.trim().to_owned(),
+            style: ad.style.clone(),
         })
     }
 
@@ -443,6 +445,8 @@ struct Work {
     folder: PathBuf,
     tools: Arc<dyn Tools>,
     output: (u32, u32),
+    voice: String,
+    style: String,
 }
 
 impl Work {
@@ -458,6 +462,14 @@ impl Work {
         let sound = self.folder.join("music.wav");
         let music = wav::mono(RATE, &beat(total / FPS));
         write_atomically(&sound, &music).map_err(|e| e.to_string())?;
+        let sound = if self.voice.is_empty() {
+            sound
+        } else {
+            let spoken = self.folder.join("spoken.wav");
+            let manner = manner(&self.style);
+            self.tools.narrate(&self.voice, manner, &sound, &spoken)?;
+            spoken
+        };
         let mut encoder = self.tools.encoder(self.output, FPS, &sound, &partial)?;
         let mut done = 0;
         let ran = render(&self.scene, self.output, &mut |made| {
@@ -472,6 +484,24 @@ impl Work {
             let _ = std::fs::remove_file(&partial);
         }
         ran
+    }
+}
+
+/// The most characters a voice-over holds: about what fits in the video.
+const MOST_SPOKEN: usize = 220;
+
+/// The ways a voice-over can be spoken.
+const STYLES: [&str; 3] = ["energetic", "friendly", "serious"];
+
+/// The description of a voice given to the speech model.
+///
+/// # Complexity
+/// O(1).
+fn manner(style: &str) -> &'static str {
+    match style {
+        "energetic" => "A young man, energetic and excited advertising voice, fast pace",
+        "serious" => "A middle-aged man, deep serious voice, confident, steady pace",
+        _ => "A young woman, friendly and warm voice, relaxed natural pace",
     }
 }
 
@@ -498,6 +528,12 @@ fn check(ad: &Ad) -> Result<(), Error> {
         |lines: &Vec<String>| lines.len() > 3 || lines.iter().any(|l| l.chars().count() > 60);
     if ad.captions.len() > 16 || ad.captions.iter().any(long) {
         return invalid("at most 3 lines of 60 characters a shot");
+    }
+    if ad.voice.chars().count() > MOST_SPOKEN {
+        return invalid("the voice-over is limited to 220 characters");
+    }
+    if !(ad.style.is_empty() || STYLES.contains(&ad.style.as_str())) {
+        return invalid("the voice is energetic, friendly or serious");
     }
     Ok(())
 }

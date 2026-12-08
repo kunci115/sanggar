@@ -99,8 +99,19 @@ pub fn export_args(source: &Path, short: u32, out: &Path) -> Vec<String> {
 ///
 /// # Complexity
 /// O(1).
-pub fn mix_args(_music: &Path, _voice: &Path, _out: &Path) -> Vec<String> {
-    Vec::new()
+pub fn mix_args(music: &Path, voice: &Path, out: &Path) -> Vec<String> {
+    // The voice starts half a second in; while it speaks it also holds the music down.
+    let graph = "[1:a]aresample=44100,loudnorm=I=-15:TP=-1.5,aresample=44100,adelay=500:all=1,\
+                 apad,asplit[over][key];[0:a]aresample=44100,volume=0.8[music];\
+                 [music][key]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400[low];\
+                 [low][over]amix=inputs=2:duration=first:normalize=0[out]";
+    let mut args: Vec<String> = ["-v", "error", "-y", "-i"].map(str::to_owned).to_vec();
+    args.push(music.display().to_string());
+    args.push("-i".to_owned());
+    args.push(voice.display().to_string());
+    args.extend(["-filter_complex", graph, "-map", "[out]"].map(str::to_owned));
+    args.push(out.display().to_string());
+    args
 }
 
 /// The first of `candidates` that is a file.
@@ -118,6 +129,8 @@ pub struct SystemTools {
     pub vision: Option<PathBuf>,
     /// `ffmpeg`.
     pub ffmpeg: Option<PathBuf>,
+    /// The speech program, `sanggar-tts`.
+    pub voice: Option<PathBuf>,
 }
 
 impl SystemTools {
@@ -142,7 +155,11 @@ impl SystemTools {
             .into_iter()
             .chain(near("ffmpeg"))
             .chain(usual.map(|path| Some(PathBuf::from(path))));
+        let voice = [named("SANGGAR_TTS")]
+            .into_iter()
+            .chain(near("sanggar-tts"));
         Self {
+            voice: first_file(voice.flatten()),
             vision: first_file(vision.flatten()),
             ffmpeg: first_file(ffmpeg.flatten()),
         }
@@ -174,8 +191,40 @@ impl Tools for SystemTools {
     ///
     /// # Complexity
     /// O(n) in the length of the speech.
-    fn narrate(&self, _: &str, _: &str, _: &Path, _: &Path) -> Result<(), String> {
-        Err("not yet".into())
+    fn narrate(&self, text: &str, manner: &str, music: &Path, out: &Path) -> Result<(), String> {
+        let program = self
+            .voice
+            .as_deref()
+            .ok_or("the voice program is not installed (run scripts/tts.sh)")?;
+        let said = out.with_extension("voice.wav");
+        // The words go in through standard input, so none of them can pass for an option.
+        let mut child = Command::new(program)
+            .arg(manner)
+            .arg(&said)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("the voice program did not start: {e}"))?;
+        child
+            .stdin
+            .take()
+            .ok_or("the voice program takes no input")?
+            .write_all(text.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let spoke = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !spoke.status.success() {
+            return Err(complaint("the voice program", &spoke));
+        }
+        let mixed = Command::new(self.video_tool()?)
+            .args(mix_args(music, &said, out))
+            .output()
+            .map_err(|e| format!("ffmpeg did not start: {e}"))?;
+        if mixed.status.success() {
+            Ok(())
+        } else {
+            Err(complaint("ffmpeg", &mixed))
+        }
     }
 
     /// Runs `ffmpeg`.

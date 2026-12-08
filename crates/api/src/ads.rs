@@ -120,7 +120,11 @@ fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
             "ad": serde_json::to_value(ad).map_err(|e| Error::Storage(e.to_string()))?,
             "render": render,
             "video": studio.ads().video(id).is_some(),
-            "tools": { "vision": tools.vision.is_some(), "ffmpeg": tools.ffmpeg.is_some() },
+            "tools": {
+                "vision": tools.vision.is_some(),
+                "ffmpeg": tools.ffmpeg.is_some(),
+                "voice": tools.voice.is_some(),
+            },
         }),
     ))
 }
