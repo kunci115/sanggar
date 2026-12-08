@@ -480,4 +480,31 @@ mod tests {
         assert_eq!(route(&asked), "vid_gen");
         assert_eq!(route(&request()), "img_gen");
     }
+
+    #[test]
+    fn animates_a_picture_with_the_second_video_model() {
+        let dir = std::env::temp_dir().join(format!("sanggar-animate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.png"), b"abc").unwrap();
+        let mut asked = request();
+        asked.frames = 49;
+        asked.steps = 4;
+        asked.init = Some(sanggar_core::job::Init {
+            image: dir.join("a.png").display().to_string(),
+            mask: None,
+            strength: 50,
+        });
+        let sent = body(u64::MAX, &asked, false);
+        assert_eq!(sent["init_image"], "YWJj");
+        assert_eq!(sent["fps"], 24);
+        assert_eq!(sent["lora"][0]["path"], crate::profile::WAN_ANIMATE_LORA);
+        assert_eq!(sent["sample_params"]["sample_method"], "lcm");
+        assert_eq!(
+            sent["vae_tiling_params"]["extra_tiling_args"],
+            "temporal_tile_frames=21"
+        );
+        assert!(sent["strength"].is_null());
+        assert_eq!(route(&asked), "vid_gen");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

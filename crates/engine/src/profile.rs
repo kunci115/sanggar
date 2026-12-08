@@ -5,6 +5,18 @@ use std::path::Path;
 /// The adapter that lets Wan 2.1 finish in four steps.
 pub const WAN_SPEED_LORA: &str = "Wan2_1_self_forcing_dmd_1_3B_lora_rank_32_fp16.safetensors";
 
+/// The adapter that lets Wan 2.2 5B finish in four steps.
+pub const WAN_ANIMATE_LORA: &str = "Wan22_TI2V_5B_Turbo_lora_rank_64_fp16.safetensors";
+
+/// Launch arguments of `sd-server` that turn a picture into a video.
+///
+/// # Complexity
+/// O(n) in the length of the paths.
+pub fn wan_animate_args(models: &Path, port: u16) -> Vec<String> {
+    let _ = (models, port);
+    Vec::new()
+}
+
 /// Launch arguments of `sd-server` for draft video.
 ///
 /// # Complexity
@@ -126,6 +138,21 @@ mod tests {
             "--listen-port 9",
         ] {
             assert!(line.contains(part), "{part} missing from {line}");
+        }
+    }
+
+    #[test]
+    fn points_the_animation_engine_at_the_5b_files() {
+        let args = wan_animate_args(Path::new("/m"), 9).join(" ");
+        for part in [
+            "--diffusion-model /m/Wan2.2-TI2V-5B-Q4_K_M.gguf",
+            "--t5xxl /m/umt5-xxl-encoder-Q4_K_M.gguf",
+            "--tae /m/taew2_2.safetensors",
+            "--lora-model-dir /m",
+            "--flash-attn on",
+            "--listen-port 9",
+        ] {
+            assert!(args.contains(part), "{part}: {args}");
         }
     }
 }

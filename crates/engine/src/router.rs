@@ -11,6 +11,8 @@ pub struct Router<B> {
     pub still: B,
     /// Engine for videos.
     pub video: B,
+    /// Engine that turns a picture into a video.
+    pub animate: B,
     moving: Option<bool>,
 }
 
@@ -19,10 +21,11 @@ impl<B: Backend> Router<B> {
     ///
     /// # Complexity
     /// O(1).
-    pub fn new(still: B, video: B) -> Self {
+    pub fn new(still: B, video: B, animate: B) -> Self {
         Self {
             still,
             video,
+            animate,
             moving: None,
         }
     }
@@ -147,14 +150,18 @@ mod tests {
         }
     }
 
-    fn run(router: &mut Router<Named>, frames: u32) {
+    fn run(router: &mut Router<Named>, frames: u32, pictured: bool) {
         let request = Request {
             prompt: "a".into(),
             width: 8,
             height: 8,
             steps: 1,
             seed: 0,
-            init: None,
+            init: pictured.then(|| sanggar_core::job::Init {
+                image: "a.png".into(),
+                mask: None,
+                strength: 50,
+            }),
             loras: Vec::new(),
             frames,
         };
@@ -164,20 +171,23 @@ mod tests {
     }
 
     #[test]
-    fn releases_one_engine_before_starting_the_other() {
+    fn releases_one_engine_before_starting_another() {
         let log = Log::default();
-        let mut router = Router::new(Named("still", log.clone()), Named("video", log.clone()));
-        run(&mut router, 1);
-        run(&mut router, 49);
-        run(&mut router, 49);
-        run(&mut router, 1);
+        let named = |name| Named(name, log.clone());
+        let mut router = Router::new(named("still"), named("video"), named("animate"));
+        run(&mut router, 1, false);
+        run(&mut router, 49, false);
+        run(&mut router, 49, false);
+        run(&mut router, 49, true);
+        run(&mut router, 1, false);
         let calls = log.borrow().join(", ");
         assert_eq!(
             calls,
-            "video release, still start, still submit, \
-             still release, video start, video submit, \
+            "video release, animate release, still start, still submit, \
+             still release, animate release, video start, video submit, \
              video start, video submit, \
-             video release, still start, still submit"
+             still release, video release, animate start, animate submit, \
+             video release, animate release, still start, still submit"
         );
     }
 }

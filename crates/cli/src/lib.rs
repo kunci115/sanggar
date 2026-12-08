@@ -82,6 +82,7 @@ pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<Launche
     let backend = Router::new(
         engine_at(&|port| z_image_turbo_args(&layout.models(), port))?,
         engine_at(&|port| wan_draft_args(&video_models, port))?,
+        engine_at(&|port| wan_draft_args(&video_models, port))?,
     );
     std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
     let catalog = Catalog {
