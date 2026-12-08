@@ -58,6 +58,36 @@ pub trait Tools: Send + Sync {
     /// # Complexity
     /// O(f p) for f frames of p pixels.
     fn join(&self, clips: &[PathBuf], sound: &Path, out: &Path) -> Result<(), String>;
+    /// Speaks `lines` one after another into `out`; when each starts and ends in it.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the speech.
+    fn speak_lines(
+        &self,
+        _lines: &[String],
+        _manner: &str,
+        _out: &Path,
+    ) -> Result<Vec<(f64, f64)>, String> {
+        Err("no voice here".to_owned())
+    }
+    /// Lays `voice` over `music` into `out`, the voice starting [`VOICE_DELAY`] seconds in.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the sound.
+    fn mix(&self, _music: &Path, _voice: &Path, _out: &Path) -> Result<(), String> {
+        Err("no mixer here".to_owned())
+    }
+}
+
+/// How far into a mix the voice starts, in seconds.
+pub const VOICE_DELAY: f64 = 0.5;
+
+/// The "start end" lines the voice program writes beside its sound.
+///
+/// # Complexity
+/// O(n) in the length of the text.
+pub fn read_times(_text: &str) -> Option<Vec<(f64, f64)>> {
+    None
 }
 
 /// The arguments that make `ffmpeg` join clips over a sound.
