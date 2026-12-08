@@ -4,3 +4,4 @@ pub mod estimate;
 pub mod job;
 pub mod queue;
 pub mod realism;
+pub mod story;
