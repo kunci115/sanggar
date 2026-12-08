@@ -683,7 +683,7 @@ mod tests {
                 .push(format!("{manner}|{text}"));
             std::fs::write(out, b"voice and music").map_err(|e| e.to_string())
         }
-        fn resize(&self, _: &Path, _: u32, out: &Path) -> Result<(), String> {
+        fn resize(&self, _: &Path, _: u32, _: bool, out: &Path) -> Result<(), String> {
             std::fs::write(out, b"mp4").map_err(|e| e.to_string())
         }
         fn cut(&self, photo: &Path, out: &Path) -> Result<(), String> {

@@ -128,7 +128,11 @@ fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str], query: &str) -> 
         ("GET", ["export"]) => {
             // Anything that is not a number is refused like any size not offered.
             let size = parameter(query, "size").and_then(|v| v.parse().ok());
-            match studio.export(id, size.unwrap_or(0)) {
+            match studio.export(
+                id,
+                size.unwrap_or(0),
+                parameter(query, "smooth") == Some("1"),
+            ) {
                 Ok(path) => match std::fs::read(path) {
                     Ok(body) => Outgoing {
                         status: 200,
@@ -781,6 +785,33 @@ mod tests {
     fn the_first_screen_asks_once_and_shows_small_pictures() {
         has(&["/thumb?", "of ads.slice(0, 24)"]);
         assert!(!PAGE.contains("ads.slice(0, 12).map((a) => api("));
+    }
+
+    #[test]
+    fn videos_are_asked_to_obey_the_real_world() {
+        let server = Server::new("grounded");
+        let prompt = |frames: u32, extra: &str| {
+            let body = format!(
+                r#"{{"prompt":"a bus","width":480,"height":832,"frames":{frames}{extra}}}"#
+            );
+            let (status, made) = server.call("POST", "/api/jobs", &body);
+            assert_eq!(status, 201, "{made}");
+            let (_, job) = server.call("GET", &format!("/api/jobs/{}", made["id"]), "");
+            job["prompt"].as_str().unwrap().to_owned()
+        };
+        assert!(prompt(9, "").contains("Vehicles move only forward"));
+        assert_eq!(prompt(9, r#","realism":false"#), "a bus");
+        assert_eq!(prompt(1, ""), "a bus");
+    }
+
+    #[test]
+    fn smoother_motion_and_realism_can_be_chosen() {
+        has(&[
+            "Smoother motion (48 fps)",
+            "&smooth=1",
+            "Keep it realistic",
+            "realism",
+        ]);
     }
 
     #[test]

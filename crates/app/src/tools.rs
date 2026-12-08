@@ -47,7 +47,7 @@ pub trait Tools: Send + Sync {
     ///
     /// # Complexity
     /// O(f p) for f frames of p pixels.
-    fn resize(&self, source: &Path, short: u32, out: &Path) -> Result<(), String>;
+    fn resize(&self, source: &Path, short: u32, smooth: bool, out: &Path) -> Result<(), String>;
     /// Speaks `text` the way `manner` describes, over `music`, into the sound file `out`.
     ///
     /// # Complexity
@@ -78,7 +78,7 @@ pub fn encode_args(size: (u32, u32), fps: u32, sound: &Path, out: &Path) -> Vec<
 ///
 /// # Complexity
 /// O(1).
-pub fn export_args(source: &Path, short: u32, out: &Path) -> Vec<String> {
+pub fn export_args(source: &Path, short: u32, _smooth: bool, out: &Path) -> Vec<String> {
     // The longer side follows the shape, kept even as H.264 requires.
     let scale = format!(
         "scale=w='if(lt(iw,ih),{short},-2)':h='if(lt(iw,ih),-2,{short})':flags=lanczos,\
@@ -231,9 +231,9 @@ impl Tools for SystemTools {
     ///
     /// # Complexity
     /// O(f p) for f frames of p pixels.
-    fn resize(&self, source: &Path, short: u32, out: &Path) -> Result<(), String> {
+    fn resize(&self, source: &Path, short: u32, smooth: bool, out: &Path) -> Result<(), String> {
         let output = Command::new(self.video_tool()?)
-            .args(export_args(source, short, out))
+            .args(export_args(source, short, smooth, out))
             .output()
             .map_err(|e| format!("ffmpeg did not start: {e}"))?;
         if output.status.success() {
