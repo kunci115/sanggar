@@ -729,6 +729,11 @@ mod tests {
     }
 
     #[test]
+    fn saves_reach_the_server_in_the_order_they_were_made() {
+        has(&["saving = saving.catch(() => {}).then("]);
+    }
+
+    #[test]
     fn a_build_is_picked_up_again_and_shared_between_tabs() {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
