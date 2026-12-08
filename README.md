@@ -12,7 +12,8 @@ target/release/sanggar serve --engine /path/to/sd-server --open
 ```
 
 Models download on first use into `~/Library/Application Support/Sanggar/models`
-(images 6.7 GB; draft video another 4.8 GB), resumably and checked against their SHA-256.
+(images 6.7 GB; draft video another 4.8 GB; animating a picture another 3.8 GB, sharing the text
+encoder with draft video), resumably and checked against their SHA-256.
 Put image LoRAs (`.safetensors`, real files, not links) in `models/loras`. Style LoRAs usually
 need their trigger words in the prompt.
 
@@ -30,7 +31,7 @@ Loopback only. Port and token are in `api.json` in the data folder; send
 
 | Call | Does |
 | --- | --- |
-| `POST /api/jobs` | `prompt`; optional `width`, `height`, `steps`, `seed`, `frames` (video), `init_job` or `init_image`, `mask_image`, `strength`, `loras` |
+| `POST /api/jobs` | `prompt`; optional `width`, `height`, `steps`, `seed`, `frames` (video; with `init_job` or `init_image` the picture is animated), `init_job` or `init_image`, `mask_image`, `strength`, `loras` |
 | `GET /api/jobs`, `GET /api/jobs/{id}` | state and progress |
 | `GET /api/jobs/{id}/image` | the PNG or WebM |
 | `POST /api/jobs/{id}/cancel` | cancel |

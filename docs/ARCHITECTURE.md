@@ -86,8 +86,23 @@ distilled model was trained to, replaced Euler. Same seed, about the same time (
 
 It remains a "draft": three calm scenes are all that was judged with LCM, and a vehicle
 scene, tried only with Euler, drifted badly.
-It is offered as "draft video", text only, at most 832x480 and 81 frames. 81 frames were run
+From words alone it is offered as "draft video", at most 832x480 and 81 frames. 81 frames were run
 only for the seam test.
+
+## Animating a picture
+
+Wan 2.2 TI2V 5B Q4 with the Turbo adapter, four LCM steps, 49 frames at 24 fps, on 16 GB:
+
+| Size | Time | Where measured |
+| --- | --- | --- |
+| 832x480 | 96-99 s | engine directly |
+| 1280x704 | 253-256 s | engine directly |
+| 608x608 | 90 s | through the application |
+
+The page appends "locked-off tripod shot, completely static camera" unless told not to: on
+one scene it cut camera shake from 3.6 to 0.16 px per frame, and doubling the steps did not.
+Few scenes have been judged; motion can be too small, or smear when the subject moves far.
+720p through the application and peak memory have not been measured.
 
 ## Known limits
 
