@@ -462,6 +462,8 @@ mod tests {
         assert_eq!(sent["video_frames"], 49);
         assert_eq!(sent["fps"], 16);
         assert_eq!(sent["output_format"], "webm");
+        // Euler paints the distilled model's clips over; LCM re-noises as it was trained.
+        assert_eq!(sent["sample_params"]["sample_method"], "lcm");
         assert_eq!(sent["sample_params"]["flow_shift"], 5.0);
         assert_eq!(sent["lora"][0]["path"], crate::profile::WAN_SPEED_LORA);
         assert_eq!(sent["vae_tiling_params"]["temporal_tiling"], true);
