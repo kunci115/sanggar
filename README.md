@@ -84,11 +84,12 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 | Settings travel | each PNG carries the settings that made it |
 | Product ad | 15 s vertical video from your own product photos, with text, music and optional voice-over |
 | Anime look | redraw a picture as anime, then set it in motion |
+| Story video | up to 15 scenes, one line each, become a narrated anime or realistic film |
 | Download | video as 720p or 1080p (enlarged) MP4, optionally smoothed to 48 fps |
 | Local API and MCP | script it, or let an assistant drive it |
 | Model downloads | on first use, resumable, checked against SHA-256 |
 
-Lip sync, free-form multi-shot films and user accounts are **not** there.
+Lip sync, free editing of a timeline and user accounts are **not** there.
 
 ## Requirements
 
@@ -162,6 +163,25 @@ program, then at `<home>/engine/sd-server`. `SANGGAR_HOME` replaces the default 
 The first screen asks what you want to make. Each tool leads you one step at a time:
 **Product ad**, **Anime look** (a picture redrawn as anime, then set in motion) and
 **Image & clip** (type a prompt). Prompts work best in English.
+
+### Story video
+
+Turns a list of scenes into a film like the [proof of concept](#proof-of-concept-a-27-s-motorcycle-vlog).
+Each line is one scene of about two seconds.
+
+1. **Story:** write up to 15 scenes and pick a look (anime film, TV anime, 90s anime or
+   realistic), upright or wide, 480p or 720p. *In every shot* keeps your subject the same; the
+   camera movement and a guard rail against stray people and vehicles are under
+   *Camera and guard rails*.
+2. **Pictures:** one picture first, to approve the style. The others start from it; say per
+   scene how far it may differ, and redraw any you dislike.
+3. **Motion:** say what moves in each scene. All clips are queued at once, so you can close the
+   page; the studio must stay running and the Mac awake.
+4. **Video:** write what the narrator says as each scene starts, pick a voice and an optional
+   beat, then join. Download at 720p or 1080p, optionally at 48 fps.
+
+On the M5 a scene takes about 3 minutes at 480p, and about 6 at 720p. Faces, hands and details
+can still change between scenes: only the starting picture is shared.
 
 ### Product ads
 
@@ -349,6 +369,7 @@ the queue with it.
 | Animate a picture | Wan 2.2 TI2V 5B | prompt rules, still-camera words |
 | Anime look | Z-Image Turbo, then Wan 2.2 | resizing the photo, choosing the prompt |
 | Product ad | Z-Image Turbo and Wan 2.2 for the **empty scene**; Apple Vision to cut out; VoxCPM2 to speak | placing the product, camera, captions, music, encoding |
+| Story video | Z-Image Turbo for the pictures, Wan 2.2 for the motion, VoxCPM2 to speak | prompts, guard rails, queueing, cross-fades, sound |
 | MP4 download | none | ffmpeg |
 
 ### The life of a job
@@ -411,6 +432,21 @@ added afterwards with a calm, still-camera prompt.
 
 It works on **pictures**. Turning an existing video into anime is only an experiment so far
 (see the [checkpoint](checkpoints/2026-12-08-guided-studio.md)).
+
+### Story video
+
+```mermaid
+flowchart LR
+    W[Scenes as text] --> A[First picture]
+    A -->|image to image| S[One picture per scene]
+    S -->|you approve| C[One 2 s clip per scene]
+    C --> J[ffmpeg: cross-fade and join]
+    N[Narration lines] --> V[VoxCPM2: one voice, placed by scene] --> J
+```
+
+The project is a file, `stories/<id>/story.json`, holding the words and the job numbers.
+Pictures and clips are ordinary jobs in the queue. A change makes only what it touches again:
+new words redraw that scene, a new movement remakes its clip, and a new look redraws all.
 
 ### Image & clip
 

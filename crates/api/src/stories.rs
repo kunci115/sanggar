@@ -364,6 +364,7 @@ fn clips(studio: &Studio, id: u32, redo: Option<usize>) -> Result<Outgoing, Erro
             &scene.text,
             &scene.moves,
             &story.camera,
+            story.alone,
         ));
         let init = Init {
             image: picture.display().to_string(),

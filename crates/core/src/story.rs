@@ -102,7 +102,7 @@ pub fn picture_prompt(name: &str, always: &str, seen: &str, alone: bool) -> Stri
 ///
 /// # Complexity
 /// O(n) in the length of the texts.
-pub fn motion_prompt(name: &str, seen: &str, moves: &str, camera: &str) -> String {
+pub fn motion_prompt(name: &str, seen: &str, moves: &str, camera: &str, _alone: bool) -> String {
     let tidy = |text: &str| text.trim().trim_end_matches('.').to_owned();
     let moves = match tidy(moves) {
         given if given.is_empty() => "The scene comes alive with gentle movement".to_owned(),
@@ -162,19 +162,31 @@ mod tests {
     }
 
     #[test]
+    fn nothing_drives_into_a_shot_that_has_no_vehicle() {
+        let empty = motion_prompt("film", "a coffee stall", "pulling over", "", true);
+        assert!(
+            empty.contains("No other vehicles or people appear."),
+            "{empty}"
+        );
+        let busy = motion_prompt("film", "a bus ahead", "", "", true);
+        assert!(!busy.contains("appear"), "{busy}");
+    }
+
+    #[test]
     fn movement_is_what_was_said_or_else_gentle() {
         let said = motion_prompt(
             "film",
             "a bridge",
             "riding under it.",
             "The camera rides on",
+            false,
         );
         assert!(
             said.starts_with("a bridge. riding under it. The camera rides on."),
             "{said}"
         );
         assert!(said.contains("Anime film shot"), "{said}");
-        let quiet = motion_prompt("real", "a bridge", " ", "");
+        let quiet = motion_prompt("real", "a bridge", " ", "", false);
         assert!(quiet.contains("gentle"), "{quiet}");
         assert!(!quiet.contains("Anime"), "{quiet}");
     }
