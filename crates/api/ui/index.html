@@ -44,6 +44,11 @@ input[type=checkbox],input[type=range]{accent-color:var(--accent);padding:0;bord
 .tool img{display:block;width:100%;height:180px;object-fit:cover}
 .tool .txt{padding:16px;display:grid;gap:6px}
 .tool b{font-size:20px;letter-spacing:-.01em}
+.tool em{font-style:normal;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.looks{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:12px}
+.looks button{flex:none;width:72px;aspect-ratio:9/16;padding:0;border:3px solid transparent;border-radius:8px;overflow:hidden;background:var(--soft);cursor:pointer}
+.looks button[aria-pressed="true"]{border-color:var(--ink)}
+.looks img{width:100%;height:100%;object-fit:cover;display:block}
 .work{margin-top:48px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px}
 .work-card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
@@ -151,19 +156,23 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <div class="tools">
     <button type="button" class="tool" data-open="ad">
       <img src="/art/ad.jpg" alt="A green bicycle against a yellow wall" width="640" height="368">
-      <span class="txt"><b>Product ad</b><span>Photos of your product become a 15-second video ad. The product is never redrawn.</span><span class="meta">3 photos · about 10 minutes</span></span>
+      <span class="txt"><em>Sell</em><b>Product ad</b><span>Photos of your product become a 15-second video ad. The product is never redrawn.</span><span class="meta">3 photos · about 10 minutes</span></span>
     </button>
     <button type="button" class="tool" data-open="anime">
       <img src="/art/anime.jpg" alt="A city street, half photo and half anime" width="640" height="368">
-      <span class="txt"><b>Anime look</b><span>Turn a picture into anime art, then make it move.</span><span class="meta">1 picture · about 7 minutes</span></span>
+      <span class="txt"><em>Restyle</em><b>Anime look</b><span>Turn a picture into anime art, then make it move.</span><span class="meta">1 picture · about 7 minutes</span></span>
     </button>
     <button type="button" class="tool" data-open="story">
       <img src="/art/story.jpg" alt="An anime city road seen from a motorcycle" width="640" height="368">
-      <span class="txt"><b>Story video</b><span>Write the scenes, one line each, and get a film with a narrator. Anime or realistic.</span><span class="meta">Up to 15 scenes · about 3 minutes each</span></span>
+      <span class="txt"><em>Tell a story</em><b>Story video</b><span>Write the scenes, one line each, and get a film with a narrator. Anime or realistic.</span><span class="meta">Up to 15 scenes · about 3 minutes each</span></span>
+    </button>
+    <button type="button" class="tool" data-open="explain">
+      <img src="/art/explain.jpg" alt="A cartoon figure carrying three labelled boxes on its head" width="640" height="368">
+      <span class="txt"><em>Explain</em><b>Explainer</b><span>Write a few lines in any language and get an animated short with captions and a voice.</span><span class="meta">2 to 8 lines · a few minutes</span></span>
     </button>
     <button type="button" class="tool" data-open="studio">
       <img src="/art/clip.jpg" alt="A boat on a calm lake" width="640" height="368">
-      <span class="txt"><b>Image &amp; clip</b><span>Type what you want, for one picture or a short clip.</span><span class="meta">1 sentence · 2 to 5 minutes</span></span>
+      <span class="txt"><em>Single pieces</em><b>Image &amp; clip</b><span>Type what you want, for one picture or a short clip.</span><span class="meta">1 sentence · 2 to 5 minutes</span></span>
     </button>
   </div>
   <div class="work" id="work" hidden>
@@ -369,6 +378,53 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
         <a class="btn" id="film1080" download="story-1080p.mp4" hidden>MP4 1080p (enlarged)</a>
       </div>
       <p><label><input type="checkbox" id="filmSmooth"> Smoother motion (48 fps) in the download</label></p>
+    </div>
+  </div>
+</section>
+
+<section data-screen="explain1" hidden>
+  <h2>What do you want to explain?</h2>
+  <p class="lead">One line is one beat of the video. Write in any language.</p>
+  <div class="story-form">
+    <p class="field"><label for="explainName">Name</label><input id="explainName" maxlength="60" placeholder="Keeping up"></p>
+    <div class="pick">
+      <div><b>Template</b><div class="chips" role="group" aria-label="Template">
+        <button type="button" class="chip" data-template="weight">The weight · 6 lines</button>
+        <button type="button" class="chip" data-template="number">Big number · 2 to 8 lines</button>
+      </div></div>
+      <div><b>Example in</b><div class="chips" role="group" aria-label="Language of the example">
+        <button type="button" class="chip" data-language="id">Bahasa Indonesia</button>
+        <button type="button" class="chip" data-language="en">English</button>
+        <button type="button" class="chip" data-language="other">Other, start empty</button>
+      </div></div>
+    </div>
+    <div id="explainLines"></div>
+    <p id="moreLines"><button type="button" class="link" id="addLine">Add a line</button></p>
+    <div class="pick" id="explainLabels"></div>
+  </div>
+</section>
+
+<section data-screen="explain2" hidden>
+  <div class="two">
+    <div>
+      <div class="phone"><video id="explainFilm" controls playsinline hidden></video><img id="explainStill" alt="How the video looks at the chosen line"></div>
+    </div>
+    <div>
+      <h2>Sound and video</h2>
+      <p class="lead">Tap a picture to see that line. Captions follow the voice.</p>
+      <div class="looks" id="explainLooks"></div>
+      <div class="row">
+        <label><input type="checkbox" id="explainVoice"> Read the lines aloud</label>
+        <label>Voice <select id="explainTone"><option value="friendly">Friendly</option><option value="energetic">Energetic</option><option value="serious">Serious</option></select></label>
+        <label><input type="checkbox" id="explainMusic"> Beat underneath</label>
+        <label><input type="checkbox" id="explainHd"> 1080p</label>
+      </div>
+      <p class="note" id="explainState" role="status"></p>
+      <progress id="explainProgress" max="1" value="0" hidden></progress>
+      <div class="row">
+        <button type="button" class="btn primary" id="explainMake">Make the video</button>
+        <a class="btn" id="explainDownload" download="explainer.mp4" hidden>Download MP4</a>
+      </div>
     </div>
   </div>
 </section>
@@ -788,6 +844,7 @@ const FLOWS = {
   ad: ["Photos", "Scene", "Words", "Video"],
   anime: ["Picture", "Style", "Result"],
   story: ["Story", "Pictures", "Motion", "Video"],
+  explain: ["Words", "Video"],
 };
 const flowOf = (name) => name.replace(/\d$/, "");
 const stepOf = (name) => Number(name.slice(flowOf(name).length)) || 0;
@@ -811,12 +868,13 @@ function show(name, stay) {
   }
   footer();
   // Where we are survives a reload.
-  sessionStorage.setItem("where", JSON.stringify({ screen: name, adId, storyId: story.id, anime: anime.saved() }));
+  sessionStorage.setItem("where", JSON.stringify({ screen: name, adId, storyId: story.id, explainId: explain.id, anime: anime.saved() }));
   if (!stay) scrollTo(0, 0);
 }
 
 function reachable(flow, step) {
   if (flow === "story") return story.reachable(step);
+  if (flow === "explain") return step === 1 || explain.ready();
   if (flow === "anime") return step === 1 || (step === 2 && anime.ready()) || (step === 3 && !!anime.job);
   if (step === 1) return true;
   if (!ad || !ad.photos.length || ad.photos.some((p) => !p.checked)) return false;
@@ -829,6 +887,7 @@ async function go(name) {
     else if (name === "studio") show(name);
     else if (name.startsWith("anime")) await anime.go(name);
     else if (name.startsWith("story")) await story.go(stepOf(name));
+    else if (name.startsWith("explain")) await explain.go(stepOf(name));
     else await adStep(stepOf(name));
   } catch (error) {
     tell(error);
@@ -846,7 +905,7 @@ function footer() {
     next.disabled = !!why;
     say(why || "");
   };
-  bar.hidden = ["home", "studio", "ad4", "anime1", "anime3", "story4"].includes(screen);
+  bar.hidden = ["home", "studio", "ad4", "anime1", "anime3", "story4", "explain2"].includes(screen);
   if (bar.hidden) return;
   $("back").onclick = () => go(stepOf(screen) > 1 ? flowOf(screen) + (stepOf(screen) - 1) : "home");
   if (screen === "ad1") {
@@ -863,6 +922,8 @@ function footer() {
     anime.footer(act);
   } else if (screen.startsWith("story")) {
     story.footer(act);
+  } else if (screen.startsWith("explain")) {
+    explain.footer(act);
   }
 }
 
@@ -874,6 +935,9 @@ document.querySelectorAll("[data-open]").forEach((node) => {
       adId = null;
       ad = null;
       go("ad1");
+    } else if (node.dataset.open === "explain") {
+      explain.reset();
+      go("explain1");
     } else if (node.dataset.open === "story") {
       story.reset();
       go("story1");
@@ -891,9 +955,10 @@ document.querySelectorAll("[data-step]").forEach((node) => (node.onclick = () =>
 
 async function home() {
   show("home");
-  const [{ ads }, { stories }] = await Promise.all([api("GET", "/api/ads"), api("GET", "/api/stories")]);
+  const [{ ads }, { stories }, { explainers }] = await Promise.all(
+    [api("GET", "/api/ads"), api("GET", "/api/stories"), api("GET", "/api/explainers")]);
   if (screen !== "home") return;
-  const cards = stories.slice(0, 12).map(story.card);
+  const cards = [...explainers.slice(0, 12).map(explain.card), ...stories.slice(0, 12).map(story.card)];
   for (const { id, name, step, photo, working, video } of ads.slice(0, 24)) {
     const card = element("div", undefined, "work-card");
     const art = element("div", undefined, "art");
@@ -2053,12 +2118,273 @@ $("join").onclick = () => {
   story.ask("render");
 };
 
+// ---------- explainer ----------
+
+// What each line of a template is for, and its labels.
+const TEMPLATES = {
+  weight: {
+    lines: ["The question that stops the thumb", "Three things, in one line", "It gets heavy", "Let it go", "The lesson", "A question to answer in the comments"],
+    labels: ["First thing", "Second thing", "Third thing", "Under you", "Under the other one"],
+  },
+  number: { lines: [], labels: ["The number, e.g. 70%"] },
+};
+const SAMPLES = {
+  weight: {
+    id: [["Beli karena temanmu punya?", "HP baru. Tas bermerek. Mobil baru.", "Lama-lama, kamu yang keberatan.", "Lepaskan.", "Hidup mereka bukan targetmu. Jalani jalanmu sendiri.", "Kamu pernah beli apa, cuma biar nggak kalah?"], ["HP BARU", "TAS BERMEREK", "MOBIL BARU", "KAMU", "TEMANMU"]],
+    en: [["Buying it because your friend has one?", "A new phone. A designer bag. A new car.", "Soon, you are the one carrying the weight.", "Let it go.", "Their life is not your goal. Run your own race.", "What did you buy, just to keep up?"], ["NEW PHONE", "DESIGNER BAG", "NEW CAR", "YOU", "THEM"]],
+  },
+  number: {
+    id: [["Tabunganmu sudah tujuh puluh persen.", "Tinggal tiga bulan lagi.", "Jangan berhenti sekarang."], ["70%"]],
+    en: [["You have saved seventy percent.", "Only three months to go.", "Do not stop now."], ["70%"]],
+  },
+};
+
+const explain = {
+  id: null,
+  data: null,
+  has: { video: false, render: null, tools: {} },
+  shown: 0,
+  version: 0,
+  watching: false,
+  reset() {
+    Object.assign(this, { id: null, shown: 0, has: { video: false, render: null, tools: {} } });
+    this.data = { name: "", template: "weight", language: "id", lines: [], labels: [], voice: true, tone: "friendly", music: false, hd: false };
+    this.fill();
+  },
+  // The example of the chosen language and template; "other" starts empty.
+  fill() {
+    const d = this.data;
+    const sample = SAMPLES[d.template][d.language];
+    const empty = (count) => Array(count).fill("");
+    d.lines = sample ? [...sample[0]] : empty(d.template === "weight" ? 6 : 2);
+    d.labels = sample ? [...sample[1]] : empty(TEMPLATES[d.template].labels.length);
+  },
+  // Whether the words on screen are still an untouched example, safe to replace.
+  untouched() {
+    const d = this.data;
+    const now = JSON.stringify([d.lines, d.labels]);
+    return [...d.lines, ...d.labels].every((text) => !text) ||
+      Object.values(SAMPLES).some((by) => Object.values(by).some((sample) => JSON.stringify(sample) === now));
+  },
+  ready() {
+    const d = this.data;
+    if (!d) return false;
+    const filled = (text) => !!text.trim();
+    return d.lines.length >= (d.template === "weight" ? 6 : 2) && d.lines.every(filled) && d.labels.every(filled);
+  },
+
+  took(found) {
+    this.id = found.id;
+    this.data = found.explainer;
+    this.has = found;
+  },
+  async load() { this.took(await api("GET", `/api/explainers/${this.id}`)); },
+  queue: Promise.resolve(),
+  send(method, path, body) {
+    this.queue = this.queue.catch(() => {}).then(() => api(method, path, body));
+    return this.queue;
+  },
+  async keep() {
+    const d = this.data;
+    if (!d.name.trim()) d.name = (d.lines[0] || "Explainer").slice(0, 60);
+    if (!this.id) this.id = (await this.send("POST", "/api/explainers", { name: d.name })).id;
+    this.took(await this.send("PUT", `/api/explainers/${this.id}`, d));
+    this.version++;
+  },
+
+  async go(step) {
+    if (!this.data) this.reset();
+    if (this.id && !this.has.id) await this.load();
+    if (step === 2 && !this.ready()) step = 1;
+    if (step === 2) {
+      await this.keep();
+      this.shown = Math.min(this.shown, this.data.lines.length - 1);
+    }
+    show("explain" + step);
+    this.paint();
+    if (step === 2 && !this.has.tools.ffmpeg) tell(new Error("ffmpeg is not installed (brew install ffmpeg)"));
+  },
+  paint() {
+    if (screen === "explain1") this.form();
+    if (screen === "explain2") this.film();
+    show(screen, true);
+    this.watch();
+  },
+
+  form() {
+    const d = this.data;
+    const shape = TEMPLATES[d.template];
+    $("explainName").value = d.name;
+    for (const key of ["template", "language"]) {
+      document.querySelectorAll(`[data-${key}]`).forEach((node) =>
+        node.setAttribute("aria-pressed", String(node.dataset[key] === d[key])));
+    }
+    const field = (label, value, max, write) => {
+      const row = element("p", undefined, "field");
+      const name = element("label", label);
+      const input = element("input");
+      input.value = value;
+      input.maxLength = max;
+      input.dir = "auto";
+      input.setAttribute("aria-label", label);
+      input.oninput = () => { write(input.value); footer(); };
+      row.append(name, input);
+      return row;
+    };
+    $("explainLines").replaceChildren(...d.lines.map((line, n) =>
+      field(`${n + 1}. ${shape.lines[n] || "Next line"}`, line, 120, (value) => (d.lines[n] = value))));
+    $("explainLabels").replaceChildren(...shape.labels.map((label, n) =>
+      field(label, d.labels[n] || "", 24, (value) => (d.labels[n] = value))));
+    $("moreLines").hidden = d.template !== "number" || d.lines.length >= 8;
+  },
+
+  still(line) {
+    return `/api/explainers/${this.id}/preview?line=${line}&${secret()}&v=${this.version}`;
+  },
+  film() {
+    const d = this.data;
+    const mark = JSON.stringify([this.id, this.version]);
+    if ($("explainLooks").dataset.mark !== mark) {
+      $("explainLooks").dataset.mark = mark;
+      $("explainLooks").replaceChildren(...d.lines.map((line, n) => {
+        const node = button("", "", () => { this.shown = n; this.film(); });
+        node.setAttribute("aria-label", `Line ${n + 1}: ${line}`);
+        const image = element("img");
+        image.src = this.still(n);
+        image.alt = "";
+        image.loading = "lazy";
+        node.append(image);
+        return node;
+      }));
+    }
+    [...$("explainLooks").children].forEach((node, n) => node.setAttribute("aria-pressed", String(n === this.shown)));
+    $("explainVoice").checked = d.voice;
+    $("explainTone").value = d.tone || "friendly";
+    $("explainTone").disabled = !d.voice;
+    $("explainMusic").checked = d.music;
+    $("explainHd").checked = d.hd;
+    const render = this.has.render;
+    const working = render?.state === "working";
+    $("explainMake").disabled = working;
+    $("explainMake").textContent = working ? "Making it…" : this.has.video ? "Make the video again" : "Make the video";
+    $("explainState").textContent = render?.state === "failed" ? "That did not work: " + render.error
+      : d.voice && !this.has.tools.voice ? "The voice is not installed (run scripts/tts.sh). Untick it to make a silent video with captions."
+      : working && render.done ? `Drawing ${render.done} of ${render.total} frames.`
+      : working ? "Recording the voice first. This is the slow part." : "";
+    $("explainProgress").hidden = !working || !render.done;
+    if (working) Object.assign($("explainProgress"), { max: render.total, value: render.done });
+    const video = this.has.video && !working;
+    $("explainFilm").hidden = !video;
+    $("explainStill").hidden = video;
+    $("explainStill").src = this.still(this.shown);
+    const source = `/api/explainers/${this.id}/video?${secret()}`;
+    if (video && !$("explainFilm").src) $("explainFilm").src = `${source}&v=${Date.now()}`;
+    if (!video) $("explainFilm").removeAttribute("src");
+    $("explainDownload").hidden = !video;
+    $("explainDownload").href = source;
+  },
+  // A tapped line shows its picture again in place of a finished video.
+  async watch() {
+    if (this.watching || screen !== "explain2") return;
+    this.watching = true;
+    try {
+      while (screen === "explain2" && this.has.render?.state === "working") {
+        await pause(1000);
+        await this.load();
+        if (screen === "explain2") this.film();
+      }
+    } catch (error) {
+      tell(error);
+    }
+    this.watching = false;
+  },
+  async choose(change) {
+    Object.assign(this.data, change);
+    try {
+      tell();
+      await this.keep();
+    } catch (error) {
+      tell(error);
+    }
+    this.film();
+  },
+  async make() {
+    try {
+      tell();
+      $("explainFilm").removeAttribute("src");
+      await this.keep();
+      await this.send("POST", `/api/explainers/${this.id}/render`, {});
+      await this.load();
+    } catch (error) {
+      tell(error);
+    }
+    this.paint();
+  },
+
+  footer(act) {
+    act("Next: look and sound", () => this.go(2).catch(tell), this.ready() ? "" : "Fill in every line and label.");
+  },
+
+  card({ id, name, video }) {
+    const card = element("div", undefined, "work-card");
+    const art = element("div", undefined, "art");
+    const image = element("img");
+    image.src = `/api/explainers/${id}/preview?line=1&${secret()}`;
+    image.alt = "";
+    image.loading = "lazy";
+    art.append(image);
+    const text = element("div", undefined, "txt");
+    text.append(element("b", name), element("span", `Explainer · ${video ? "Ready" : "Draft"}`, "meta"),
+      button(video ? "Watch" : "Continue", "btn", () => {
+        explain.reset();
+        explain.id = id;
+        go(video ? "explain2" : "explain1");
+      }));
+    card.append(art, text);
+    return card;
+  },
+};
+explain.reset();
+
+$("explainName").oninput = () => (explain.data.name = $("explainName").value);
+for (const key of ["template", "language"]) {
+  document.querySelectorAll(`[data-${key}]`).forEach((node) => {
+    node.onclick = () => {
+      // Words the person wrote are never thrown away for an example.
+      const replace = explain.untouched();
+      if (key === "template" && explain.data.template !== node.dataset[key] && !replace) {
+        tell(new Error("Clear the lines first, so your own words are not lost."));
+        return;
+      }
+      tell();
+      explain.data[key] = node.dataset[key];
+      if (replace) explain.fill();
+      explain.form();
+      footer();
+    };
+  });
+}
+$("addLine").onclick = () => {
+  explain.data.lines.push("");
+  explain.form();
+  footer();
+};
+$("explainVoice").onchange = () => explain.choose({ voice: $("explainVoice").checked });
+$("explainTone").onchange = () => explain.choose({ tone: $("explainTone").value });
+$("explainMusic").onchange = () => explain.choose({ music: $("explainMusic").checked });
+$("explainHd").onchange = () => explain.choose({ hd: $("explainHd").checked });
+$("explainMake").onclick = () => explain.make();
+$("explainLooks").onclick = () => $("explainFilm").pause();
+
 // ---------- start ----------
 
 const where = JSON.parse(sessionStorage.getItem("where") || "null");
 if (where?.anime && where.screen === "anime3") {
   Object.assign(anime, where.anime);
   go("anime3");
+} else if (where?.explainId && where.screen.startsWith("explain")) {
+  explain.id = where.explainId;
+  go(where.screen);
 } else if (where?.storyId && where.screen.startsWith("story")) {
   story.id = where.storyId;
   go(where.screen);

@@ -67,6 +67,7 @@ fn art(path: &str) -> Option<&'static [u8]> {
         "/art/anime.jpg" => Some(include_bytes!("../ui/art/anime.jpg")),
         "/art/clip.jpg" => Some(include_bytes!("../ui/art/clip.jpg")),
         "/art/story.jpg" => Some(include_bytes!("../ui/art/story.jpg")),
+        "/art/explain.jpg" => Some(include_bytes!("../ui/art/explain.jpg")),
         _ => None,
     }
 }

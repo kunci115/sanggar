@@ -1,21 +1,119 @@
 //! Routes of explainer videos.
 
+use sanggar_app::ads::Error;
+use sanggar_app::explainers::Explainer;
 use sanggar_app::studio::Studio;
+use serde_json::{Value, json};
 
-use crate::routes::{Outgoing, refusal};
+use crate::ads::{progress, told};
+use crate::routes::{Outgoing, parameter, refusal, reply, sent};
 
 /// Answers a request under `/api/explainers`.
 ///
 /// # Complexity
 /// O(n s) to list n projects of size s; a preview is O(p) pixels.
-pub fn route(
-    _studio: &Studio,
-    _method: &str,
-    _rest: &[&str],
-    _query: &str,
-    _body: &[u8],
-) -> Outgoing {
-    refusal(404, "no such route")
+pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[u8]) -> Outgoing {
+    let outcome = match (method, rest) {
+        ("GET", []) => list(studio),
+        ("POST", []) => create(studio, body),
+        (_, [id, rest @ ..]) => match id.parse() {
+            Ok(id) => one(studio, method, id, rest, query, body),
+            Err(_) => Err(Error::Missing),
+        },
+        _ => return refusal(404, "no such route"),
+    };
+    outcome.unwrap_or_else(|error| told(error, "another film is being made"))
+}
+
+/// Answers a request about one explainer.
+///
+/// # Complexity
+/// O(s) in its size; a preview is O(p) pixels.
+fn one(
+    studio: &Studio,
+    method: &str,
+    id: u32,
+    rest: &[&str],
+    query: &str,
+    body: &[u8],
+) -> Result<Outgoing, Error> {
+    let explainers = studio.explainers();
+    match (method, rest) {
+        ("GET", []) => describe(studio, id),
+        ("PUT", []) => {
+            let asked: Explainer = serde_json::from_slice(body)
+                .map_err(|e| Error::Invalid(format!("not an explainer: {e}")))?;
+            explainers.save(id, &asked)?;
+            describe(studio, id)
+        }
+        ("GET", ["preview"]) => {
+            let line = parameter(query, "line").and_then(|v| v.parse().ok());
+            Ok(Outgoing {
+                status: 200,
+                content_type: "image/png",
+                body: explainers.preview(id, line.unwrap_or(0))?,
+                file: None,
+            })
+        }
+        ("POST", ["render"]) => {
+            explainers.render(id)?;
+            Ok(reply(202, &json!({})))
+        }
+        ("GET", ["video"]) => Ok(sent(
+            "video/mp4",
+            explainers.video(id).ok_or(Error::Missing)?,
+        )),
+        _ => Ok(refusal(404, "no such route")),
+    }
+}
+
+/// Every explainer with whether its film exists.
+///
+/// # Complexity
+/// O(n s) for n projects of size s.
+fn list(studio: &Studio) -> Result<Outgoing, Error> {
+    let explainers = studio.explainers();
+    let found: Vec<Value> = explainers
+        .list()?
+        .into_iter()
+        .map(
+            |(id, name)| json!({ "id": id, "name": name, "video": explainers.video(id).is_some() }),
+        )
+        .collect();
+    Ok(reply(200, &json!({ "explainers": found })))
+}
+
+/// A new explainer.
+///
+/// # Complexity
+/// O(n) projects.
+fn create(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
+    let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let name = asked
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Invalid("`name` must be a string".to_owned()))?;
+    let id = studio.explainers().create(name)?;
+    Ok(reply(201, &json!({ "id": id })))
+}
+
+/// A project, how its film stands and what this machine can do.
+///
+/// # Complexity
+/// O(s) in its size.
+fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
+    let explainers = studio.explainers();
+    let tools = studio.tools();
+    Ok(reply(
+        200,
+        &json!({
+            "id": id,
+            "explainer": explainers.get(id)?,
+            "render": progress(explainers.rendering(id)),
+            "video": explainers.video(id).is_some(),
+            "tools": { "voice": tools.voice.is_some(), "ffmpeg": tools.ffmpeg.is_some() },
+        }),
+    ))
 }
 
 #[cfg(test)]

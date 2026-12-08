@@ -18,6 +18,7 @@ use sanggar_models::manifest::Manifest;
 use sanggar_store::queue::{Job, SqliteQueue};
 
 use crate::ads::Ads;
+use crate::explainers::Explainers;
 use crate::layout::Layout;
 use crate::stories::Stories;
 use crate::tools::{SystemTools, Tools};
@@ -76,6 +77,7 @@ pub struct Studio {
     exporting: Mutex<()>,
     ads: Ads,
     stories: Stories,
+    explainers: Explainers,
     tools: SystemTools,
     layout: Layout,
     queue: Mutex<SqliteQueue>,
@@ -162,10 +164,16 @@ impl Studio {
             OUTPUT,
         );
         let stories = Stories::new(&layout.root().join("stories"), Arc::new(tools.clone()));
+        let explainers = Explainers::new(
+            &layout.root().join("explainers"),
+            Arc::new(tools.clone()),
+            (720, 1280),
+        );
         Ok(Self {
             exporting: Mutex::new(()),
             ads,
             stories,
+            explainers,
             tools,
             layout,
             queue: Mutex::new(queue),
@@ -221,6 +229,14 @@ impl Studio {
         &self.stories
     }
 
+    /// The explainer videos.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn explainers(&self) -> &Explainers {
+        &self.explainers
+    }
+
     /// The outside programs ads need, as found on this machine.
     ///
     /// # Complexity
@@ -229,12 +245,14 @@ impl Studio {
         &self.tools
     }
 
-    /// Replaces where ads and films get their programs and how large ads are drawn, for tests.
+    /// Replaces where ads and films get their programs and how large they are drawn, for tests.
     ///
     /// # Complexity
     /// O(1).
     pub fn use_ads(&mut self, tools: Arc<dyn Tools>, master: (u32, u32), output: (u32, u32)) {
         self.stories = Stories::new(&self.layout.root().join("stories"), tools.clone());
+        let drawn = self.layout.root().join("explainers");
+        self.explainers = Explainers::new(&drawn, tools.clone(), output);
         self.ads = Ads::new(&self.layout.root().join("ads"), tools, master, output);
     }
 
