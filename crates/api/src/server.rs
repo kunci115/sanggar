@@ -1,7 +1,7 @@
 //! The socket in front of [`handle`](crate::routes::handle), and the client behind MCP.
 
 use std::fs::File;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -51,7 +51,12 @@ pub fn listen(studio: Arc<Studio>, port: u16, access: &Path) -> Result<Listening
         let (server, guard, studio) = (server.clone(), guard.clone(), studio.clone());
         std::thread::spawn(move || {
             for request in server.incoming_requests() {
-                answer(&studio, &guard, request);
+                if slow(request.url()) {
+                    let (studio, guard) = (studio.clone(), guard.clone());
+                    std::thread::spawn(move || answer(&studio, &guard, request));
+                } else {
+                    answer(&studio, &guard, request);
+                }
             }
         });
     }
@@ -70,6 +75,7 @@ fn answer(studio: &Studio, guard: &Guard, mut request: Request) {
             .find(|h| h.field.equiv(name))
             .map_or_else(String::new, |h| h.value.as_str().to_owned())
     };
+    let range = header("Range");
     let mut incoming = Incoming {
         method: request.method().as_str().to_owned(),
         url: request.url().to_owned(),
@@ -91,7 +97,20 @@ fn answer(studio: &Studio, guard: &Guard, mut request: Request) {
     } else {
         handle(studio, guard, &incoming)
     };
-    let mut response = Response::from_data(outgoing.body).with_status_code(outgoing.status);
+    let sent = outgoing.file.as_deref().map(|path| from_file(path, &range));
+    let mut response = match sent {
+        Some(Ok(response)) => response,
+        found => {
+            // A file that vanished is reported as missing.
+            let (status, body) = match found {
+                Some(_) => (404, br#"{"error":"not found"}"#.to_vec()),
+                None => (outgoing.status, outgoing.body),
+            };
+            let size = body.len();
+            let reader: Box<dyn Read + Send> = Box::new(std::io::Cursor::new(body));
+            Response::new(status.into(), Vec::new(), reader, Some(size), None)
+        }
+    };
     let headers = [
         ("Content-Type", outgoing.content_type),
         ("X-Content-Type-Options", "nosniff"),
@@ -111,7 +130,6 @@ fn answer(studio: &Studio, guard: &Guard, mut request: Request) {
 }
 
 /// The part of a file that a `Range` header asks for.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Span {
     /// All of it: nothing, or nothing understood, was asked.
@@ -131,18 +149,76 @@ enum Span {
 ///
 /// # Complexity
 /// O(n) in the length of the header.
-#[allow(dead_code)]
-fn span(_range: &str, _length: u64) -> Span {
-    Span::Whole
+fn span(range: &str, length: u64) -> Span {
+    let Some((first, last)) = range
+        .strip_prefix("bytes=")
+        .and_then(|ends| ends.split_once('-'))
+    else {
+        return Span::Whole;
+    };
+    let number = |text: &str| text.parse::<u64>().ok();
+    let (start, end) = match (number(first), number(last)) {
+        // The last so many bytes.
+        (None, Some(count)) if first.is_empty() => (length.saturating_sub(count), length),
+        (Some(start), None) if last.is_empty() => (start, length),
+        (Some(start), Some(end)) if start <= end => (start, end.saturating_add(1).min(length)),
+        _ => return Span::Whole,
+    };
+    if start >= length || start >= end {
+        return Span::Beyond;
+    }
+    Span::Part {
+        start,
+        length: end - start,
+    }
 }
 
 /// Whether answering may take so long that it must not occupy a serving thread.
 ///
 /// # Complexity
 /// O(n) in the length of the address.
-#[allow(dead_code)]
-fn slow(_url: &str) -> bool {
-    false
+fn slow(url: &str) -> bool {
+    let path = url.split_once('?').map_or(url, |(path, _)| path);
+    path.ends_with("/export")
+}
+
+/// A response that reads `path` as it is sent: all of it, or the part `range` asks for.
+///
+/// # Complexity
+/// O(b) in the bytes sent, in memory of fixed size.
+fn from_file(path: &Path, range: &str) -> std::io::Result<Response<Box<dyn Read + Send>>> {
+    let mut file = File::open(path)?;
+    let whole = file.metadata()?.len();
+    let (status, start, length, told) = match span(range, whole) {
+        Span::Whole => (200, 0, whole, None),
+        Span::Part { start, length } => {
+            let last = start + length - 1;
+            (
+                206,
+                start,
+                length,
+                Some(format!("bytes {start}-{last}/{whole}")),
+            )
+        }
+        Span::Beyond => (416, 0, 0, Some(format!("bytes */{whole}"))),
+    };
+    file.seek(SeekFrom::Start(start))?;
+    let mut headers = Vec::new();
+    for (name, value) in [
+        ("Accept-Ranges", Some("bytes".to_owned())),
+        ("Content-Range", told),
+    ] {
+        if let Some(header) = value.and_then(|v| Header::from_bytes(name, v).ok()) {
+            headers.push(header);
+        }
+    }
+    let size = usize::try_from(length).map_err(std::io::Error::other)?;
+    let reader: Box<dyn Read + Send> = Box::new(file.take(length));
+    // Chunked sending would hide the length, which a player needs to seek.
+    Ok(
+        Response::new(status.into(), headers, reader, Some(size), None)
+            .with_chunked_threshold(usize::MAX),
+    )
 }
 
 /// 32 random bytes as hexadecimal.

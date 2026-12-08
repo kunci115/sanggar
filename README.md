@@ -211,7 +211,8 @@ curl -s "http://127.0.0.1:$PORT/api/jobs" \
 | `POST /api/jobs` | queue a job |
 | `GET /api/jobs` | recent jobs |
 | `GET /api/jobs/{id}` | state and progress |
-| `GET /api/jobs/{id}/image` | the PNG or WebM |
+| `GET /api/jobs/{id}/image` | the PNG or WebM; byte ranges are honoured |
+| `GET /api/jobs/{id}/export?size=720` | the clip as MP4 (720 or 1080, `&smooth=1` for 48 fps) |
 | `POST /api/jobs/{id}/cancel` | cancel |
 | `POST /api/estimate` | how long a job would take |
 | `GET /api/loras` | LoRA files available |
@@ -389,7 +390,8 @@ them.
 
 ffmpeg scales the short side to 720 or 1080 with a light sharpening and, if asked, invents
 in-between frames from the motion for 48 fps. The result is kept, so the second download is
-instant. Scaling adds no real detail.
+instant; these copies are capped at 500 MB, oldest removed first. Your pictures and clips are
+never removed. Scaling adds no real detail.
 
 ## Development
 

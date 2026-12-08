@@ -125,6 +125,19 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
     }
 }
 
+/// A file as a response, read only when it is sent.
+///
+/// # Complexity
+/// O(1).
+pub(crate) fn sent(content_type: &'static str, path: std::path::PathBuf) -> Outgoing {
+    Outgoing {
+        status: 200,
+        content_type,
+        body: Vec::new(),
+        file: Some(path),
+    }
+}
+
 /// Calls that name a job.
 ///
 /// # Complexity
@@ -137,19 +150,10 @@ fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str], query: &str) -> 
             Err(error) => failure(&error),
         },
         ("GET", ["image"]) => match studio.image(id) {
-            Some(path) => match std::fs::read(&path) {
-                Ok(body) => Outgoing {
-                    status: 200,
-                    content_type: if path.extension().is_some_and(|e| e == "webm") {
-                        "video/webm"
-                    } else {
-                        "image/png"
-                    },
-                    body,
-                    file: None,
-                },
-                Err(_) => refusal(404, "no image"),
-            },
+            Some(path) => {
+                let webm = path.extension().is_some_and(|e| e == "webm");
+                sent(if webm { "video/webm" } else { "image/png" }, path)
+            }
             None => refusal(404, "no image"),
         },
         ("GET", ["export"]) => {
@@ -160,15 +164,7 @@ fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str], query: &str) -> 
                 size.unwrap_or(0),
                 parameter(query, "smooth") == Some("1"),
             ) {
-                Ok(path) => match std::fs::read(path) {
-                    Ok(body) => Outgoing {
-                        status: 200,
-                        content_type: "video/mp4",
-                        body,
-                        file: None,
-                    },
-                    Err(_) => refusal(404, "no video"),
-                },
+                Ok(path) => sent("video/mp4", path),
                 Err(error) => failure(&error),
             }
         }
@@ -604,7 +600,8 @@ mod tests {
             "",
         ));
         assert_eq!((image.status, image.content_type), (200, "image/png"));
-        assert!(image.body.starts_with(b"\x89PNG"));
+        let bytes = std::fs::read(image.file.unwrap()).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG"));
         let (status, _) = server.call("POST", &format!("/api/jobs/{id}/cancel"), "");
         assert_eq!(status, 409);
     }

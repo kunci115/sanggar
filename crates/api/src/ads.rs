@@ -9,7 +9,7 @@ use sanggar_app::studio::Studio;
 use sanggar_core::queue::JobId;
 use serde_json::{Value, json};
 
-use crate::routes::{Outgoing, parameter, refusal, reply};
+use crate::routes::{Outgoing, parameter, refusal, reply, sent};
 
 /// What a list shows about one project; `None` if it cannot be read.
 ///
@@ -105,11 +105,7 @@ fn one(
             Ok(file("image/png", ads.thumbnail(id, &scene)?))
         }
         ("POST", ["render"]) => render(studio, id, body),
-        ("GET", ["video"]) => {
-            let path = ads.video(id).ok_or(Error::Missing)?;
-            let bytes = std::fs::read(path).map_err(|e| Error::Storage(e.to_string()))?;
-            Ok(file("video/mp4", bytes))
-        }
+        ("GET", ["video"]) => Ok(sent("video/mp4", ads.video(id).ok_or(Error::Missing)?)),
         _ => Ok(refusal(404, "no such route")),
     }
 }
@@ -446,10 +442,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         let video = bench.raw("GET", "1/video", b"");
-        assert_eq!(
-            (video.status, video.content_type, video.body.as_slice()),
-            (200, "video/mp4", &b"mp4"[..])
-        );
+        assert_eq!((video.status, video.content_type), (200, "video/mp4"));
+        assert_eq!(std::fs::read(video.file.unwrap()).unwrap(), b"mp4");
     }
 
     #[test]

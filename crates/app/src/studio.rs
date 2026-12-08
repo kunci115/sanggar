@@ -71,6 +71,8 @@ impl From<Manifest> for Catalog {
 
 /// A running studio. Dropping it stops the engine and leaves unfinished work for next time.
 pub struct Studio {
+    /// Held while a download is encoded.
+    exporting: Mutex<()>,
     ads: Ads,
     tools: SystemTools,
     layout: Layout,
@@ -158,6 +160,7 @@ impl Studio {
             OUTPUT,
         );
         Ok(Self {
+            exporting: Mutex::new(()),
             ads,
             tools,
             layout,
@@ -280,7 +283,7 @@ impl Studio {
         let clip = self.job(id)?.is_some_and(|job| job.request.frames > 1);
         let source = self.image(id).filter(|_| clip).ok_or(Error::NotRunnable)?;
         crate::export::resized(
-            &std::sync::Mutex::new(()),
+            &self.exporting,
             self.ads.programs(),
             &source,
             &self.layout.root().join("exports"),

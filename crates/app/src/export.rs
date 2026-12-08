@@ -1,13 +1,16 @@
 //! Videos handed out at the size asked for.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use crate::studio::Error;
 use crate::tools::Tools;
 
 /// The sizes offered, named by the shorter side.
 pub const SIZES: [u32; 2] = [720, 1080];
+
+/// The most the kept copies may take: beyond it the oldest are removed.
+const KEPT: u64 = 500 * 1024 * 1024;
 
 /// `source` as an MP4 with the shorter side `short`, kept in `folder` as `name` for next time.
 ///
@@ -25,14 +28,18 @@ pub fn resized(
     if !SIZES.contains(&short) {
         return Err(Error::Invalid("the size must be 720 or 1080".to_owned()));
     }
-    let _ = gate;
     let kind = if smooth { "-smooth" } else { "" };
     let out = folder.join(format!("{name}-{short}{kind}.mp4"));
     if out.is_file() {
         return Ok(out);
     }
+    // One encoding at a time: each uses every core. Whoever waited may find it made.
+    let _turn = gate.lock().unwrap_or_else(PoisonError::into_inner);
+    if out.is_file() {
+        return Ok(out);
+    }
     std::fs::create_dir_all(folder).map_err(|e| Error::Storage(e.to_string()))?;
-    // Two requests may arrive together, so each writes its own file and then names it.
+    // Written aside and then named, so that a half-made file is never taken for a whole one.
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
@@ -45,7 +52,10 @@ pub fn resized(
         // What is left of a failed attempt is of no use; it may not even exist.
         let _ = std::fs::remove_file(&part);
     }
-    made.map(|()| out)
+    made.map(|()| {
+        trim(folder, KEPT, &out);
+        out
+    })
 }
 
 /// Removes the oldest files of `folder` until what is left fits in `limit` bytes, sparing
@@ -53,7 +63,28 @@ pub fn resized(
 ///
 /// # Complexity
 /// O(f log f) for f files.
-pub fn trim(_folder: &Path, _limit: u64, _keep: &Path) {}
+pub fn trim(folder: &Path, limit: u64, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    let mut files: Vec<_> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let about = entry.metadata().ok().filter(std::fs::Metadata::is_file)?;
+            Some((about.modified().ok()?, about.len(), entry.path()))
+        })
+        .collect();
+    // Newest first: everything past the limit is the oldest.
+    files.sort_by_key(|file| std::cmp::Reverse(file.0));
+    let mut total = std::fs::metadata(keep).map_or(0, |about| about.len());
+    for (_, size, path) in files.into_iter().filter(|(_, _, path)| path != keep) {
+        total = total.saturating_add(size);
+        if total > limit {
+            // Another may have removed it already.
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
