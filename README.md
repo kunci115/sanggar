@@ -5,6 +5,11 @@ Prompts, pictures and results stay on your machine. No account, no cloud, no per
 
 *Sanggar* is Indonesian for a studio or workshop where art is made.
 
+> [!IMPORTANT]
+> **macOS on Apple silicon only, for now.** Windows does not compile and Linux has never been
+> built. Product cut-out uses Apple's Vision framework and the voice-over uses MLX, both
+> Apple-only. Porting help is welcome: see [what a port needs](docs/HARDWARE.md#what-a-port-needs).
+
 > **Status: early (0.1).** It works on an Apple M5 with 16 GB. It has not been tried on another
 > machine or on a clean macOS account, and video is draft quality.
 
