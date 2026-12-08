@@ -1,6 +1,8 @@
 //! The programs an ad needs beside the engine: a cutter for photos and `ffmpeg` for video.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 
 use sanggar_ad::raster::Picture;
 
@@ -48,8 +50,18 @@ pub trait Tools: Send + Sync {
 /// # Complexity
 /// O(1).
 pub fn encode_args(size: (u32, u32), fps: u32, sound: &Path, out: &Path) -> Vec<String> {
-    let _ = (size, fps, sound, out);
-    Vec::new()
+    let line = format!(
+        "-v error -y -f rawvideo -pix_fmt rgba -s {}x{} -r {fps} -i - -i",
+        size.0, size.1
+    );
+    let mut args: Vec<String> = line.split(' ').map(str::to_owned).collect();
+    args.push(sound.display().to_string());
+    let rest = "-c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p \
+                -af loudnorm=I=-15:TP=-1.5 -ar 44100 -c:a aac -b:a 192k \
+                -movflags +faststart -shortest -f mp4";
+    args.extend(rest.split_whitespace().map(str::to_owned));
+    args.push(out.display().to_string());
+    args
 }
 
 /// The first of `candidates` that is a file.
@@ -57,8 +69,181 @@ pub fn encode_args(size: (u32, u32), fps: u32, sound: &Path, out: &Path) -> Vec<
 /// # Complexity
 /// O(n) candidates.
 pub fn first_file(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
-    let _ = candidates.into_iter();
-    None
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+/// The programs found on this machine.
+#[derive(Debug, Clone, Default)]
+pub struct SystemTools {
+    /// The photo cutter, `sanggar-vision`.
+    pub vision: Option<PathBuf>,
+    /// `ffmpeg`.
+    pub ffmpeg: Option<PathBuf>,
+}
+
+impl SystemTools {
+    /// Looks in the environment, beside this program, in `home/engine` and in the usual
+    /// places for `ffmpeg`.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn find(home: &Path) -> Self {
+        let near = |name: &str| {
+            let beside = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|dir| dir.join(name)));
+            [beside, Some(home.join("engine").join(name))]
+        };
+        let named = |variable: &str| std::env::var_os(variable).map(PathBuf::from);
+        let vision = [named("SANGGAR_VISION")]
+            .into_iter()
+            .chain(near("sanggar-vision"));
+        let usual = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
+        let ffmpeg = [named("SANGGAR_FFMPEG")]
+            .into_iter()
+            .chain(near("ffmpeg"))
+            .chain(usual.map(|path| Some(PathBuf::from(path))));
+        Self {
+            vision: first_file(vision.flatten()),
+            ffmpeg: first_file(ffmpeg.flatten()),
+        }
+    }
+
+    /// `ffmpeg`, or why a video cannot be made.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn video_tool(&self) -> Result<&Path, String> {
+        self.ffmpeg
+            .as_deref()
+            .ok_or_else(|| "ffmpeg is not installed (brew install ffmpeg)".into())
+    }
+}
+
+/// What a finished program said when it failed.
+///
+/// # Complexity
+/// O(n) in what it said.
+fn complaint(name: &str, output: &std::process::Output) -> String {
+    let said = String::from_utf8_lossy(&output.stderr);
+    let last = said.lines().rev().find(|l| !l.trim().is_empty());
+    format!("{name} failed: {}", last.unwrap_or("no message"))
+}
+
+impl Tools for SystemTools {
+    /// Runs the cutter.
+    ///
+    /// # Complexity
+    /// O(p) pixels of the photo.
+    fn cut(&self, photo: &Path, out: &Path) -> Result<(), String> {
+        let program = self
+            .vision
+            .as_deref()
+            .ok_or("sanggar-vision is not built (scripts/vision.sh)")?;
+        let output = Command::new(program)
+            .arg("cut")
+            .args([photo, out])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(complaint("the cutter", &output))
+        }
+    }
+
+    /// Decodes a whole short video into memory.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn clip(&self, video: &Path, size: (u32, u32)) -> Result<Vec<Picture>, String> {
+        let (width, height) = size;
+        let cover = format!(
+            "scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"
+        );
+        let output = Command::new(self.video_tool()?)
+            .args(["-v", "error", "-i"])
+            .arg(video)
+            .args(["-vf", &cover, "-frames:v", "240"])
+            .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(complaint("ffmpeg", &output));
+        }
+        let each = width as usize * height as usize * 4;
+        Ok(output
+            .stdout
+            .chunks_exact(each.max(1))
+            .filter_map(|frame| Picture::new(width, height, frame.to_vec()))
+            .collect())
+    }
+
+    /// Starts `ffmpeg` waiting for frames.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn encoder(
+        &self,
+        size: (u32, u32),
+        fps: u32,
+        sound: &Path,
+        out: &Path,
+    ) -> Result<Box<dyn Encoder>, String> {
+        let child = Command::new(self.video_tool()?)
+            .args(encode_args(size, fps, sound, out))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(Box::new(Ffmpeg(Some(child))))
+    }
+}
+
+/// A running `ffmpeg`; ended if dropped before finishing.
+struct Ffmpeg(Option<Child>);
+
+impl Encoder for Ffmpeg {
+    /// Writes one frame to its input.
+    ///
+    /// # Complexity
+    /// O(p) pixels.
+    fn frame(&mut self, rgba: &[u8]) -> Result<(), String> {
+        let input = self.0.as_mut().and_then(|child| child.stdin.as_mut());
+        input
+            .ok_or("ffmpeg has stopped")?
+            .write_all(rgba)
+            .map_err(|e| format!("ffmpeg stopped taking frames: {e}"))
+    }
+
+    /// Closes the input and waits for the file.
+    ///
+    /// # Complexity
+    /// O(1) calls.
+    fn finish(mut self: Box<Self>) -> Result<(), String> {
+        let child = self.0.take().ok_or("ffmpeg has stopped")?;
+        // Waiting closes the input first, which is how it learns there is no more.
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(complaint("ffmpeg", &output))
+        }
+    }
+}
+
+impl Drop for Ffmpeg {
+    /// Ends the process.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 #[cfg(test)]

@@ -3,10 +3,18 @@
 //! Photos are cut out once. What is composited is always the cutout with its patches hidden
 //! and its dust removed, never the original photo.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use sanggar_ad::product::Patch;
+use sanggar_ad::frame::stand;
+use sanggar_ad::music::{RATE, beat};
+use sanggar_ad::product::{Patch, despeckle, hide};
+use sanggar_ad::raster::Picture;
+use sanggar_ad::render::{Scene, frame, render};
+use sanggar_ad::storyboard::{Area, FPS, template};
+use sanggar_media::file::write_atomically;
+use sanggar_media::{picture, wav};
 use serde::{Deserialize, Serialize};
 
 use crate::tools::Tools;
@@ -89,12 +97,21 @@ pub struct Material {
     pub captions: Vec<Option<Vec<u8>>>,
 }
 
+/// The most photos a project holds.
+const MOST_PHOTOS: usize = 6;
+
+/// How the renders stand, shared with the rendering thread.
+type Board = Arc<Mutex<BTreeMap<u32, Render>>>;
+
 /// The ads under one folder.
 pub struct Ads {
     root: PathBuf,
     tools: Arc<dyn Tools>,
     master: (u32, u32),
     output: (u32, u32),
+    // Held while a project file is read and rewritten.
+    writing: Mutex<()>,
+    board: Board,
 }
 
 impl Ads {
@@ -108,6 +125,8 @@ impl Ads {
             tools,
             master,
             output,
+            writing: Mutex::new(()),
+            board: Board::default(),
         }
     }
 
@@ -116,8 +135,22 @@ impl Ads {
     /// # Complexity
     /// O(n) projects.
     pub fn create(&self, name: &str) -> Result<u32, Error> {
-        let _ = (name, &self.root);
-        Err(Error::Missing)
+        let ad = Ad {
+            name: name.to_owned(),
+            photos: Vec::new(),
+            backgrounds: Vec::new(),
+            background: None,
+            animation: None,
+            anchor: (0.5, 0.65),
+            tall: 0.32,
+            captions: Vec::new(),
+        };
+        check(&ad)?;
+        let _held = lock(&self.writing);
+        let id = self.numbers()?.into_iter().max().unwrap_or(0) + 1;
+        std::fs::create_dir_all(self.folder(id)).map_err(storage)?;
+        self.write(id, &ad)?;
+        Ok(id)
     }
 
     /// Every project's number and name, newest first.
@@ -125,7 +158,12 @@ impl Ads {
     /// # Complexity
     /// O(n log n) projects.
     pub fn list(&self) -> Result<Vec<(u32, String)>, Error> {
-        Err(Error::Missing)
+        let mut numbers = self.numbers()?;
+        numbers.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(numbers
+            .into_iter()
+            .filter_map(|id| self.get(id).ok().map(|ad| (id, ad.name)))
+            .collect())
     }
 
     /// One project.
@@ -133,17 +171,26 @@ impl Ads {
     /// # Complexity
     /// O(s) in its size.
     pub fn get(&self, id: u32) -> Result<Ad, Error> {
-        let _ = id;
-        Err(Error::Missing)
+        let bytes = std::fs::read(self.folder(id).join("ad.json")).map_err(|_| Error::Missing)?;
+        serde_json::from_slice(&bytes).map_err(|e| Error::Storage(e.to_string()))
     }
 
-    /// Replaces a project's settings. Photos can be reordered, not invented.
+    /// Replaces a project's settings. Photos can be reordered or dropped, not invented.
     ///
     /// # Complexity
     /// O(s log s) in its size.
     pub fn save(&self, id: u32, ad: &Ad) -> Result<(), Error> {
-        let _ = (id, ad);
-        Err(Error::Missing)
+        check(ad)?;
+        let _held = lock(&self.writing);
+        let before = self.get(id)?;
+        let known: BTreeSet<u32> = before.photos.iter().map(|p| p.id).collect();
+        let mut given = BTreeSet::new();
+        for photo in &ad.photos {
+            if !known.contains(&photo.id) || !given.insert(photo.id) {
+                return invalid("a photo that is not in the project");
+            }
+        }
+        self.write(id, ad)
     }
 
     /// Cuts the product out of a photo and adds it.
@@ -151,8 +198,34 @@ impl Ads {
     /// # Complexity
     /// O(b) in the photo's bytes, plus the cutter's work.
     pub fn add_photo(&self, id: u32, bytes: &[u8]) -> Result<Ad, Error> {
-        let _ = (id, bytes, &self.tools);
-        Err(Error::Missing)
+        let png = bytes.starts_with(b"\x89PNG");
+        let jpeg = bytes.starts_with(b"\xff\xd8\xff");
+        let heic = bytes.get(4..8) == Some(b"ftyp");
+        if !(png || jpeg || heic) {
+            return invalid("a photo must be a PNG, JPEG or HEIC picture");
+        }
+        let _held = lock(&self.writing);
+        let mut ad = self.get(id)?;
+        if ad.photos.len() >= MOST_PHOTOS {
+            return invalid("at most 6 photos");
+        }
+        // Never reuse a number: its files may still be on disk.
+        let number = (1..)
+            .find(|n| !self.cutout(id, *n).exists())
+            .ok_or(Error::Missing)?;
+        let source = self.folder(id).join(format!("{number}.src"));
+        write_atomically(&source, bytes).map_err(storage)?;
+        self.tools
+            .cut(&source, &self.cutout(id, number))
+            .map_err(Error::Tool)?;
+        ad.photos.push(Photo {
+            id: number,
+            patches: Vec::new(),
+            clean: true,
+            checked: false,
+        });
+        self.write(id, &ad)?;
+        Ok(ad)
     }
 
     /// The cutout of a photo as it will appear in the ad.
@@ -160,8 +233,10 @@ impl Ads {
     /// # Complexity
     /// O(p) pixels.
     pub fn photo(&self, id: u32, photo: u32) -> Result<Vec<u8>, Error> {
-        let _ = (id, photo);
-        Err(Error::Missing)
+        let ad = self.get(id)?;
+        let wanted = ad.photos.iter().find(|p| p.id == photo);
+        let made = self.prepared(id, wanted.ok_or(Error::Missing)?)?;
+        picture::encode(made.width(), made.height(), made.data()).map_err(Error::Storage)
     }
 
     /// One frame from the middle of shot `shot`, as a PNG.
@@ -169,8 +244,14 @@ impl Ads {
     /// # Complexity
     /// O(p) pixels.
     pub fn preview(&self, id: u32, scene: &Path, shot: usize) -> Result<Vec<u8>, Error> {
-        let _ = (id, scene, shot, self.master, self.output);
-        Err(Error::Missing)
+        let ad = self.get(id)?;
+        let composed = self.compose(id, &ad, scene)?;
+        let length = composed.shots.get(shot).ok_or(Error::Missing)?.frames;
+        let half = (self.output.0 / 2, self.output.1 / 2);
+        // The page only needs a small one; tests render tiny frames already.
+        let size = if half.0 >= 270 { half } else { self.output };
+        let made = frame(&composed, shot, length / 2, size).ok_or(Error::Missing)?;
+        picture::encode(made.width(), made.height(), made.data()).map_err(Error::Storage)
     }
 
     /// Starts rendering on another thread.
@@ -178,8 +259,37 @@ impl Ads {
     /// # Complexity
     /// O(s) to check the project; the render itself is O(f p).
     pub fn render(&self, id: u32, material: Material) -> Result<(), Error> {
-        let _ = (id, material);
-        Err(Error::Missing)
+        let ad = self.get(id)?;
+        if ad.photos.is_empty() {
+            return invalid("add a product photo first");
+        }
+        if ad.photos.iter().any(|p| !p.checked) {
+            return invalid("check every photo before making the video");
+        }
+        {
+            let mut board = lock(&self.board);
+            if board.values().any(|r| matches!(r, Render::Working(..))) {
+                return Err(Error::Busy);
+            }
+            board.insert(id, Render::Working(0, 1));
+        }
+        match self.prepare(id, &ad, &material) {
+            Ok(job) => {
+                let board = self.board.clone();
+                std::thread::spawn(move || {
+                    let end = match job.run(&board) {
+                        Ok(()) => Render::Done,
+                        Err(why) => Render::Failed(why),
+                    };
+                    lock(&board).insert(job.id, end);
+                });
+                Ok(())
+            }
+            Err(error) => {
+                lock(&self.board).remove(&id);
+                Err(error)
+            }
+        }
     }
 
     /// How the last render of a project stands.
@@ -187,8 +297,7 @@ impl Ads {
     /// # Complexity
     /// O(log n).
     pub fn rendering(&self, id: u32) -> Option<Render> {
-        let _ = id;
-        None
+        lock(&self.board).get(&id).cloned()
     }
 
     /// The finished video, if any.
@@ -196,18 +305,224 @@ impl Ads {
     /// # Complexity
     /// O(1).
     pub fn video(&self, id: u32) -> Option<PathBuf> {
-        let _ = id;
-        None
+        let path = self.folder(id).join("video.mp4");
+        path.is_file().then_some(path)
     }
+
+    /// Reads and composes everything a render needs, so that mistakes are told at once.
+    ///
+    /// # Complexity
+    /// O(p) for the pixels of the scene and the photos.
+    fn prepare(&self, id: u32, ad: &Ad, material: &Material) -> Result<Work, Error> {
+        let mut scene = self.compose(id, ad, &material.scene)?;
+        scene.captions = material
+            .captions
+            .iter()
+            .map(|caption| caption.as_deref().map(read_picture).transpose())
+            .collect::<Result<_, _>>()?;
+        if let Some(clip) = &material.clip {
+            // The animation is drawn small; two thirds of the output is its own size.
+            let size = (self.output.0 * 2 / 3, self.output.1 * 2 / 3);
+            scene.opening = self.tools.clip(clip, size).map_err(Error::Tool)?;
+        }
+        Ok(Work {
+            id,
+            scene,
+            folder: self.folder(id),
+            tools: self.tools.clone(),
+            output: self.output,
+        })
+    }
+
+    /// The scene with the product stood in it, once per photo.
+    ///
+    /// # Complexity
+    /// O(n p) for n photos.
+    fn compose(&self, id: u32, ad: &Ad, scene: &Path) -> Result<Scene, Error> {
+        let bytes = std::fs::read(scene).map_err(storage)?;
+        let drawn = read_picture(&bytes)?;
+        let whole = Area {
+            x: 0.0,
+            y: 0.0,
+            width: drawn.width() as f32,
+            height: drawn.height() as f32,
+        };
+        let empty = drawn.resample(whole, self.master.0, self.master.1);
+        let stood = ad
+            .photos
+            .iter()
+            .map(|p| Ok(stand(&empty, &self.prepared(id, p)?, ad.anchor, ad.tall)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        let shots = template(stood.len(), ad.anchor, ad.tall);
+        if shots.is_empty() {
+            return invalid("add a product photo first");
+        }
+        Ok(Scene {
+            empty,
+            stood,
+            opening: Vec::new(),
+            captions: Vec::new(),
+            shots,
+        })
+    }
+
+    /// A cutout with its patches hidden and, if asked, its dust removed.
+    ///
+    /// # Complexity
+    /// O(p) pixels.
+    fn prepared(&self, id: u32, photo: &Photo) -> Result<Picture, Error> {
+        let bytes = std::fs::read(self.cutout(id, photo.id)).map_err(storage)?;
+        let mut made = hide(&read_picture(&bytes)?, &photo.patches);
+        if photo.clean {
+            made = despeckle(&made).0;
+        }
+        Ok(made)
+    }
+
+    /// The numbers of the projects on disk.
+    ///
+    /// # Complexity
+    /// O(n).
+    fn numbers(&self) -> Result<Vec<u32>, Error> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(storage(error)),
+        };
+        Ok(entries
+            .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+            .collect())
+    }
+
+    /// The folder of a project.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn folder(&self, id: u32) -> PathBuf {
+        self.root.join(id.to_string())
+    }
+
+    /// The file of a cutout.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn cutout(&self, id: u32, photo: u32) -> PathBuf {
+        self.folder(id).join(format!("{photo}.png"))
+    }
+
+    /// Stores a project file.
+    ///
+    /// # Complexity
+    /// O(s) in its size.
+    fn write(&self, id: u32, ad: &Ad) -> Result<(), Error> {
+        let bytes = serde_json::to_vec_pretty(ad).map_err(|e| Error::Storage(e.to_string()))?;
+        write_atomically(&self.folder(id).join("ad.json"), &bytes).map_err(storage)
+    }
+}
+
+/// One render, owning all it needs.
+struct Work {
+    id: u32,
+    scene: Scene,
+    folder: PathBuf,
+    tools: Arc<dyn Tools>,
+    output: (u32, u32),
+}
+
+impl Work {
+    /// Writes the music, then every frame, then puts the video in place.
+    ///
+    /// # Complexity
+    /// O(f p s) for f frames.
+    fn run(&self, board: &Board) -> Result<(), String> {
+        let video = self.folder.join("video.mp4");
+        let partial = self.folder.join("video.part");
+        let _ = std::fs::remove_file(&video);
+        let total: u32 = self.scene.shots.iter().map(|s| s.frames).sum();
+        let sound = self.folder.join("music.wav");
+        let music = wav::mono(RATE, &beat(total / FPS));
+        write_atomically(&sound, &music).map_err(|e| e.to_string())?;
+        let mut encoder = self.tools.encoder(self.output, FPS, &sound, &partial)?;
+        let mut done = 0;
+        let ran = render(&self.scene, self.output, &mut |made| {
+            encoder.frame(made.data())?;
+            done += 1;
+            lock(board).insert(self.id, Render::Working(done, total));
+            Ok(())
+        })
+        .and_then(|()| encoder.finish())
+        .and_then(|()| std::fs::rename(&partial, &video).map_err(|e| e.to_string()));
+        if ran.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        ran
+    }
+}
+
+/// Refuses settings that could not be rendered or would not fit a frame.
+///
+/// # Complexity
+/// O(s) in the size of the project.
+fn check(ad: &Ad) -> Result<(), Error> {
+    let share = |v: f32| (0.0..=1.0).contains(&v);
+    if ad.name.trim().is_empty() || ad.name.chars().count() > 100 {
+        return invalid("the name must have 1 to 100 characters");
+    }
+    if !(share(ad.anchor.0) && share(ad.anchor.1)) || !(0.05..=0.9).contains(&ad.tall) {
+        return invalid("the product must stand inside the scene");
+    }
+    if ad
+        .photos
+        .iter()
+        .any(|p| p.patches.len() > 20 || !p.patches.iter().flatten().all(|&v| share(v)))
+    {
+        return invalid("at most 20 hidden areas, inside the photo");
+    }
+    let long =
+        |lines: &Vec<String>| lines.len() > 3 || lines.iter().any(|l| l.chars().count() > 60);
+    if ad.captions.len() > 16 || ad.captions.iter().any(long) {
+        return invalid("at most 3 lines of 60 characters a shot");
+    }
+    Ok(())
+}
+
+/// A decoded PNG.
+///
+/// # Complexity
+/// O(p) pixels.
+fn read_picture(bytes: &[u8]) -> Result<Picture, Error> {
+    let read = picture::decode(bytes).map_err(Error::Invalid)?;
+    Picture::new(read.width, read.height, read.data)
+        .ok_or_else(|| Error::Invalid("an empty picture".into()))
+}
+
+/// A refusal.
+///
+/// # Complexity
+/// O(n) in the length of the reason.
+fn invalid<T>(why: &str) -> Result<T, Error> {
+    Err(Error::Invalid(why.to_owned()))
+}
+
+/// A storage failure.
+///
+/// # Complexity
+/// O(n) in the length of its message.
+fn storage(error: std::io::Error) -> Error {
+    Error::Storage(error.to_string())
+}
+
+/// Locks, carrying on if another thread panicked: the data is only ever replaced whole.
+///
+/// # Complexity
+/// O(1).
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
     use std::time::Duration;
-
-    use sanggar_ad::raster::Picture;
-    use sanggar_media::picture;
 
     use super::*;
     use crate::tools::Encoder;
