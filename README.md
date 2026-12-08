@@ -106,6 +106,12 @@ stay exact.
    edited by itself.
 4. **Video:** watch and download.
 
+**Voice-over** (optional, under step 3): write up to 220 characters and pick Energetic,
+Friendly or Serious. The language follows your words, and the music gives way to the voice. It
+needs a speech model on this machine: download
+[VoxCPM2 8-bit](https://huggingface.co/mlx-community/VoxCPM2-8bit) (3.2 GB) and run
+`scripts/tts.sh <its folder>`.
+
 The opening scene is animated while you type (about 5 minutes); choose *Calm* under Motion to
 skip it. The music is a simple beat made by the program, so it carries no third-party rights.
 Check that anything else visible in the scene, such as a vehicle that resembles a real brand,
