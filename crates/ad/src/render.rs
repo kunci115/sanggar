@@ -1,7 +1,8 @@
 //! Every frame of an ad, handed on one at a time.
 
+use crate::frame::shot;
 use crate::raster::Picture;
-use crate::storyboard::Shot;
+use crate::storyboard::{Camera, Shot, Source, camera_at};
 
 /// Everything an ad is made of.
 pub struct Scene {
@@ -22,8 +23,25 @@ pub struct Scene {
 /// # Complexity
 /// O(p s) for p pixels and s taps of the filter.
 pub fn frame(scene: &Scene, number: usize, index: u32, size: (u32, u32)) -> Option<Picture> {
-    let _ = (scene, number, index, size);
-    None
+    let wanted = scene.shots.get(number)?;
+    let camera = camera_at(wanted, index);
+    let mut made = match wanted.source {
+        Source::Product(photo) => shot(scene.stood.get(photo)?, camera, size),
+        Source::Opening => {
+            let played = scene.opening.get(index as usize).or(scene.opening.last());
+            match played {
+                // The animation already moves; show it as it is.
+                Some(clip) => shot(clip, WHOLE, size),
+                None => shot(&scene.empty, camera, size),
+            }
+        }
+    };
+    if let Some(Some(caption)) = scene.captions.get(number) {
+        let mut text = shot(caption, WHOLE, size);
+        text.fade(index.min(FADE) as f32 / FADE as f32);
+        made.over(&text, 0, 0);
+    }
+    Some(made)
 }
 
 /// Gives `sink` every frame in order, stopping at its first error.
@@ -35,14 +53,28 @@ pub fn render(
     size: (u32, u32),
     sink: &mut dyn FnMut(&Picture) -> Result<(), String>,
 ) -> Result<(), String> {
-    let _ = (scene, size, sink);
+    for (number, wanted) in scene.shots.iter().enumerate() {
+        for index in 0..wanted.frames {
+            let made = frame(scene, number, index, size).ok_or("a shot has no picture")?;
+            sink(&made)?;
+        }
+    }
     Ok(())
 }
+
+/// Frames a caption takes to appear.
+const FADE: u32 = 8;
+
+/// Everything of a picture.
+const WHOLE: Camera = Camera {
+    x: 0.5,
+    y: 0.5,
+    zoom: 1.0,
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storyboard::{Camera, Source};
 
     fn flat(v: u8) -> Picture {
         Picture::filled(18, 32, [v, v, v, 255])

@@ -74,6 +74,20 @@ impl Picture {
         self.data.get(at..at + 4)?.try_into().ok()
     }
 
+    /// Replaces the pixel at (`x`, `y`), if inside.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn set(&mut self, x: u32, y: u32, colour: [u8; 4]) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let at = (y as usize * self.width as usize + x as usize) * 4;
+        if let Some(pixel) = self.data.get_mut(at..at + 4) {
+            pixel.copy_from_slice(&colour);
+        }
+    }
+
     /// `area` of this picture drawn at `width` by `height`, with a triangle filter that
     /// widens when shrinking. Colours are weighted by their alpha.
     ///
@@ -175,6 +189,16 @@ impl Picture {
             for (below, above) in under.zip(source.as_chunks::<4>().0.iter().skip(skip_x)) {
                 blend(below, above);
             }
+        }
+    }
+
+    /// Makes the whole picture `share` as opaque.
+    ///
+    /// # Complexity
+    /// O(p) for p pixels.
+    pub fn fade(&mut self, share: f32) {
+        for pixel in self.data.as_chunks_mut::<4>().0 {
+            pixel[3] = byte(f32::from(pixel[3]) * share);
         }
     }
 
