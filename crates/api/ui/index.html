@@ -783,6 +783,8 @@ async function adStep(step) {
   }
   const found = await api("GET", `/api/ads/${adId}`);
   ad = found.ad;
+  // After a reload or a change, the step remembered may need work that is no longer there.
+  if (!reachable("ad", step)) return adStep(step - 1);
   show("ad" + step);
   const missing = [];
   if (!found.tools.vision) missing.push("the photo cutter is not installed (run scripts/vision.sh)");
