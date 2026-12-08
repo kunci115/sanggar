@@ -1,48 +1,286 @@
 # Sanggar
 
-A local-first studio for images and short draft videos, in Rust. Everything runs on your Mac;
-the inference engine is [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
-(`sd-server`, tested at commit `da1c031`), run as a separate process.
+**A local-first studio for images and short videos, written in Rust.**
+Prompts, pictures and results stay on your machine. No account, no cloud, no per-image fee.
 
-## Run
+*Sanggar* is Indonesian for a studio or workshop where art is made.
+
+> **Status: early (0.1).** It works end to end on an Apple M5 with 16 GB. It has not been tried
+> on another machine or on a clean macOS account, and video is draft quality.
+
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Using the studio](#using-the-studio)
+- [Models](#models)
+- [Performance](#performance)
+- [HTTP API](#http-api)
+- [Assistants (MCP)](#assistants-mcp)
+- [Command line](#command-line)
+- [Desktop application](#desktop-application)
+- [Architecture](#architecture)
+- [Development](#development)
+- [Troubleshooting](#troubleshooting)
+- [Limits](#limits)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License and credits](#license-and-credits)
+
+## Features
+
+| Feature | What you get |
+| --- | --- |
+| Text to image | Z-Image Turbo, up to 2048 px a side |
+| Edit and upscale | start from a picture, with a strength; masks through the API |
+| LoRA | up to 8 per image, from your own folder |
+| Draft video | from words, up to 832x480 and 81 frames at 16 fps |
+| Animate a picture | from a still or your own PNG/JPEG, up to 1280x704 and 49 frames at 24 fps |
+| Queue that survives | jobs are kept in SQLite; a killed engine or application resumes |
+| Settings travel | each PNG carries the settings that made it |
+| Local API and MCP | script it, or let an assistant drive it |
+| Model downloads | on first use, resumable, checked against SHA-256 |
+
+Sound, lip sync, multi-shot films and user accounts are **not** there.
+
+## Requirements
+
+- macOS on Apple silicon. 16 GB of memory is what everything was measured on.
+- [Rust](https://rustup.rs) 1.100.1 (picked up from `rust-toolchain.toml`).
+- `sd-server` from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp),
+  tested at commit `da1c031`. Use a release build or build it from source as that project
+  describes. Keep `libstable-diffusion.dylib` beside it.
+- Disk space for the models you use: 6.7 GB for images, up to 15.3 GB for everything.
+
+## Quick start
 
 ```sh
+git clone https://github.com/kunci115/sanggar.git
+cd sanggar
 cargo build --release
 target/release/sanggar serve --engine /path/to/sd-server --open
 ```
 
-Models download on first use into `~/Library/Application Support/Sanggar/models`
-(images 6.7 GB; draft video another 4.8 GB; animating a picture another 3.8 GB, sharing the text
-encoder with draft video), resumably and checked against their SHA-256.
-Put image LoRAs (`.safetensors`, real files, not links) in `models/loras`. Style LoRAs usually
-need their trigger words in the prompt.
+The page opens in your browser. The first image downloads the image models, so expect a wait;
+after that no network is needed.
 
-Desktop application with the engine inside: `desktop/build.sh /folder/with/sd-server`.
+| Option of `serve` | Default | Meaning |
+| --- | --- | --- |
+| `--engine <file>` | see below | path of `sd-server` |
+| `--home <folder>` | `~/Library/Application Support/Sanggar` | models, queue and results |
+| `--port <n>` | `18788` | port of the page, on loopback |
+| `--open` | off | open the page in the browser |
 
-## For assistants (MCP)
+Without `--engine`, Sanggar looks at `SANGGAR_ENGINE`, then for `sd-server` beside its own
+program, then at `<home>/engine/sd-server`. `SANGGAR_HOME` replaces the default data folder.
 
-With the studio running, add the stdio server `sanggar mcp`. Tools: `generate_image`,
-`get_job`, `cancel_job`.
+## Using the studio
+
+1. **Make a picture.** Write a prompt and submit. Progress and a time estimate are shown; the
+   estimate improves as your machine builds up history.
+2. **Animate it.** Press **Gerakkan** on a finished picture, describe the movement, choose 480p
+   or 720p. **Kamera diam** (still camera, on by default) asks for a locked-off tripod shot,
+   which reduced camera shake a lot in testing.
+3. **Make a draft video** from words alone, for quick ideas.
+
+The interface is in Indonesian. Prompts work best in English.
+
+**LoRAs:** put `.safetensors` files (real files, not links) in `<home>/models/loras`. Style
+LoRAs usually need their trigger words in the prompt.
+
+## Models
+
+| Purpose | Models | Download |
+| --- | --- | --- |
+| Images | Z-Image Turbo Q4_K, Qwen3-4B text encoder, VAE | 6.7 GB |
+| Draft video | Wan 2.1 T2V 1.3B Q4, umt5-xxl encoder, self-forcing LoRA, TAEHV | 4.8 GB |
+| Animate a picture | Wan 2.2 TI2V 5B Q4, Turbo LoRA, TAEHV (shares the encoder above) | 3.8 GB more |
+
+Exact files, sources, sizes and checksums are in
+[`crates/models/manifests`](crates/models/manifests). Models are not part of this repository and
+carry their own licenses; read them before using the results commercially.
+
+Only one model is loaded at a time. Switching between images, video and animation restarts the
+engine, so the first job after a switch is slower.
+
+## Performance
+
+Measured on an Apple M5, 16 GB. Your times will differ, and they grow when other applications
+use the memory.
+
+| Job | Time |
+| --- | --- |
+| Image 512x512, engine warm | about 29 s |
+| Image 1024x1024 | 124-155 s |
+| Draft video 832x480, 49 frames | 255-270 s |
+| Draft video 832x480, 81 frames | about 611 s |
+| Animation 832x480, 49 frames | 96-99 s (engine directly) |
+| Animation 1280x704, 49 frames | 253-256 s (engine directly) |
+
+How these were measured, and what failed, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## HTTP API
 
-Loopback only. Port and token are in `api.json` in the data folder; send
-`Authorization: Bearer <token>`.
+Loopback only. While the studio runs, `api.json` in the data folder holds the `port` and a
+`token`; send `Authorization: Bearer <token>`.
+
+```sh
+HOME_DIR="$HOME/Library/Application Support/Sanggar"
+PORT=$(plutil -extract port raw "$HOME_DIR/api.json")
+TOKEN=$(plutil -extract token raw "$HOME_DIR/api.json")
+
+curl -s "http://127.0.0.1:$PORT/api/jobs" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"prompt":"a red scooter in front of a coffee shop, morning light","width":768,"height":768}'
+```
 
 | Call | Does |
 | --- | --- |
-| `POST /api/jobs` | `prompt`; optional `width`, `height`, `steps`, `seed`, `frames` (video; with `init_job` or `init_image` the picture is animated), `init_job` or `init_image`, `mask_image`, `strength`, `loras` |
-| `GET /api/jobs`, `GET /api/jobs/{id}` | state and progress |
+| `POST /api/jobs` | queue a job |
+| `GET /api/jobs` | recent jobs |
+| `GET /api/jobs/{id}` | state and progress |
 | `GET /api/jobs/{id}/image` | the PNG or WebM |
 | `POST /api/jobs/{id}/cancel` | cancel |
-| `GET /api/loras`, `GET /api/status`, `POST /api/estimate` | |
+| `POST /api/estimate` | how long a job would take |
+| `GET /api/loras` | LoRA files available |
+| `GET /api/status` | state of the studio |
 
-## Develop
+Fields of a job:
+
+| Field | Rule |
+| --- | --- |
+| `prompt` | required, at most 4000 characters |
+| `width`, `height` | multiples of 16 from 64 to 2048 |
+| `steps` | 1 to 50 |
+| `seed` | same seed and settings give the same picture |
+| `init_job` or `init_image` | start picture: an earlier job, or base64 PNG/JPEG |
+| `mask_image`, `strength` | for editing; strength above 0, at most 1 |
+| `loras` | up to 8, weights from -2 to 2 |
+| `frames` | more than 1 makes a video; must be 4n+1 and at least 9 |
+
+A video from words takes up to 81 frames and 832x480. With a start picture it is animated: up
+to 49 frames and 1280x704, with sides that are multiples of 32.
+
+## Assistants (MCP)
+
+With the studio running, register the stdio server:
+
+```json
+{
+  "mcpServers": {
+    "sanggar": { "command": "/absolute/path/to/target/release/sanggar", "args": ["mcp"] }
+  }
+}
+```
+
+Tools: `generate_image`, `get_job`, `cancel_job`.
+
+## Command line
+
+Without a subcommand, `sanggar` generates test images with a fixed prompt. It exists for
+end-to-end checks and benchmarks.
+
+```sh
+target/release/sanggar --engine /path/to/sd-server \
+  --models "$HOME/Library/Application Support/Sanggar/models" \
+  --out ./bench --count 3 --size 512
+```
+
+## Desktop application
+
+```sh
+desktop/build.sh /folder/with/sd-server
+```
+
+This builds `Sanggar.app` with the engine inside, using Tauri (installed on first run). The
+folder must hold `sd-server`, `libstable-diffusion.dylib` and the two license texts that come
+with them. The bundle is unsigned.
+
+## Architecture
+
+```
+desktop window or browser
+        |  loopback HTTP
+   sanggar-api  <---- sanggar mcp
+        |
+   sanggar-app (queue worker)  ----  SQLite
+        |  loopback HTTP
+     sd-server (child process, one model at a time)
+```
+
+The engine is a separate process so that its crash, or an out-of-memory kill, does not take
+the queue with it.
+
+| Crate | Holds |
+| --- | --- |
+| `sanggar-core` | job state machine, queue, request checks, time estimates (no I/O) |
+| `sanggar-engine` | engine client, supervisor, memory plan, model profiles, router |
+| `sanggar-store` | SQLite queue and history |
+| `sanggar-models` | manifests, resumable verified downloads |
+| `sanggar-media` | atomic writes, settings stored inside PNGs |
+| `sanggar-app` | one instance per folder, background worker, cancel, resume |
+| `sanggar-api` | local HTTP, the web page, MCP |
+| `sanggar-cli` | `serve`, `mcp`, headless generation |
+
+## Development
 
 ```sh
 git config core.hooksPath .githooks   # once per clone
-scripts/check.sh
+scripts/check.sh                      # format, lint, complexity notes, tests
 ```
 
-Rules: [CLAUDE.md](CLAUDE.md). Design, measurements and limits:
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The rules, enforced by the hooks ([CLAUDE.md](CLAUDE.md) has the full list):
+
+- **Test first.** Commit the failing test as `test(red): ...`, then make it pass.
+- **Every function states its cost** under `/// # Complexity`, with what `n` is.
+- **No `unsafe`, `unwrap`, `expect`, `panic!` or indexing** outside tests.
+- **Conventional commits**, subject up to 72 characters.
+
+Tests need neither a model nor the engine.
+
+## Troubleshooting
+
+| Symptom | Try |
+| --- | --- |
+| `sd-server not found` | pass `--engine`, or set `SANGGAR_ENGINE` |
+| A job fails | read `engine.log` in the data folder |
+| Jobs are slow or the machine swaps | close other applications; use a smaller size |
+| A second studio will not start | one runs per data folder; stop the other one |
+| Download stopped | submit again; it resumes |
+
+## Limits
+
+- Video is a draft: motion can be too small, or smear when the subject moves far.
+- Text and logos inside a generated video are redrawn and come out wrong. If a product must
+  stay exact, composite the real picture over the video instead.
+- Progress of a video's decoding is not shown.
+- Masks work through the API; the page cannot paint them.
+- If the application is killed with `SIGKILL`, the engine runs on until the next job.
+
+## Roadmap
+
+| Phase | State |
+| --- | --- |
+| Spike | done |
+| Image alpha on macOS | done, except signing, notarisation and a clean-account install |
+| LoRA, editing, upscaling, API, MCP | done |
+| Video | draft quality, in the application |
+| Windows with NVIDIA | not started |
+| Audio, remote engines | to be decided |
+
+Being considered: a storyboard pipeline that plans several shots, keeps a product exact across
+them and asks for approval at each stage. Nothing of it is built.
+
+## Contributing
+
+Issues and pull requests are welcome. Run `scripts/check.sh` before opening one, and say what
+you measured when you claim something is faster or better.
+
+## License and credits
+
+No license file yet, which means all rights are reserved until one is added.
+
+Sanggar stands on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) and
+[ggml](https://github.com/ggml-org/ggml) for inference, and on the model authors named above.
+Its feature behaviour is modelled on [Wan2GP](https://github.com/deepbeepmeep/Wan2GP).
