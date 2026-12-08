@@ -222,4 +222,26 @@ mod tests {
         );
         assert_eq!((all.width, all.height), (2160.0, 3840.0));
     }
+
+    #[test]
+    fn the_product_appears_early_and_the_end_card_holds() {
+        let shots = template(3, (0.5, 0.65), 0.32);
+        assert!(shots[0].frames <= 36, "{}", shots[0].frames);
+        assert!(shots.last().unwrap().frames >= 84);
+    }
+
+    #[test]
+    fn the_close_up_starts_below_the_logo_and_keeps_the_foot() {
+        // Cutting a logo in half looks like a mistake: skip the top quarter entirely.
+        for tall in [0.2, 0.32, 0.5] {
+            let (base, shots) = (0.65, template(3, (0.5, 0.65), tall));
+            for camera in [shots[4].from, shots[4].to] {
+                // On a 9:16 master the zoom is also the share of the height seen.
+                let top = camera.y - camera.zoom / 2.0;
+                assert!(top >= base - 0.76 * tall, "{tall}: {top}");
+                assert!(top <= base - 0.60 * tall, "{tall}: {top}");
+                assert!(camera.y + camera.zoom / 2.0 > base, "{tall}");
+            }
+        }
+    }
 }
