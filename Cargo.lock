@@ -498,11 +498,14 @@ dependencies = [
 name = "sanggar-app"
 version = "0.1.0"
 dependencies = [
+ "sanggar-ad",
  "sanggar-core",
  "sanggar-engine",
  "sanggar-media",
  "sanggar-models",
  "sanggar-store",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
