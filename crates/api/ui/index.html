@@ -51,7 +51,7 @@ button:disabled{opacity:.5;cursor:default}
 figure{margin:0;width:200px;max-width:100%}
 figure .stack{position:relative}
 figure img{display:block;width:100%;border-radius:8px}
-figure .stack img+img{position:absolute;inset:0}
+figure .stack canvas{position:absolute;inset:0;width:100%;height:100%}
 #video{width:270px;max-width:100%;border-radius:12px}
 a.primary{background:var(--accent);color:#fff;font-weight:600;padding:8px 20px;border-radius:8px;text-decoration:none;justify-self:start}
 .shots{display:grid;gap:8px}
@@ -150,8 +150,8 @@ a.primary{background:var(--accent);color:#fff;font-weight:600;padding:8px 20px;b
       <div class="tiles">
         <div class="scene" id="scene" hidden tabindex="0" aria-label="Posisi produk, geser dengan tombol panah"><img id="sceneImage" alt="Latar terpilih"><div id="ghost"></div></div>
         <label>Tinggi produk <input id="tall" type="range" min="0.15" max="0.6" step="0.01"></label>
-        <figure id="peek1" hidden><div class="stack"><img alt="Pratinjau adegan 2"><img alt=""></div><figcaption class="dim">Adegan 2</figcaption></figure>
-        <figure id="peek2" hidden><div class="stack"><img alt="Pratinjau adegan dekat"><img alt=""></div><figcaption class="dim">Adegan 5 (dekat)</figcaption></figure>
+        <figure id="peek1" hidden><div class="stack"><img alt="Pratinjau adegan 2"><canvas width="1080" height="1920"></canvas></div><figcaption class="dim">Adegan 2</figcaption></figure>
+        <figure id="peek2" hidden><div class="stack"><img alt="Pratinjau adegan dekat"><canvas width="1080" height="1920"></canvas></div><figcaption class="dim">Adegan 5 (dekat)</figcaption></figure>
       </div>
     </section>
     <section class="step" id="stepText">
@@ -787,19 +787,21 @@ function peek() {
     for (const [node, shot] of [["peek1", 1], ["peek2", 4]]) {
       $(node).hidden = !ready;
       if (!ready) continue;
-      const [picture, text] = $(node).querySelectorAll("img");
+      const picture = $(node).querySelector("img");
       picture.onerror = () => tell(new Error("Pratinjau gagal dibuat."));
       picture.src = `/api/ads/${adId}/frame?shot=${shot}&${secret()}&v=${Date.now()}`;
-      overlay(text, shot);
+      overlay($(node).querySelector("canvas"), shot);
     }
     guide();
   }, 300);
 }
 
+// Drawn on a canvas in the page: the content policy blocks pictures given as text.
 function overlay(node, shot) {
-  const data = caption(ad, shot);
-  node.hidden = !data;
-  if (data) node.src = "data:image/png;base64," + data;
+  const pen = node.getContext("2d");
+  pen.clearRect(0, 0, node.width, node.height);
+  const text = caption(ad, shot);
+  if (text) pen.drawImage(text, 0, 0);
 }
 
 function texts() {
@@ -874,7 +876,7 @@ function caption(project, shot) {
     pen.fillStyle = "#111";
     pen.fillText(call, 540, y + 20 + size * 0.3);
   }
-  return canvas.toDataURL("image/png").split(",")[1];
+  return canvas;
 }
 
 // Animates the scene if asked, then renders. It keeps to its own project even when another
@@ -919,7 +921,7 @@ async function make() {
     }
     say("Menyiapkan perakitan…", true);
     try {
-      await api("POST", `/api/ads/${id}/render`, { captions: HINTS.map((_, shot) => caption(project, shot)) });
+      await api("POST", `/api/ads/${id}/render`, { captions: HINTS.map((_, shot) => caption(project, shot)?.toDataURL("image/png").split(",")[1] ?? null) });
     } catch (error) {
       // Already being rendered, from another tab: follow that one.
       if ((await api("GET", `/api/ads/${id}`)).render?.state !== "working") throw error;
