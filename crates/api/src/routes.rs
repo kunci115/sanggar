@@ -695,7 +695,7 @@ mod tests {
             "Iklan produk",
             "/api/ads",
             "/photos",
-            "Sudah saya periksa",
+            "belum diperiksa",
             "Buat 3 latar",
             "Letakkan produk",
             "/frame?shot=",

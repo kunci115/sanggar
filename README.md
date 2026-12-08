@@ -97,8 +97,9 @@ The model only draws the empty scene; **the product is cut out of your photos an
 redrawn**, so its text and logo stay exact.
 
 1. Create a project and add up to 6 photos, front first. Apple Vision cuts the product out.
-2. Drag a box over anything that must not be published (unique codes, PINs). Tick
-   **Sudah saya periksa** on every photo; no video is made before that.
+2. Drag a box over anything that must not be published (unique codes, PINs). Tick on every
+   photo that it matches the real product and its codes are covered; no video is made before
+   that.
 3. Draw three scenes, choose one, click where the product stands and set its height.
 4. Write the text of each of the 7 shots, then press **Buat video**.
 
