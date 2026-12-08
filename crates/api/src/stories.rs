@@ -297,8 +297,17 @@ fn stills(studio: &Studio, id: u32, redo: Option<usize>) -> Result<Outgoing, Err
         if !asked {
             continue;
         }
-        // The first scene is the first picture itself, unless asked to differ.
-        let job = match story.anchor.filter(|_| number == 0 && redo.is_none()) {
+        // The first scene is the first picture itself, while its words are the ones it was
+        // drawn from.
+        let same = |anchor: &u64| {
+            let drawn = studio.job(JobId::new(*anchor)).ok().flatten();
+            let prompt = picture_prompt(&story.look, &story.always, &scene.text, story.alone);
+            drawn.is_some_and(|job| job.request.prompt == prompt)
+        };
+        let job = match story
+            .anchor
+            .filter(|anchor| number == 0 && redo.is_none() && same(anchor))
+        {
             Some(anchor) => anchor,
             None => queue(
                 studio,
