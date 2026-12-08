@@ -4,7 +4,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use sanggar_app::studio::{Error, Studio};
 use sanggar_app::system::free_memory;
-use sanggar_core::job::{Init, Lora, Request};
+use sanggar_core::job::{Init, Lora, Request, VIDEO_AREA, fit};
 use sanggar_core::queue::JobId;
 use sanggar_store::queue::Job;
 use sanggar_store::state::encode;
@@ -156,6 +156,11 @@ fn parse(studio: &Studio, body: &[u8]) -> Result<Request, String> {
     };
     let source = source(studio, &value)?;
     let (init, default_width, default_height) = match source {
+        // A video keeps the shape of its picture but not its size.
+        Some((init, width, height)) if frames > 1 => {
+            let (width, height) = fit(width, height, VIDEO_AREA);
+            (Some(init), width, height)
+        }
         Some((init, width, height)) => (Some(init), width, height),
         None => (None, still_width, still_height),
     };
@@ -214,7 +219,7 @@ fn source(studio: &Studio, value: &Value) -> Result<Option<(Init, u32, u32)>, St
         let id = JobId::new(id);
         let earlier = studio.job(id).ok().flatten();
         match (earlier, studio.image(id)) {
-            (Some(job), Some(path)) => (
+            (Some(job), Some(path)) if job.request.frames == 1 => (
                 path.display().to_string(),
                 job.request.width,
                 job.request.height,

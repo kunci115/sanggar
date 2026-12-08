@@ -60,7 +60,7 @@ pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<Launche
         .ok_or("sd-server not found; pass --engine or set SANGGAR_ENGINE")?;
     let ram = total_ram().ok_or("cannot read the amount of memory")?;
     let video = manifest::parse(manifest::WAN_DRAFT_VIDEO)?;
-    let video_models = layout.models().join(&video.id);
+    let video_models = layout.models().join(video.folder());
     // Both engines record their process in one file: only one of them ever runs, and either
     // can then end what a killed application left behind.
     let engine_at = |args: &dyn Fn(u16) -> Vec<String>| -> Result<SdServer, String> {

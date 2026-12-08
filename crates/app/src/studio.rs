@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use sanggar_core::estimate::{Sample, estimate};
-use sanggar_core::job::{Failure, Request, State};
+use sanggar_core::job::{Failure, Kind, Request, State};
 use sanggar_core::queue::{JobId, JobQueue};
 use sanggar_engine::runner::{Backend, Host, run};
 use sanggar_media::file::write_atomically;
@@ -46,7 +46,7 @@ pub struct Download {
 pub struct Catalog {
     /// Stills; its files live in the model folder.
     pub still: Manifest,
-    /// Videos; its files live in a folder named after it.
+    /// Videos; its files live in their own folder.
     pub video: Option<Manifest>,
     /// Videos that start from a picture.
     pub animate: Option<Manifest>,
@@ -279,7 +279,7 @@ impl Studio {
             .ok()?
             .iter()
             .filter(|job| job.state == State::Done)
-            .filter(|job| (job.request.frames > 1) == (request.frames > 1))
+            .filter(|job| job.request.kind() == request.kind())
             .filter_map(|job| {
                 Some(Sample {
                     pixels: pixels(&job.request),
@@ -401,7 +401,7 @@ impl Worker {
         let Some(request) = self.queue.request(id)? else {
             return Ok(());
         };
-        if !self.fetch_models(id, request.frames)? {
+        if !self.fetch_models(id, request.kind())? {
             return Ok(());
         }
         let mut host = Session {
@@ -418,15 +418,16 @@ impl Worker {
     ///
     /// # Complexity
     /// O(b) in the bytes downloaded.
-    fn fetch_models(
-        &mut self,
-        id: JobId,
-        frames: u32,
-    ) -> Result<bool, sanggar_store::queue::Error> {
+    fn fetch_models(&mut self, id: JobId, kind: Kind) -> Result<bool, sanggar_store::queue::Error> {
         let models = self.layout.models();
-        let (manifest, dir) = match &self.catalog.video {
-            Some(video) if frames > 1 => (video, models.join(&video.id)),
-            _ => (&self.catalog.still, models),
+        let moving = match kind {
+            Kind::Still => None,
+            Kind::Video => self.catalog.video.as_ref(),
+            Kind::Animation => self.catalog.animate.as_ref(),
+        };
+        let (manifest, dir) = match moving {
+            Some(video) => (video, models.join(video.folder())),
+            None => (&self.catalog.still, models),
         };
         let missing = manifest.missing(&dir);
         if missing.is_empty() {

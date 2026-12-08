@@ -38,7 +38,7 @@ impl Manifest {
     /// # Complexity
     /// O(1).
     pub fn folder(&self) -> &str {
-        &self.id
+        self.folder.as_deref().unwrap_or(&self.id)
     }
 }
 
@@ -57,6 +57,12 @@ pub const WAN_DRAFT_VIDEO: &str = include_str!("../manifests/wan21-draft-video.t
 /// O(n) in the length of the text.
 pub fn parse(text: &str) -> Result<Manifest, String> {
     let manifest: Manifest = toml::from_str(text).map_err(|e| e.to_string())?;
+    if !is_plain_name(manifest.folder()) {
+        return Err(format!(
+            "`{}` is not a plain folder name",
+            manifest.folder()
+        ));
+    }
     for file in &manifest.files {
         if !is_plain_name(&file.name) {
             return Err(format!("`{}` is not a plain file name", file.name));
