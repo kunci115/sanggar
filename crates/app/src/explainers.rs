@@ -1,12 +1,21 @@
 //! Explainer videos: projects kept as files, drawn from code on their own thread.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use sanggar_ad::music::{RATE, beat};
+use sanggar_core::explain::{Piece, estimate_times, frame, length, needs};
+use sanggar_media::file::write_atomically;
+use sanggar_media::wav;
 use serde::{Deserialize, Serialize};
 
-use crate::ads::{Error, Render};
-use crate::tools::Tools;
+use crate::ads::{Error, Render, STYLES, manner};
+use crate::paint::{Ruler, pixels, png};
+use crate::tools::{Tools, VOICE_DELAY, read_times};
+
+/// Frames in a second of film.
+const FPS: u32 = 30;
 
 /// A project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,23 +49,46 @@ pub struct Explainer {
 }
 
 /// The explainers under one folder.
-pub struct Explainers;
+pub struct Explainers {
+    root: PathBuf,
+    tools: Arc<dyn Tools>,
+    size: (u32, u32),
+    writing: Mutex<()>,
+    board: Arc<Mutex<BTreeMap<u32, Render>>>,
+}
 
 impl Explainers {
     /// Explainers kept under `root`, drawn `size` large.
     ///
     /// # Complexity
     /// O(1).
-    pub fn new(_root: &Path, _tools: Arc<dyn Tools>, _size: (u32, u32)) -> Self {
-        Self
+    pub fn new(root: &Path, tools: Arc<dyn Tools>, size: (u32, u32)) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            tools,
+            size,
+            writing: Mutex::new(()),
+            board: Arc::default(),
+        }
     }
 
     /// A new empty project; its number.
     ///
     /// # Complexity
     /// O(n) projects.
-    pub fn create(&self, _name: &str) -> Result<u32, Error> {
-        Err(Error::Missing)
+    pub fn create(&self, name: &str) -> Result<u32, Error> {
+        let new = Explainer {
+            name: name.to_owned(),
+            template: "weight".to_owned(),
+            voice: true,
+            ..Explainer::default()
+        };
+        check(&new)?;
+        let _held = lock(&self.writing);
+        let id = self.numbers()?.into_iter().next_back().unwrap_or(0) + 1;
+        std::fs::create_dir_all(self.folder(id)).map_err(storage)?;
+        self.write(id, &new)?;
+        Ok(id)
     }
 
     /// Every project's number and name, newest first.
@@ -64,56 +96,331 @@ impl Explainers {
     /// # Complexity
     /// O(n log n) projects.
     pub fn list(&self) -> Result<Vec<(u32, String)>, Error> {
-        Err(Error::Missing)
+        Ok(self
+            .numbers()?
+            .into_iter()
+            .rev()
+            .filter_map(|id| self.get(id).ok().map(|one| (id, one.name)))
+            .collect())
     }
 
     /// One project.
     ///
     /// # Complexity
     /// O(s) in its size.
-    pub fn get(&self, _id: u32) -> Result<Explainer, Error> {
-        Err(Error::Missing)
+    pub fn get(&self, id: u32) -> Result<Explainer, Error> {
+        let path = self.folder(id).join("explainer.json");
+        let bytes = std::fs::read(path).map_err(|_| Error::Missing)?;
+        serde_json::from_slice(&bytes).map_err(|e| Error::Storage(e.to_string()))
     }
 
     /// Takes the words and choices of `asked`.
     ///
     /// # Complexity
     /// O(s) in its size.
-    pub fn save(&self, _id: u32, _asked: &Explainer) -> Result<(), Error> {
-        Err(Error::Missing)
+    pub fn save(&self, id: u32, asked: &Explainer) -> Result<(), Error> {
+        check(asked)?;
+        let _held = lock(&self.writing);
+        self.get(id)?;
+        self.write(id, asked)
     }
 
     /// A PNG of how the film looks while line `line` is shown.
     ///
     /// # Complexity
     /// O(s + p) for a frame of p pixels.
-    pub fn preview(&self, _id: u32, _line: usize) -> Result<Vec<u8>, Error> {
-        Err(Error::Missing)
+    pub fn preview(&self, id: u32, line: usize) -> Result<Vec<u8>, Error> {
+        let one = self.get(id)?;
+        let times = estimate_times(&one.lines);
+        let &(start, end) = times.get(line).ok_or(Error::Missing)?;
+        let mut ruler = Ruler::default();
+        let svg = frame(
+            piece(&one),
+            &times,
+            start + (end - start) * 0.7,
+            &mut |text, size| ruler.width(text, size),
+        );
+        // A third of the film's size is plenty to judge the look.
+        let small = (self.size.0.div_ceil(2), self.size.1.div_ceil(2));
+        png(&svg, small).map_err(Error::Storage)
     }
 
     /// Starts making the film on another thread.
     ///
     /// # Complexity
     /// O(s) to check; the film itself is O(f p).
-    pub fn render(&self, _id: u32) -> Result<(), Error> {
-        Err(Error::Missing)
+    pub fn render(&self, id: u32) -> Result<(), Error> {
+        let one = self.get(id)?;
+        complete(&one)?;
+        {
+            let mut board = lock(&self.board);
+            if board.values().any(|r| matches!(r, Render::Working(..))) {
+                return Err(Error::Busy);
+            }
+            board.insert(id, Render::Working(0, 1));
+        }
+        let (board, tools, folder) = (self.board.clone(), self.tools.clone(), self.folder(id));
+        let size = if one.hd {
+            (self.size.0 * 3 / 2, self.size.1 * 3 / 2)
+        } else {
+            self.size
+        };
+        std::thread::spawn(move || {
+            let progress = |done, of| {
+                lock(&board).insert(id, Render::Working(done, of));
+            };
+            let end = match film(tools.as_ref(), &folder, &one, size, &progress) {
+                Ok(()) => Render::Done,
+                Err(why) => Render::Failed(why),
+            };
+            lock(&board).insert(id, end);
+        });
+        Ok(())
     }
 
     /// How the last film of a project stands.
     ///
     /// # Complexity
     /// O(log n).
-    pub fn rendering(&self, _id: u32) -> Option<Render> {
-        None
+    pub fn rendering(&self, id: u32) -> Option<Render> {
+        lock(&self.board).get(&id).cloned()
     }
 
     /// The finished film, if any.
     ///
     /// # Complexity
     /// O(1).
-    pub fn video(&self, _id: u32) -> Option<PathBuf> {
-        None
+    pub fn video(&self, id: u32) -> Option<PathBuf> {
+        let path = self.folder(id).join("film.mp4");
+        path.is_file().then_some(path)
     }
+
+    /// Where a project keeps its files.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn folder(&self, id: u32) -> PathBuf {
+        self.root.join(id.to_string())
+    }
+
+    /// The numbers of the projects on disk.
+    ///
+    /// # Complexity
+    /// O(n log n).
+    fn numbers(&self) -> Result<BTreeSet<u32>, Error> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(BTreeSet::new());
+            }
+            Err(error) => return Err(storage(error)),
+        };
+        Ok(entries
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .collect())
+    }
+
+    /// Replaces a project file whole.
+    ///
+    /// # Complexity
+    /// O(s) in its size.
+    fn write(&self, id: u32, one: &Explainer) -> Result<(), Error> {
+        let bytes = serde_json::to_vec_pretty(one).map_err(|e| Error::Storage(e.to_string()))?;
+        write_atomically(&self.folder(id).join("explainer.json"), &bytes).map_err(storage)
+    }
+}
+
+/// What the templates draw from a project.
+///
+/// # Complexity
+/// O(1).
+fn piece(one: &Explainer) -> Piece<'_> {
+    Piece {
+        template: &one.template,
+        lines: &one.lines,
+        labels: &one.labels,
+    }
+}
+
+/// The sound of the film and when each line is shown.
+///
+/// # Complexity
+/// O(n) in the length of the sound.
+fn sound(
+    tools: &dyn Tools,
+    folder: &Path,
+    one: &Explainer,
+) -> Result<(PathBuf, Vec<(f64, f64)>), String> {
+    let voice = folder.join("voice.wav");
+    let times = if one.voice {
+        let noted = folder.join("voice.times");
+        let record = folder.join("voice.txt");
+        let how = manner(&one.tone);
+        // Speaking takes far longer than drawing, so it is done again only when the words
+        // or the manner differ.
+        let script = format!("{how}\n{}", one.lines.join("\n"));
+        let kept = std::fs::read_to_string(&record)
+            .is_ok_and(|old| old == script)
+            .then(|| std::fs::read_to_string(&noted).ok())
+            .flatten()
+            .and_then(|text| read_times(&text))
+            .filter(|_| voice.is_file());
+        let spoken = match kept {
+            Some(times) => times,
+            None => {
+                let _ = std::fs::remove_file(&record);
+                let times = tools.speak_lines(&one.lines, how, &voice)?;
+                let text: String = times.iter().map(|(a, b)| format!("{a} {b}\n")).collect();
+                write_atomically(&noted, text.as_bytes()).map_err(|e| e.to_string())?;
+                write_atomically(&record, script.as_bytes()).map_err(|e| e.to_string())?;
+                times
+            }
+        };
+        let shifted = spoken.into_iter();
+        shifted
+            .map(|(a, b)| (a + VOICE_DELAY, b + VOICE_DELAY))
+            .collect()
+    } else {
+        estimate_times(&one.lines)
+    };
+    let seconds = length(&times).ceil() as u32;
+    let music = if one.music {
+        beat(seconds)
+    } else {
+        vec![0; seconds as usize * RATE as usize]
+    };
+    let under = folder.join("music.wav");
+    write_atomically(&under, &wav::mono(RATE, &music)).map_err(|e| e.to_string())?;
+    if !one.voice {
+        return Ok((under, times));
+    }
+    let mixed = folder.join("sound.wav");
+    tools.mix(&under, &voice, &mixed)?;
+    Ok((mixed, times))
+}
+
+/// Makes the film: the sound first, then every frame, handed on as soon as it is painted.
+///
+/// # Complexity
+/// O(f (s + p)) time for f frames, shared among k threads; O(k p) memory.
+fn film(
+    tools: &dyn Tools,
+    folder: &Path,
+    one: &Explainer,
+    size: (u32, u32),
+    progress: &dyn Fn(u32, u32),
+) -> Result<(), String> {
+    let (sound, times) = sound(tools, folder, one)?;
+    let frames = (length(&times) * f64::from(FPS) + 1e-6).floor() as usize;
+    let part = folder.join("film.part");
+    let video = folder.join("film.mp4");
+    let made = (|| {
+        let mut encoder = tools.encoder(size, FPS, &sound, &part)?;
+        let mut ruler = Ruler::default();
+        let together = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
+        let mut next = 0;
+        while next < frames {
+            let drawings: Vec<String> = (next..frames.min(next + together))
+                .map(|n| {
+                    frame(
+                        piece(one),
+                        &times,
+                        n as f64 / f64::from(FPS),
+                        &mut |text, at| ruler.width(text, at),
+                    )
+                })
+                .collect();
+            // Only this batch is ever held, and it leaves in order.
+            let painted: Vec<Result<Vec<u8>, String>> = std::thread::scope(|scope| {
+                let working: Vec<_> = drawings
+                    .iter()
+                    .map(|svg| scope.spawn(move || pixels(svg, size)))
+                    .collect();
+                working
+                    .into_iter()
+                    .map(|w| {
+                        w.join()
+                            .unwrap_or_else(|_| Err("painting failed".to_owned()))
+                    })
+                    .collect()
+            });
+            for rgba in painted {
+                encoder.frame(&rgba?)?;
+            }
+            next += drawings.len();
+            progress(next as u32, frames as u32);
+        }
+        encoder.finish()?;
+        std::fs::rename(&part, &video).map_err(|e| e.to_string())
+    })();
+    if made.is_err() {
+        // A half-made file is of no use; it may not even exist.
+        let _ = std::fs::remove_file(&part);
+    }
+    made
+}
+
+/// Refuses what could not be drawn or spoken. A draft may still be unfinished.
+///
+/// # Complexity
+/// O(s) in the size of the project.
+fn check(one: &Explainer) -> Result<(), Error> {
+    let refuse = |why: &str| Err(Error::Invalid(why.to_owned()));
+    if one.name.trim().is_empty() || one.name.chars().count() > 60 {
+        return refuse("the name has 1 to 60 characters");
+    }
+    let Some(needs) = needs(&one.template) else {
+        return refuse("the template is weight or number");
+    };
+    if one.lines.len() > needs.most || one.labels.len() > needs.labels {
+        return refuse("more lines or labels than this template holds");
+    }
+    if one.lines.iter().any(|line| line.chars().count() > 120) {
+        return refuse("a line is limited to 120 characters");
+    }
+    if one.labels.iter().any(|label| label.chars().count() > 24) {
+        return refuse("a label is limited to 24 characters");
+    }
+    if one.language.chars().count() > 20 {
+        return refuse("the language name is too long");
+    }
+    if !(one.tone.is_empty() || STYLES.contains(&one.tone.as_str())) {
+        return refuse("the voice is energetic, friendly or serious");
+    }
+    Ok(())
+}
+
+/// Refuses a film that is not finished being written.
+///
+/// # Complexity
+/// O(s) in the size of the project.
+fn complete(one: &Explainer) -> Result<(), Error> {
+    let blank = |text: &String| text.trim().is_empty() || text.contains(['\n', '\r']);
+    let whole = needs(&one.template)
+        .is_some_and(|needs| one.lines.len() >= needs.fewest && one.labels.len() == needs.labels);
+    if !whole || one.lines.iter().any(blank) || one.labels.iter().any(blank) {
+        return Err(Error::Invalid(
+            "every line and label needs its words first".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// A storage failure.
+///
+/// # Complexity
+/// O(n) in the length of its message.
+fn storage(error: std::io::Error) -> Error {
+    Error::Storage(error.to_string())
+}
+
+/// Locks, carrying on if another thread panicked: the data is only ever replaced whole.
+///
+/// # Complexity
+/// O(1).
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

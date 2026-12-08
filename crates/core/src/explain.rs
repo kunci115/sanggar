@@ -32,6 +32,8 @@ const TAIL: f64 = 0.8;
 
 /// The frame is drawn on 720 by 1280.
 const GROUND: f64 = 1000.0;
+/// The fonts everything is written in; others fill in for scripts these lack.
+pub const FONTS: &str = "Arial Rounded MT Bold, Arial, sans-serif";
 const BG: &str = "#120f0e";
 const INK: &str = "#f2ece0";
 const DIM: &str = "#58504c";
@@ -490,7 +492,7 @@ pub fn frame(
         measure,
     };
     canvas.add(format_args!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280" font-family="Arial Rounded MT Bold, Arial, sans-serif" font-weight="bold"><rect width="720" height="1280" fill="{BG}"/>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280" font-family="{FONTS}" font-weight="bold"><rect width="720" height="1280" fill="{BG}"/>"#
     ));
     if piece.template == "number" {
         let label = piece.labels.first().map_or("", String::as_str);

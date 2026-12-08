@@ -5,6 +5,9 @@ The language is whatever the words are written in.
 
 When every line looks like "@3.50 words", each line is said at that second (or when the one
 before has finished, if later), all in the voice of the first.
+
+When every line looks like "> words", the lines follow one another and the start and end of
+each are written, one pair a line, to <out> with the suffix .times.
 """
 import os
 import re
@@ -13,6 +16,7 @@ import tempfile
 
 TIMED = re.compile(r"^@(\d+(?:\.\d+)?) (.+)$")
 BREATH = 0.08  # seconds of quiet kept between two lines
+PAUSE = 0.35  # the same, when the lines are free to take their time
 
 
 def timed(text):
@@ -21,6 +25,14 @@ def timed(text):
     if not found or not all(found):
         return None
     return [(float(m.group(1)), m.group(2)) for m in found]
+
+
+def listed(text):
+    """The words of every line, or None unless each is marked "> ". O(n)."""
+    lines = text.splitlines()
+    if not lines or not all(line.startswith("> ") for line in lines):
+        return None
+    return [line[2:] for line in lines]
 
 
 def spoken(audio, rate, np):
@@ -46,7 +58,8 @@ def main() -> None:
     def say(words, **how):
         return np.concatenate([np.array(r.audio) for r in model.generate(text=words, **how)])
 
-    lines = timed(text)
+    marked = listed(text)
+    lines = [(0.0, words) for words in marked] if marked else timed(text)
     if lines is None:
         write(out, say(text, instruct=manner), model.sample_rate)
         return
@@ -62,14 +75,20 @@ def main() -> None:
             placed.append((at, say(words, ref_audio=sample,
                                    prompt_audio=sample, prompt_text=first)))
     track, free = np.zeros(0, dtype=opening.dtype), 0
+    pause = PAUSE if marked else BREATH
+    noted = []
     for at, audio in placed:
         audio = spoken(audio, rate, np)
         start = max(int(at * rate), free)
         quiet = np.zeros(start - len(track), dtype=opening.dtype)
         track = np.concatenate([track, quiet, audio])
-        free = len(track) + int(BREATH * rate)
+        noted.append(f"{start / rate:.3f} {len(track) / rate:.3f}\n")
+        free = len(track) + int(pause * rate)
         track = np.concatenate([track, np.zeros(free - len(track), dtype=opening.dtype)])
     write(out, track, rate)
+    if marked:
+        with open(os.path.splitext(out)[0] + ".times", "w", encoding="utf-8") as times:
+            times.writelines(noted)
 
 
 if __name__ == "__main__":

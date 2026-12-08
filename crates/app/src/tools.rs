@@ -86,8 +86,16 @@ pub const VOICE_DELAY: f64 = 0.5;
 ///
 /// # Complexity
 /// O(n) in the length of the text.
-pub fn read_times(_text: &str) -> Option<Vec<(f64, f64)>> {
-    None
+pub fn read_times(text: &str) -> Option<Vec<(f64, f64)>> {
+    let times: Option<Vec<(f64, f64)>> = text
+        .lines()
+        .map(|line| {
+            let (start, end) = line.split_once(' ')?;
+            let (start, end) = (start.parse().ok()?, end.parse().ok()?);
+            (0.0 <= start && start < end && end < 3600.0).then_some((start, end))
+        })
+        .collect();
+    times.filter(|times| !times.is_empty())
 }
 
 /// The arguments that make `ffmpeg` join clips over a sound.
@@ -265,6 +273,40 @@ fn complaint(name: &str, output: &std::process::Output) -> String {
     format!("{name} failed: {}", last.unwrap_or("no message"))
 }
 
+impl SystemTools {
+    /// Has the voice program say `text` into `out`.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the speech.
+    fn say(&self, text: &str, manner: &str, out: &Path) -> Result<(), String> {
+        let program = self
+            .voice
+            .as_deref()
+            .ok_or("the voice program is not installed (run scripts/tts.sh)")?;
+        // The words go in through standard input, so none of them can pass for an option.
+        let mut child = Command::new(program)
+            .arg(manner)
+            .arg(out)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("the voice program did not start: {e}"))?;
+        child
+            .stdin
+            .take()
+            .ok_or("the voice program takes no input")?
+            .write_all(text.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let spoke = child.wait_with_output().map_err(|e| e.to_string())?;
+        if spoke.status.success() {
+            Ok(())
+        } else {
+            Err(complaint("the voice program", &spoke))
+        }
+    }
+}
+
 impl Tools for SystemTools {
     /// Runs `ffmpeg`.
     ///
@@ -287,32 +329,37 @@ impl Tools for SystemTools {
     /// # Complexity
     /// O(n) in the length of the speech.
     fn narrate(&self, text: &str, manner: &str, music: &Path, out: &Path) -> Result<(), String> {
-        let program = self
-            .voice
-            .as_deref()
-            .ok_or("the voice program is not installed (run scripts/tts.sh)")?;
         let said = out.with_extension("voice.wav");
-        // The words go in through standard input, so none of them can pass for an option.
-        let mut child = Command::new(program)
-            .arg(manner)
-            .arg(&said)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("the voice program did not start: {e}"))?;
-        child
-            .stdin
-            .take()
-            .ok_or("the voice program takes no input")?
-            .write_all(text.as_bytes())
-            .map_err(|e| e.to_string())?;
-        let spoke = child.wait_with_output().map_err(|e| e.to_string())?;
-        if !spoke.status.success() {
-            return Err(complaint("the voice program", &spoke));
-        }
+        self.say(text, manner, &said)?;
+        self.mix(music, &said, out)
+    }
+
+    /// Runs the voice program, which writes the time of each line beside its sound.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the speech.
+    fn speak_lines(
+        &self,
+        lines: &[String],
+        manner: &str,
+        out: &Path,
+    ) -> Result<Vec<(f64, f64)>, String> {
+        let marked: Vec<String> = lines.iter().map(|line| format!("> {line}")).collect();
+        self.say(&marked.join("\n"), manner, out)?;
+        let noted = std::fs::read_to_string(out.with_extension("times"))
+            .map_err(|_| "the voice program noted no times (run scripts/tts.sh again)")?;
+        read_times(&noted)
+            .filter(|times| times.len() == lines.len())
+            .ok_or_else(|| "the voice program's times do not fit the lines".to_owned())
+    }
+
+    /// Lays the voice over the music with `ffmpeg`.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the sound.
+    fn mix(&self, music: &Path, voice: &Path, out: &Path) -> Result<(), String> {
         let mixed = Command::new(self.video_tool()?)
-            .args(mix_args(music, &said, out))
+            .args(mix_args(music, voice, out))
             .output()
             .map_err(|e| format!("ffmpeg did not start: {e}"))?;
         if mixed.status.success() {
