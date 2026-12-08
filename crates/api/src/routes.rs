@@ -688,4 +688,24 @@ mod tests {
         // `.row` sets a display, which would otherwise win over the `hidden` attribute.
         assert!(html.contains("[hidden]{display:none!important}"));
     }
+
+    #[test]
+    fn the_page_walks_through_a_product_ad() {
+        for part in [
+            "Iklan produk",
+            "/api/ads",
+            "/photos",
+            "Sudah saya periksa",
+            "Buat 3 latar",
+            "Letakkan produk",
+            "/frame?shot=",
+            "/render",
+            "Unduh video",
+            // Motion is fixed text: nothing that could read as smoke can be typed in.
+            "Locked-off tripod shot",
+            "Clean clear air.",
+        ] {
+            assert!(PAGE.contains(part), "the page lacks `{part}`");
+        }
+    }
 }
