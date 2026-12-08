@@ -52,14 +52,23 @@ pub enum Kind {
     Animation,
 }
 
+/// Pixels of a draft video.
+pub const VIDEO_AREA: u64 = 832 * 480;
+
+/// Pixels of the largest video made from a picture.
+pub const ANIMATION_AREA: u64 = 1280 * 704;
+
 /// The largest size of the same shape as `width` x `height`, on a 32-pixel grid, within
 /// `area` pixels.
 ///
 /// # Complexity
 /// O(1).
 pub fn fit(width: u32, height: u32, area: u64) -> (u32, u32) {
-    let _ = area;
-    (width, height)
+    let aspect = f64::from(width.max(1)) / f64::from(height.max(1));
+    // Rounding down alone would turn 831.999… into 800.
+    let grid = |side: f64| (((side + 1e-6) / 32.0).floor().max(2.0) as u32) * 32;
+    let wide = (area as f64 * aspect).sqrt();
+    (grid(wide), grid(wide / aspect))
 }
 
 impl Request {
@@ -68,7 +77,11 @@ impl Request {
     /// # Complexity
     /// O(1).
     pub fn kind(&self) -> Kind {
-        Kind::Still
+        match (self.frames, &self.init) {
+            (1, _) => Kind::Still,
+            (_, None) => Kind::Video,
+            (_, Some(_)) => Kind::Animation,
+        }
     }
 
     /// Why the engine should not be given this request, if it should not.
@@ -83,16 +96,7 @@ impl Request {
             return Err("the prompt is longer than 4000 characters");
         }
         if self.frames != 1 {
-            // What the video model was measured and trained for.
-            if !(9..=81).contains(&self.frames) || self.frames % 4 != 1 {
-                return Err("a video has 9 to 81 frames, one more than a multiple of 4");
-            }
-            if u64::from(self.width) * u64::from(self.height) > 832 * 480 {
-                return Err("videos are limited to 832x480");
-            }
-            if self.init.is_some() || !self.loras.is_empty() {
-                return Err("videos take a prompt only");
-            }
+            self.check_video()?;
         }
         let side = |n: u32| (64..=2048).contains(&n) && n.is_multiple_of(16);
         if !side(self.width) || !side(self.height) {
@@ -117,6 +121,35 @@ impl Request {
         }
         if self.loras.iter().any(|l| !(-200..=200).contains(&l.weight)) {
             return Err("LoRA weights go from -2 to 2");
+        }
+        Ok(())
+    }
+
+    /// The limits of a video: what the models were measured and trained for.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn check_video(&self) -> Result<(), &'static str> {
+        let area = u64::from(self.width) * u64::from(self.height);
+        let (longest, largest) = match self.kind() {
+            Kind::Animation => (49, ANIMATION_AREA),
+            _ => (81, VIDEO_AREA),
+        };
+        if !(9..=longest).contains(&self.frames) || self.frames % 4 != 1 {
+            return Err(
+                "a video has 9 to 81 frames (49 from a picture), one more than a multiple of 4",
+            );
+        }
+        if area > largest {
+            return Err("videos are limited to 832x480, or 1280x704 from a picture");
+        }
+        if self.kind() == Kind::Animation
+            && !(self.width.is_multiple_of(32) && self.height.is_multiple_of(32))
+        {
+            return Err("a video from a picture needs sides that are multiples of 32");
+        }
+        if self.init.as_ref().is_some_and(|i| i.mask.is_some()) || !self.loras.is_empty() {
+            return Err("videos take a prompt and, optionally, a start picture");
         }
         Ok(())
     }
