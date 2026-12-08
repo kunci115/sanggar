@@ -41,6 +41,17 @@ progress{width:80%;accent-color:var(--accent)}
     <output id="strengthValue">0.5</output>
     <button type="button" id="drop">Batalkan ubah</button>
   </div>
+  <div class="row" id="animating" hidden>
+    <span id="picture" class="dim"></span>
+    <label>Kualitas
+      <select id="quality">
+        <option value="399360">480p (sekitar 2 menit)</option>
+        <option value="901120">720p (sekitar 5 menit)</option>
+      </select>
+    </label>
+    <label><input id="steady" type="checkbox" checked> Kamera diam</label>
+    <button type="button" id="still">Batal gerakkan</button>
+  </div>
   <div class="row">
     <label>Ubah dari file <input id="file" type="file" accept="image/png,image/jpeg"></label>
     <label id="loraRow" hidden>LoRA <select id="lora"></select> <input id="weight" type="number" step="0.1" min="-2" max="2" value="1" aria-label="Bobot LoRA" style="width:5em"></label>
@@ -62,7 +73,7 @@ progress{width:80%;accent-color:var(--accent)}
       </select>
     </label>
     <label>Seed <input id="seed" type="number" placeholder="acak" size="10"></label>
-    <button class="primary">Buat gambar</button>
+    <button class="primary" id="make">Buat gambar</button>
     <span id="estimate" class="dim"></span>
   </div>
 </form>
@@ -89,10 +100,44 @@ async function api(method, path, body) {
 // What an edit starts from: {init_job} or {init_image}, else null.
 let source = null;
 
+// The picture being turned into a video, else null.
+let moving = null;
+
+// Said plainly, this keeps the camera from shaking.
+const STEADY = " Locked-off tripod shot, completely static camera, the background does not move.";
+
+// The shape of the picture at about `area` pixels, on the model's 32-pixel grid.
+// Mirrors `fit` in the core crate.
+function fit(width, height, area) {
+  const wide = Math.sqrt(area * (width / height));
+  const grid = (side) => Math.max(2, Math.floor((side + 1e-6) / 32)) * 32;
+  return [grid(wide), grid(wide / (width / height))];
+}
+
+function animate(job) {
+  moving = job;
+  $("animating").hidden = !job;
+  $("make").textContent = job ? "Gerakkan" : "Buat gambar";
+  $("kind").disabled = $("size").disabled = $("file").disabled = $("lora").disabled = !!job;
+  $("picture").textContent = job ? `Menggerakkan gambar #${job.id} · 2 detik` : "";
+  $("prompt").placeholder = job
+    ? "Apa yang bergerak? Tulis dalam bahasa Inggris, misalnya: the scooter drives forward"
+    : "Skuter merah di depan kedai kopi, cahaya pagi, foto";
+  if (!job) kind();
+}
+
 function asked() {
   const [width, height] = $("size").value.split("x").map(Number);
   const seed = $("seed").value;
   const request = { prompt: $("prompt").value, width, height, seed: seed === "" ? null : Number(seed) };
+  if (moving) {
+    const [wide, high] = fit(moving.width, moving.height, Number($("quality").value));
+    const camera = $("steady").checked ? STEADY : "";
+    return {
+      prompt: request.prompt + camera, seed: request.seed, init_job: moving.id,
+      width: wide, height: high, frames: 49,
+    };
+  }
   if (source) Object.assign(request, source, { strength: Number($("strength").value) });
   if ($("kind").value === "video") {
     return { prompt: request.prompt, seed: request.seed, width: 832, height: 480, frames: 49 };
@@ -179,6 +224,7 @@ function render(job) {
   const reuse = element("button", "Pakai setelan ini");
   reuse.type = "button";
   reuse.onclick = () => {
+    animate(null);
     $("prompt").value = job.prompt;
     $("kind").value = job.frames > 1 ? "video" : "image";
     kind();
@@ -187,17 +233,31 @@ function render(job) {
     $("prompt").focus();
     estimate();
   };
-  actions.append(reuse);
+  // An animation's start picture is not part of its settings, so it cannot be reused.
+  if (!(job.frames > 1 && job.strength !== null)) actions.append(reuse);
   if (job.image_path && job.frames === 1) {
     const change = element("button", "Ubah");
     change.type = "button";
     change.onclick = () => {
+      animate(null);
       edit({ init_job: job.id }, `Mengubah gambar #${job.id}`);
       $("prompt").value = job.prompt;
       size(`${job.width}x${job.height}`);
       $("prompt").focus();
     };
     actions.append(change);
+    const move = element("button", "Gerakkan");
+    move.type = "button";
+    move.onclick = () => {
+      edit(null);
+      $("kind").value = "image";
+      animate(job);
+      $("prompt").value = "";
+      $("prompt").focus();
+      $("form").scrollIntoView({ behavior: "smooth" });
+      estimate();
+    };
+    actions.append(move);
     // A larger redraw that stays close to the picture.
     const [width, height] = [job.width * 2, job.height * 2];
     if (Math.max(width, height) <= 2048) {
@@ -263,6 +323,8 @@ function kind() {
 }
 $("kind").onchange = () => { kind(); estimate(); };
 $("size").onchange = estimate;
+$("quality").onchange = estimate;
+$("still").onclick = () => { animate(null); estimate(); };
 $("strength").oninput = () => ($("strengthValue").textContent = $("strength").value);
 $("drop").onclick = () => edit(null);
 $("file").onchange = () => {
