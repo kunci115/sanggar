@@ -7,7 +7,9 @@ When every line looks like "@3.50 words", each line is said at that second (or w
 before has finished, if later), all in the voice of the first.
 
 When every line looks like "> words", the lines follow one another and the start and end of
-each are written, one pair a line, to <out> with the suffix .times.
+each are written, one pair a line, to <out> with the suffix .times. If SANGGAR_ASR_MODEL names
+a Whisper model folder, each pair is followed by "second:share" for every word heard: the
+share of the line's letters spoken before that second.
 """
 import os
 import re
@@ -42,6 +44,36 @@ def spoken(audio, rate, np):
         return audio
     margin = int(0.05 * rate)
     return audio[max(loud[0] - margin, 0):loud[-1] + margin]
+
+
+def marks(words, start, end):
+    """" second:share" for each (word, second) heard between start and end. O(n)."""
+    mine = [(w, at) for w, at in words if start - 0.2 <= at < end]
+    total = sum(len(w) for w, _ in mine)
+    out, before = "", 0
+    for word, at in mine:
+        out += f" {max(at, start):.3f}:{before / total:.4f}"
+        before += len(word)
+    return out
+
+
+def heard(path):
+    """Every (word, second) a recognizer hears in `path`; nothing if there is none. O(n)."""
+    folder = os.environ.get("SANGGAR_ASR_MODEL")
+    if not folder:
+        return []
+    try:
+        from mlx_audio.stt.utils import load
+
+        result = load(folder).generate(path, word_timestamps=True, verbose=None)
+        words = []
+        for segment in result.segments:
+            for word in segment.get("words", []):
+                words.append((word["word"].strip(), float(word["start"])))
+        return [(w, at) for w, at in words if w]
+    except Exception as why:  # timing is then estimated; the film must still be made
+        print(f"could not time the words: {why}", file=sys.stderr)
+        return []
 
 
 def main() -> None:
@@ -82,13 +114,16 @@ def main() -> None:
         start = max(int(at * rate), free)
         quiet = np.zeros(start - len(track), dtype=opening.dtype)
         track = np.concatenate([track, quiet, audio])
-        noted.append(f"{start / rate:.3f} {len(track) / rate:.3f}\n")
+        noted.append((start / rate, len(track) / rate))
         free = len(track) + int(pause * rate)
         track = np.concatenate([track, np.zeros(free - len(track), dtype=opening.dtype)])
     write(out, track, rate)
     if marked:
+        del model  # the two models need not be in memory together
+        words = heard(out)
         with open(os.path.splitext(out)[0] + ".times", "w", encoding="utf-8") as times:
-            times.writelines(noted)
+            for start, end in noted:
+                times.write(f"{start:.3f} {end:.3f}{marks(words, start, end)}\n")
 
 
 if __name__ == "__main__":

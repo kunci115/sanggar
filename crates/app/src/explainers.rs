@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ads::{Error, Render, STYLES, manner};
 use crate::paint::{Ruler, pixels, png};
-use crate::tools::{Tools, VOICE_DELAY, read_times};
+use crate::tools::{Tools, VOICE_DELAY, read_marks, read_times};
 
 /// Frames in a second of film.
 const FPS: u32 = 30;
@@ -153,7 +153,7 @@ impl Explainers {
         let &(start, end) = times.get(line).ok_or(Error::Missing)?;
         let mut ruler = Ruler::default();
         let svg = frame(
-            piece(&one),
+            piece(&one, &[]),
             &times,
             start + (end - start) * 0.7,
             &mut |text, size| ruler.width(text, size),
@@ -249,28 +249,32 @@ impl Explainers {
     }
 }
 
-/// What the templates draw from a project.
+/// What the templates draw from a project and from what was heard of its voice.
 ///
 /// # Complexity
 /// O(1).
-fn piece(one: &Explainer) -> Piece<'_> {
+fn piece<'a>(one: &'a Explainer, marks: &'a [Vec<(f64, f64)>]) -> Piece<'a> {
     Piece {
         template: &one.template,
         lines: &one.lines,
         labels: &one.labels,
-        marks: &[],
+        marks,
     }
 }
 
-/// The sound of the film and when each line is shown.
+/// The sound of a film, when each line is shown, and when its words were heard.
+struct Sound {
+    path: PathBuf,
+    times: Vec<(f64, f64)>,
+    marks: Vec<Vec<(f64, f64)>>,
+}
+
+/// Makes the sound of the film, speaking only if the kept voice no longer fits.
 ///
 /// # Complexity
 /// O(n) in the length of the sound.
-fn sound(
-    tools: &dyn Tools,
-    folder: &Path,
-    one: &Explainer,
-) -> Result<(PathBuf, Vec<(f64, f64)>), String> {
+fn sound(tools: &dyn Tools, folder: &Path, one: &Explainer) -> Result<Sound, String> {
+    let mut marks = Vec::new();
     let voice = folder.join("voice.wav");
     let times = if one.voice {
         let noted = folder.join("voice.times");
@@ -283,14 +287,30 @@ fn sound(
             .is_ok_and(|old| old == script)
             .then(|| std::fs::read_to_string(&noted).ok())
             .flatten()
-            .and_then(|text| read_times(&text))
+            .and_then(|text| {
+                marks = read_marks(&text);
+                read_times(&text)
+            })
             .filter(|_| voice.is_file());
         let spoken = match kept {
             Some(times) => times,
             None => {
                 let _ = std::fs::remove_file(&record);
+                let _ = std::fs::remove_file(&noted);
                 let times = tools.speak_lines(&one.lines, how, &voice)?;
-                let text: String = times.iter().map(|(a, b)| format!("{a} {b}\n")).collect();
+                // The voice program may have noted what it heard; that is kept too.
+                let heard = std::fs::read_to_string(&noted).unwrap_or_default();
+                marks = read_marks(&heard);
+                let text: String = times
+                    .iter()
+                    .enumerate()
+                    .map(|(n, (a, b))| {
+                        let said = marks.get(n).into_iter().flatten();
+                        let said: String =
+                            said.map(|(at, share)| format!(" {at}:{share}")).collect();
+                        format!("{a} {b}{said}\n")
+                    })
+                    .collect();
                 write_atomically(&noted, text.as_bytes()).map_err(|e| e.to_string())?;
                 write_atomically(&record, script.as_bytes()).map_err(|e| e.to_string())?;
                 times
@@ -311,12 +331,23 @@ fn sound(
     };
     let under = folder.join("music.wav");
     write_atomically(&under, &wav::mono(RATE, &music)).map_err(|e| e.to_string())?;
+    for (at, _) in marks.iter_mut().flatten() {
+        *at += VOICE_DELAY;
+    }
     if !one.voice {
-        return Ok((under, times));
+        return Ok(Sound {
+            path: under,
+            times,
+            marks: Vec::new(),
+        });
     }
     let mixed = folder.join("sound.wav");
     tools.mix(&under, &voice, &mixed)?;
-    Ok((mixed, times))
+    Ok(Sound {
+        path: mixed,
+        times,
+        marks,
+    })
 }
 
 /// Makes the film: the sound first, then every frame, handed on as soon as it is painted.
@@ -330,12 +361,12 @@ fn film(
     size: (u32, u32),
     progress: &dyn Fn(u32, u32),
 ) -> Result<(), String> {
-    let (sound, times) = sound(tools, folder, one)?;
+    let Sound { path, times, marks } = sound(tools, folder, one)?;
     let frames = (length(&times) * f64::from(FPS) + 1e-6).floor() as usize;
     let part = folder.join("film.part");
     let video = folder.join("film.mp4");
     let made = (|| {
-        let mut encoder = tools.encoder(size, FPS, &sound, &part)?;
+        let mut encoder = tools.encoder(size, FPS, &path, &part)?;
         let mut ruler = Ruler::default();
         let together = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
         let mut next = 0;
@@ -343,7 +374,7 @@ fn film(
             let drawings: Vec<String> = (next..frames.min(next + together))
                 .map(|n| {
                     frame(
-                        piece(one),
+                        piece(one, &marks),
                         &times,
                         n as f64 / f64::from(FPS),
                         &mut |text, at| ruler.width(text, at),

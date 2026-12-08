@@ -130,6 +130,8 @@ scripts/vision.sh
 
 ```sh
 scripts/tts.sh /path/to/VoxCPM2-8bit
+# optional, for captions that follow each word:
+# scripts/tts.sh /path/to/VoxCPM2-8bit target/tts-venv /path/to/whisper-large-v3-turbo-asr-fp16
 ```
 
 This makes a Python environment under `target/` and installs `mlx-audio` into it.
@@ -199,7 +201,8 @@ minutes. The voice, if ticked, is the only slow part.
 - Write in any language. The words are laid out with the fonts of your Mac; Japanese and
   Arabic were checked by eye. The voice model lists 30 languages; Indonesian, English and
   Japanese have been run, and Japanese was not listened to.
-- Captions follow the voice line by line; inside a line their timing is estimated.
+- Captions follow the words as they are heard when a Whisper model is installed with the voice
+  (third argument of `scripts/tts.sh`); without it, timing inside a line is estimated.
 - 720x1280, or 1080x1920 drawn at full size.
 - New looks mean new templates, written in `crates/core/src/explain.rs`.
 

@@ -86,8 +86,15 @@ pub const VOICE_DELAY: f64 = 0.5;
 ///
 /// # Complexity
 /// O(n) in the length of the text.
-pub fn read_marks(_text: &str) -> Vec<Vec<(f64, f64)>> {
-    Vec::new()
+pub fn read_marks(text: &str) -> Vec<Vec<(f64, f64)>> {
+    let mark = |pair: &str| {
+        let (second, share) = pair.split_once(':')?;
+        let (second, share): (f64, f64) = (second.parse().ok()?, share.parse().ok()?);
+        ((0.0..3600.0).contains(&second) && (0.0..=1.0).contains(&share)).then_some((second, share))
+    };
+    text.lines()
+        .map(|line| line.split_whitespace().skip(2).filter_map(mark).collect())
+        .collect()
 }
 
 /// The "start end" lines the voice program writes beside its sound.
@@ -98,7 +105,8 @@ pub fn read_times(text: &str) -> Option<Vec<(f64, f64)>> {
     let times: Option<Vec<(f64, f64)>> = text
         .lines()
         .map(|line| {
-            let (start, end) = line.split_once(' ')?;
+            let mut fields = line.split_whitespace();
+            let (start, end) = (fields.next()?, fields.next()?);
             let (start, end) = (start.parse().ok()?, end.parse().ok()?);
             (0.0 <= start && start < end && end < 3600.0).then_some((start, end))
         })

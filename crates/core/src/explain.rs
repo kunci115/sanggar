@@ -237,18 +237,26 @@ impl Canvas<'_> {
     }
 
     /// The group of `line` that belongs to this moment, on green, in one or two rows.
+    /// `said` is the share of the line's letters spoken before this moment.
     ///
     /// # Complexity
     /// O(n) in the length of the line.
-    fn caption(&mut self, line: &str, part: f64) {
+    fn caption(&mut self, line: &str, said: f64) {
         let groups = chunks(line);
-        let total: usize = groups.iter().map(|g| g.chars().count()).sum();
-        let mut seen = 0;
-        let now = groups.iter().find(|group| {
-            seen += group.chars().count();
-            part * total as f64 <= seen as f64
-        });
-        let Some(group) = now.or_else(|| groups.last()) else {
+        let letters = |g: &String| g.chars().filter(|c| !c.is_whitespace()).count();
+        let total: usize = groups.iter().map(letters).sum();
+        // Half a letter of slack, so a group begins on its own first word.
+        let reached = said * total as f64 + 0.5;
+        let mut before = 0;
+        let now = groups
+            .iter()
+            .take_while(|group| {
+                let begins = before as f64 <= reached;
+                before += letters(group);
+                begins
+            })
+            .last();
+        let Some(group) = now.or_else(|| groups.first()) else {
             return;
         };
         let mut rows = vec![group.clone()];
@@ -506,10 +514,20 @@ pub fn frame(
     let spoken = times
         .iter()
         .zip(piece.lines)
+        .enumerate()
         .rev()
-        .find(|((start, _), _)| t >= start - 0.05);
-    if let Some((&(start, end), line)) = spoken {
-        canvas.caption(line, (t - start) / (end - start).max(0.01));
+        .find(|(_, ((start, _), _))| t >= start - 0.05);
+    if let Some((n, (&(start, end), line))) = spoken {
+        let heard = piece.marks.get(n).filter(|marks| !marks.is_empty());
+        let said = match heard {
+            Some(marks) => marks
+                .iter()
+                .take_while(|(second, _)| *second <= t)
+                .last()
+                .map_or(0.0, |&(_, share)| share),
+            None => (t - start) / (end - start).max(0.01),
+        };
+        canvas.caption(line, said);
     }
     canvas.add(format_args!("</svg>"));
     canvas.out
@@ -598,10 +616,10 @@ mod tests {
 
     #[test]
     fn captions_follow_what_was_heard() {
-        let lines = words(&["alpha beta gamma delta epsilon zeta.", "two."]);
+        let lines = words(&["alpha beta gamma delta eta zeta.", "two."]);
         let labels = words(&["1"]);
         // The first three words were rushed: the second half starts early.
-        let marks = vec![vec![(0.2, 0.0), (0.5, 14.0 / 31.0)], Vec::new()];
+        let marks = vec![vec![(0.2, 0.0), (0.5, 14.0 / 27.0)], Vec::new()];
         let piece = Piece {
             template: "number",
             lines: &lines,
@@ -610,7 +628,7 @@ mod tests {
         };
         let times = vec![(0.2, 4.2), (4.5, 5.5)];
         assert!(draw(piece, &times, 0.3).contains(">alpha beta gamma<"));
-        assert!(draw(piece, &times, 0.6).contains(">delta epsilon zeta.<"));
+        assert!(draw(piece, &times, 0.6).contains(">delta eta zeta.<"));
         let unheard = Piece {
             marks: &[],
             ..piece

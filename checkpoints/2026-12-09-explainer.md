@@ -20,7 +20,8 @@ Hardware: Apple M5, 16 GB.
 
 ## Known limits
 
-- Word timing inside a line is estimated.
+- Word timing comes from Whisper large v3 turbo when installed (added the same day);
+  without it, and in the still preview, timing inside a line is estimated.
 - The ring of `number` only reads ASCII digits followed by `%`.
 - Two templates; no script writing from a topic; no 3D style.
 
