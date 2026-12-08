@@ -823,13 +823,26 @@ mod tests {
     }
 
     #[test]
-    fn the_studio_and_each_tool_have_a_drawing() {
-        has(&["class=\"mark\""]);
-        assert_eq!(
-            PAGE.matches("class=\"art-svg\" viewBox=\"0 0 240 150\"")
-                .count(),
-            3
-        );
+    fn each_tool_shows_a_photograph_that_needs_no_token() {
+        let server = Server::new("art");
+        for name in ["ad", "anime", "clip"] {
+            has(&[&format!("src=\"/art/{name}.jpg\"")]);
+            let asked = Incoming {
+                method: "GET".into(),
+                url: format!("/art/{name}.jpg"),
+                host: format!("127.0.0.1:{}", server.guard.port),
+                authorization: String::new(),
+                body: Vec::new(),
+            };
+            let got = handle(server.studio.as_ref().unwrap(), &server.guard, &asked);
+            assert_eq!(
+                (got.status, got.content_type),
+                (200, "image/jpeg"),
+                "{name}"
+            );
+            assert!(got.body.starts_with(&[0xff, 0xd8]), "{name}");
+        }
+        assert!(!PAGE.contains("art-svg"));
     }
 
     #[test]
