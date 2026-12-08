@@ -867,6 +867,17 @@ mod tests {
     }
 
     #[test]
+    fn clips_are_fetched_only_once_they_can_be_seen() {
+        has(&[
+            "new IntersectionObserver(",
+            "watching.observe(video)",
+            "video.dataset.src",
+        ]);
+        has(&["if (studioShown()) await refresh();"]);
+        assert!(!PAGE.contains("video.src = `/api/jobs/${job.id}/image"));
+    }
+
+    #[test]
     fn a_build_is_picked_up_again_and_shared_between_tabs() {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
