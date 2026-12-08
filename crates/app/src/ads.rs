@@ -713,6 +713,20 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_photo_can_be_put_back() {
+        let bench = bench("undo", false);
+        let id = bench.ads.create("oli").unwrap();
+        let ad = bench.ads.add_photo(id, b"\x89PNG photo").unwrap();
+        let without = Ad {
+            photos: Vec::new(),
+            ..ad.clone()
+        };
+        bench.ads.save(id, &without).unwrap();
+        bench.ads.save(id, &ad).unwrap();
+        assert_eq!(bench.ads.get(id).unwrap().photos, ad.photos);
+    }
+
+    #[test]
     fn nothing_is_rendered_before_every_photo_is_checked() {
         let bench = bench("unchecked", false);
         let id = bench.ads.create("oli").unwrap();
