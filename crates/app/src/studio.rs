@@ -687,6 +687,17 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_job_cannot_be_cancelled_while_the_worker_lets_go_of_it() {
+        let folder = Folder::new("cancel-late");
+        let studio = folder.start(true);
+        let id = studio.submit(&request("a")).unwrap();
+        wait(&studio, id, State::is_terminal);
+        // The moment between the job being stored as done and the worker releasing it.
+        studio.shared.control().running = Some(id);
+        assert_eq!(studio.cancel(id), Err(Error::NotRunnable));
+    }
+
+    #[test]
     fn resumes_what_closing_interrupted() {
         let folder = Folder::new("resume");
         let studio = folder.start(false);
