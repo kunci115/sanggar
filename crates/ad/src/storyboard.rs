@@ -73,8 +73,13 @@ pub fn template(photos: usize, anchor: (f32, f32), tall: f32) -> Vec<Shot> {
     };
     let product = |n: usize| Source::Product(n % photos);
     let whole = at(0.5, 0.5, 1.0);
+    // The view starts below the product's top quarter, where logos usually are.
+    let label = |x: f32, times: f32| {
+        let zoom = (tall * times).min(1.0);
+        at(x, base - tall * 0.72 + zoom / 2.0, zoom)
+    };
     vec![
-        shot(48, Source::Opening, whole, at(0.5, 0.5, 0.92)),
+        shot(36, Source::Opening, whole, at(0.5, 0.5, 0.94)),
         shot(48, product(0), whole, at(x, middle + 0.015, 0.70)),
         shot(
             48,
@@ -89,12 +94,7 @@ pub fn template(photos: usize, anchor: (f32, f32), tall: f32) -> Vec<Shot> {
             at(x, middle - 0.035, 0.58),
         ),
         // The label, close up.
-        shot(
-            48,
-            product(0),
-            at(x - 0.02, base - 0.065, 0.42),
-            at(x + 0.02, base - 0.065, 0.39),
-        ),
+        shot(48, product(0), label(x - 0.02, 1.30), label(x + 0.02, 1.24)),
         shot(
             60,
             product(1),
@@ -103,7 +103,7 @@ pub fn template(photos: usize, anchor: (f32, f32), tall: f32) -> Vec<Shot> {
         ),
         // The closing card pulls back.
         shot(
-            72,
+            84,
             product(0),
             at(x, middle - 0.025, 0.75),
             at(x, middle - 0.025, 0.81),
