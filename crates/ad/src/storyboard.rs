@@ -63,7 +63,6 @@ pub fn template(photos: usize, anchor: (f32, f32), tall: f32) -> Vec<Shot> {
         return Vec::new();
     }
     let (x, base) = anchor;
-    let middle = base - tall / 2.0;
     let at = |x: f32, y: f32, zoom: f32| Camera { x, y, zoom };
     let shot = |frames, source, from, to| Shot {
         frames,
@@ -78,36 +77,32 @@ pub fn template(photos: usize, anchor: (f32, f32), tall: f32) -> Vec<Shot> {
         let zoom = (tall * times).min(1.0);
         at(x, base - tall * 0.72 + zoom / 2.0, zoom)
     };
+    // Wide enough that the product fills at most half the frame, with `room` of it left free
+    // above the product for the text.
+    let framed = |x: f32, zoom: f32, room: f32| {
+        let zoom = zoom.max(tall * 2.0).min(1.0);
+        at(x, base - tall + (0.5 - room) * zoom, zoom)
+    };
     vec![
         shot(36, Source::Opening, whole, at(0.5, 0.5, 0.94)),
-        shot(48, product(0), whole, at(x, middle + 0.015, 0.70)),
+        shot(48, product(0), whole, framed(x, 0.70, 0.31)),
         shot(
             48,
             product(1),
-            at(x - 0.05, middle, 0.66),
-            at(x + 0.03, middle, 0.64),
+            framed(x - 0.05, 0.66, 0.30),
+            framed(x + 0.03, 0.64, 0.30),
         ),
-        shot(
-            36,
-            product(2),
-            at(x, middle + 0.035, 0.58),
-            at(x, middle - 0.035, 0.58),
-        ),
+        shot(36, product(2), framed(x, 0.62, 0.28), framed(x, 0.62, 0.34)),
         // The label, close up.
         shot(48, product(0), label(x - 0.02, 1.30), label(x + 0.02, 1.24)),
         shot(
             60,
             product(1),
-            at(x + 0.04, middle, 0.62),
-            at(x - 0.02, middle, 0.56),
+            framed(x + 0.04, 0.66, 0.30),
+            framed(x - 0.02, 0.60, 0.30),
         ),
         // The closing card pulls back.
-        shot(
-            84,
-            product(0),
-            at(x, middle - 0.025, 0.75),
-            at(x, middle - 0.025, 0.81),
-        ),
+        shot(84, product(0), framed(x, 0.76, 0.35), framed(x, 0.82, 0.35)),
     ]
 }
 

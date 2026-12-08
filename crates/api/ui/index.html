@@ -149,7 +149,8 @@ a.primary{background:var(--accent);color:#fff;font-weight:600;padding:8px 20px;b
       <span class="dim">Pilih latar dulu, lalu klik permukaan tempat produk berdiri dan atur tingginya.</span>
       <div class="tiles">
         <div class="scene" id="scene" hidden tabindex="0" aria-label="Posisi produk, geser dengan tombol panah"><img id="sceneImage" alt="Latar terpilih"><div id="ghost"></div></div>
-        <label>Tinggi produk <input id="tall" type="range" min="0.15" max="0.6" step="0.01"></label>
+        <label>Tinggi produk <input id="tall" type="range" min="0.15" max="0.5" step="0.01"></label>
+        <span id="crowded" class="dim" role="status" hidden>⚠ Produk terlalu tinggi di dalam frame: teks bisa menutupinya. Kecilkan atau turunkan posisinya.</span>
         <figure id="peek1" hidden><div class="stack"><img alt="Pratinjau adegan 2"><canvas width="1080" height="1920"></canvas></div><figcaption class="dim">Adegan 2</figcaption></figure>
         <figure id="peek2" hidden><div class="stack"><img alt="Pratinjau adegan dekat"><canvas width="1080" height="1920"></canvas></div><figcaption class="dim">Adegan 5 (dekat)</figcaption></figure>
       </div>
@@ -751,6 +752,7 @@ function place() {
   const image = $("sceneImage");
   const source = `/api/jobs/${ad.background}/image?${secret()}`;
   if (image.getAttribute("src") !== source) image.src = source;
+  $("crowded").hidden = ad.anchor[1] - ad.tall >= 0.27;
   // The box takes the shape of the first cutout; the scene is 9:16.
   const cut = document.querySelector("#photoList .cut img");
   const shape = cut?.naturalHeight ? cut.naturalWidth / cut.naturalHeight : 0.6;
