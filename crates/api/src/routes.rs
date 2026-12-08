@@ -708,4 +708,20 @@ mod tests {
             assert!(PAGE.contains(part), "the page lacks `{part}`");
         }
     }
+
+    #[test]
+    fn the_ad_steps_guide_and_forgive() {
+        for part in [
+            "Logo, tulisan, dan warna sama dengan produk asli",
+            "Belum bisa:",
+            "Tersimpan otomatis",
+            "Kendaraan di latar",
+            "Klik lagi untuk membuang",
+            "kira-kira 5 menit",
+            "Melanjutkan video",
+            "tidak ada logo merek lain",
+        ] {
+            assert!(PAGE.contains(part), "the page lacks `{part}`");
+        }
+    }
 }
