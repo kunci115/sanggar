@@ -467,6 +467,12 @@ mod tests {
         assert_eq!(sent["sample_params"]["flow_shift"], 5.0);
         assert_eq!(sent["lora"][0]["path"], crate::profile::WAN_SPEED_LORA);
         assert_eq!(sent["vae_tiling_params"]["temporal_tiling"], true);
+        // A cut in time restarts the decoder's memory and the colours jump at every seam,
+        // so one temporal tile holds the longest clip: 81 frames are 21 latent ones.
+        assert_eq!(
+            sent["vae_tiling_params"]["extra_tiling_args"],
+            "temporal_tile_frames=21"
+        );
         assert_eq!(route(&asked), "vid_gen");
         assert_eq!(route(&request()), "img_gen");
     }
