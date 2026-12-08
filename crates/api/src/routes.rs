@@ -733,4 +733,10 @@ mod tests {
         // A second tab follows the render that is already running.
         assert!(PAGE.contains("Already being rendered"));
     }
+
+    #[test]
+    fn the_page_loads_nothing_its_own_policy_blocks() {
+        // The content policy is `default-src 'self'`: a `data:` picture never shows.
+        assert!(!PAGE.contains("\"data:image"));
+    }
 }
