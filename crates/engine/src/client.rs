@@ -10,7 +10,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::governor::plan;
-use crate::profile::{WAN_SPEED_LORA, z_image_turbo_sigmas};
+use crate::profile::{WAN_ANIMATE_LORA, WAN_SPEED_LORA, z_image_turbo_sigmas};
 use crate::protocol::{Report, parse_job_id, parse_report};
 use crate::runner::{Backend, BackendError, Request};
 use crate::supervisor::Supervisor;
@@ -132,21 +132,29 @@ fn route(request: &Request) -> &'static str {
     }
 }
 
-/// Frame rate the video model was trained at.
+/// Frame rate the draft video model was trained at.
 const FPS: u32 = 16;
 
-/// The JSON of a draft video: four steps with the speed adapter, decoded in tiles.
+/// Frame rate the model that starts from a picture was trained at.
+const ANIMATION_FPS: u32 = 24;
+
+/// The JSON of a video: four steps with a speed adapter, decoded in tiles. A start
+/// picture selects the second model.
 ///
 /// # Complexity
-/// O(n) in the length of the prompt.
-fn video(request: &Request) -> serde_json::Value {
-    json!({
+/// O(n) in the length of the prompt and the size of the picture.
+fn video(request: &Request) -> Result<serde_json::Value, String> {
+    let (fps, adapter) = match request.init {
+        Some(_) => (ANIMATION_FPS, WAN_ANIMATE_LORA),
+        None => (FPS, WAN_SPEED_LORA),
+    };
+    let mut body = json!({
         "prompt": request.prompt,
         "width": request.width,
         "height": request.height,
         "seed": request.seed,
         "video_frames": request.frames,
-        "fps": FPS,
+        "fps": fps,
         "output_format": "webm",
         "sample_params": {
             "sample_steps": request.steps,
@@ -154,14 +162,18 @@ fn video(request: &Request) -> serde_json::Value {
             "flow_shift": 5.0,
             "guidance": { "txt_cfg": 1.0 },
         },
-        "lora": [{ "path": WAN_SPEED_LORA, "multiplier": 1.0 }],
+        "lora": [{ "path": adapter, "multiplier": 1.0 }],
         // Tiled in space to fit 16 GB, whole in time: seams in time flicker.
         "vae_tiling_params": {
             "enabled": true,
             "temporal_tiling": true,
             "extra_tiling_args": "temporal_tile_frames=21",
         },
-    })
+    });
+    if let (Some(init), Some(body)) = (&request.init, body.as_object_mut()) {
+        body.insert("init_image".to_owned(), json!(encoded(&init.image)?));
+    }
+    Ok(body)
 }
 
 /// The JSON of a submission on a machine with `total_ram` bytes.
@@ -174,7 +186,7 @@ fn submission(
     frugal: bool,
 ) -> Result<serde_json::Value, String> {
     if request.frames > 1 {
-        return Ok(video(request));
+        return video(request);
     }
     let mut body = json!({
         "prompt": request.prompt,

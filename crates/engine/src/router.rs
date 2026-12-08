@@ -1,11 +1,11 @@
-//! Two engines, one at a time: the machine cannot hold both models.
+//! Three engines, one at a time: the machine cannot hold two models.
 
-use sanggar_core::job::Request;
+use sanggar_core::job::{Kind, Request};
 
 use crate::protocol::Report;
 use crate::runner::{Backend, BackendError};
 
-/// Sends stills to one engine and videos to another.
+/// Sends each kind of job to its own engine.
 pub struct Router<B> {
     /// Engine for stills.
     pub still: B,
@@ -13,11 +13,11 @@ pub struct Router<B> {
     pub video: B,
     /// Engine that turns a picture into a video.
     pub animate: B,
-    moving: Option<bool>,
+    current: Option<Kind>,
 }
 
 impl<B: Backend> Router<B> {
-    /// A router with neither engine chosen yet.
+    /// A router with no engine chosen yet.
     ///
     /// # Complexity
     /// O(1).
@@ -26,7 +26,7 @@ impl<B: Backend> Router<B> {
             still,
             video,
             animate,
-            moving: None,
+            current: None,
         }
     }
 
@@ -35,38 +35,43 @@ impl<B: Backend> Router<B> {
     /// # Complexity
     /// O(1).
     fn chosen(&mut self) -> &mut B {
-        if self.moving == Some(true) {
-            &mut self.video
-        } else {
-            &mut self.still
+        match self.current {
+            Some(Kind::Video) => &mut self.video,
+            Some(Kind::Animation) => &mut self.animate,
+            Some(Kind::Still) | None => &mut self.still,
         }
     }
 }
 
 impl<B: Backend> Backend for Router<B> {
-    /// Switches engines, freeing the other one first.
+    /// Switches engines, freeing the others first.
     ///
     /// # Complexity
     /// O(1) calls.
     fn prepare(&mut self, request: &Request) {
-        let moving = request.frames > 1;
-        if self.moving != Some(moving) {
-            if moving {
-                self.still.release();
-            } else {
-                self.video.release();
+        let kind = request.kind();
+        if self.current != Some(kind) {
+            for (other, engine) in [
+                (Kind::Still, &mut self.still),
+                (Kind::Video, &mut self.video),
+                (Kind::Animation, &mut self.animate),
+            ] {
+                if other != kind {
+                    engine.release();
+                }
             }
-            self.moving = Some(moving);
+            self.current = Some(kind);
         }
     }
 
-    /// Frees both engines.
+    /// Frees every engine.
     ///
     /// # Complexity
     /// O(1) calls.
     fn release(&mut self) {
         self.still.release();
         self.video.release();
+        self.animate.release();
     }
 
     /// Starts the chosen engine.

@@ -12,7 +12,7 @@ use sanggar_app::layout::Layout;
 use sanggar_app::studio::{Catalog, Studio};
 use sanggar_app::system::total_ram;
 use sanggar_engine::client::SdServer;
-use sanggar_engine::profile::{wan_draft_args, z_image_turbo_args};
+use sanggar_engine::profile::{wan_animate_args, wan_draft_args, z_image_turbo_args};
 use sanggar_engine::router::Router;
 use sanggar_engine::supervisor::{Launch, Supervisor};
 use sanggar_models::manifest;
@@ -82,7 +82,7 @@ pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<Launche
     let backend = Router::new(
         engine_at(&|port| z_image_turbo_args(&layout.models(), port))?,
         engine_at(&|port| wan_draft_args(&video_models, port))?,
-        engine_at(&|port| wan_draft_args(&video_models, port))?,
+        engine_at(&|port| wan_animate_args(&video_models, port))?,
     );
     std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
     let catalog = Catalog {

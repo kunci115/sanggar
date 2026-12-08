@@ -13,8 +13,23 @@ pub const WAN_ANIMATE_LORA: &str = "Wan22_TI2V_5B_Turbo_lora_rank_64_fp16.safete
 /// # Complexity
 /// O(n) in the length of the paths.
 pub fn wan_animate_args(models: &Path, port: u16) -> Vec<String> {
-    let _ = (models, port);
-    Vec::new()
+    let model = |name: &str| models.join(name).display().to_string();
+    [
+        "--diffusion-model",
+        &model("Wan2.2-TI2V-5B-Q4_K_M.gguf"),
+        "--t5xxl",
+        &model("umt5-xxl-encoder-Q4_K_M.gguf"),
+        "--tae",
+        &model("taew2_2.safetensors"),
+        "--lora-model-dir",
+        &models.display().to_string(),
+        "--flash-attn",
+        "on",
+        "--listen-port",
+        &port.to_string(),
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// Launch arguments of `sd-server` for draft video.
