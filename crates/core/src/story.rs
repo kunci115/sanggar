@@ -1,6 +1,4 @@
 //! A short film told in scenes: what each model is asked.
-//!
-//! A scene is one line: what is seen, then optionally `|` and what moves.
 
 /// The looks a film can have: a name and the words that give it.
 pub const LOOKS: [(&str, &str); 3] = [
@@ -31,12 +29,11 @@ pub fn look(name: &str) -> Option<&'static str> {
         .map(|(_, words)| *words)
 }
 
-/// What to draw for a scene: the look, what is in every scene, then this one.
+/// What to draw for a scene: the look, what is in every scene, then what is seen in this one.
 ///
 /// # Complexity
 /// O(n) in the length of the texts.
-pub fn picture_prompt(name: &str, always: &str, scene: &str) -> String {
-    let (seen, _) = parts(scene);
+pub fn picture_prompt(name: &str, always: &str, seen: &str) -> String {
     [look(name).unwrap_or_default(), always, seen]
         .into_iter()
         .map(|part| part.trim().trim_end_matches('.'))
@@ -46,20 +43,11 @@ pub fn picture_prompt(name: &str, always: &str, scene: &str) -> String {
         .join(" ")
 }
 
-/// A scene line split into what is seen and what moves.
+/// How a drawn scene is to move; gently when nothing is said.
 ///
 /// # Complexity
-/// O(n) in the length of the line.
-fn parts(scene: &str) -> (&str, &str) {
-    scene.split_once('|').unwrap_or((scene, ""))
-}
-
-/// How a drawn scene is to move.
-///
-/// # Complexity
-/// O(n) in the length of the scene.
-pub fn motion_prompt(name: &str, scene: &str) -> String {
-    let (seen, moves) = parts(scene);
+/// O(n) in the length of the texts.
+pub fn motion_prompt(name: &str, seen: &str, moves: &str) -> String {
     let tidy = |text: &str| text.trim().trim_end_matches('.').to_owned();
     let moves = match tidy(moves) {
         given if given.is_empty() => "The scene comes alive with gentle movement".to_owned(),
@@ -86,15 +74,14 @@ mod tests {
         );
         assert!(made.starts_with("Hand-painted anime movie art"), "{made}");
         assert!(made.ends_with("a rider's handlebars. a bridge."), "{made}");
-        assert!(!made.contains("riding under it"), "{made}");
     }
 
     #[test]
-    fn movement_is_what_follows_the_bar_or_else_gentle() {
-        let said = motion_prompt("film", "a bridge | riding under it");
+    fn movement_is_what_was_said_or_else_gentle() {
+        let said = motion_prompt("film", "a bridge", "riding under it.");
         assert!(said.starts_with("a bridge. riding under it."), "{said}");
         assert!(said.contains("Anime film shot"), "{said}");
-        let quiet = motion_prompt("real", "a bridge");
+        let quiet = motion_prompt("real", "a bridge", " ");
         assert!(quiet.contains("gentle"), "{quiet}");
         assert!(!quiet.contains("Anime"), "{quiet}");
     }

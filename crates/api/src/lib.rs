@@ -4,3 +4,4 @@ pub mod ads;
 pub mod mcp;
 pub mod routes;
 pub mod server;
+pub mod stories;

@@ -17,14 +17,24 @@ use crate::tools::{CLIP_SECONDS, FADE, Tools};
 /// The most scenes a film holds.
 pub const MOST_SCENES: usize = 15;
 
-/// The most characters spoken over a film.
-const MOST_SPOKEN: usize = 600;
+/// The most characters of one scene's narration.
+#[allow(dead_code)] // red: not checked yet
+const MOST_SPOKEN: usize = 120;
 
 /// One scene.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
-    /// What is seen, then optionally `|` and what moves.
+    /// What is seen.
     pub text: String,
+    /// What moves; empty for gentle movement.
+    #[serde(default)]
+    pub moves: String,
+    /// What the narrator says as the scene starts; empty for silence.
+    #[serde(default)]
+    pub say: String,
+    /// How far the picture may leave the first one, in percent; 0 means the usual.
+    #[serde(default)]
+    pub change: u8,
     /// The job that drew it.
     #[serde(default)]
     pub still: Option<u64>,
@@ -53,9 +63,9 @@ pub struct Story {
     /// The job that drew the picture all others start from.
     #[serde(default)]
     pub anchor: Option<u64>,
-    /// Words spoken over the film; empty for none.
+    /// Clips of about 720p rather than 480p.
     #[serde(default)]
-    pub voice: String,
+    pub hd: bool,
     /// How they are spoken; empty means friendly.
     #[serde(default)]
     pub tone: String,
@@ -271,7 +281,8 @@ fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> R
     } else {
         vec![0; seconds as usize * RATE as usize]
     };
-    let voice = (story.voice.trim(), manner(&story.tone));
+    let voice = (String::new(), manner(&story.tone));
+    let voice = (voice.0.as_str(), voice.1);
     let sound = soundtrack(tools, folder, &music, voice)?;
     let part = folder.join("film.part");
     let video = folder.join("film.mp4");
@@ -308,9 +319,7 @@ fn check(story: &Story) -> Result<(), Error> {
     if story.scenes.iter().any(|s| s.text.trim().is_empty()) {
         return refuse("a scene needs words");
     }
-    if story.voice.chars().count() > MOST_SPOKEN {
-        return refuse("the narration is limited to 600 characters");
-    }
+
     if !(story.tone.is_empty() || STYLES.contains(&story.tone.as_str())) {
         return refuse("the voice is energetic, friendly or serious");
     }
@@ -347,7 +356,7 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         joined: Mutex<Vec<(usize, u64)>>,
-        spoken: Mutex<u32>,
+        spoken: Mutex<Vec<String>>,
     }
 
     impl Tools for Fake {
@@ -369,8 +378,8 @@ mod tests {
         fn resize(&self, _: &Path, _: u32, _: bool, _: &Path) -> Result<(), String> {
             Err("not here".into())
         }
-        fn narrate(&self, _: &str, _: &str, _: &Path, out: &Path) -> Result<(), String> {
-            *self.spoken.lock().unwrap() += 1;
+        fn narrate(&self, words: &str, _: &str, _: &Path, out: &Path) -> Result<(), String> {
+            self.spoken.lock().unwrap().push(words.to_owned());
             std::fs::write(out, b"voice").map_err(|e| e.to_string())
         }
         fn join(&self, clips: &[PathBuf], sound: &Path, out: &Path) -> Result<(), String> {
@@ -437,6 +446,34 @@ mod tests {
     }
 
     #[test]
+    fn only_what_a_change_touches_is_made_again() {
+        let (stories, _) = stories("touch");
+        let id = drawn(&stories);
+        let mut asked = stories.get(id).unwrap();
+        asked.scenes[0].moves = "turning left".into();
+        asked.scenes[1].say = "hello".into();
+        let kept = stories.save(id, &asked).unwrap();
+        assert_eq!(
+            (kept.scenes[0].still, kept.scenes[0].clip),
+            (Some(10), None)
+        );
+        assert_eq!(
+            (kept.scenes[1].still, kept.scenes[1].clip),
+            (Some(11), Some(21))
+        );
+        asked.hd = true;
+        let kept = stories.save(id, &asked).unwrap();
+        assert!(
+            kept.scenes
+                .iter()
+                .all(|s| s.still.is_some() && s.clip.is_none())
+        );
+        asked.scenes[0].change = 90;
+        let kept = stories.save(id, &asked).unwrap();
+        assert_eq!(kept.scenes[0].still, None);
+    }
+
+    #[test]
     fn another_look_starts_the_drawing_over() {
         let (stories, _) = stories("look");
         let id = drawn(&stories);
@@ -461,6 +498,7 @@ mod tests {
             text: "a".into(),
             still: Some(5),
             clip: Some(6),
+            ..Scene::default()
         }];
         let kept = stories.save(id, &asked).unwrap();
         assert_eq!(kept.anchor, None);
@@ -486,7 +524,17 @@ mod tests {
                 ..good.clone()
             },
             Story {
-                voice: "a".repeat(MOST_SPOKEN + 1),
+                scenes: vec![Scene {
+                    say: "a".repeat(MOST_SPOKEN + 1),
+                    ..scene("a")
+                }],
+                ..good.clone()
+            },
+            Story {
+                scenes: vec![Scene {
+                    change: 101,
+                    ..scene("a")
+                }],
                 ..good.clone()
             },
             Story {
@@ -503,7 +551,7 @@ mod tests {
         let (stories, tools) = stories("join");
         let id = drawn(&stories);
         stories
-            .record(id, |story| story.voice = "hello".into())
+            .record(id, |story| story.scenes[1].say = "hello".into())
             .unwrap();
         for _ in 0..2 {
             stories
@@ -517,7 +565,11 @@ mod tests {
         }
         assert!(stories.video(id).is_some());
         assert_eq!(tools.joined.lock().unwrap().len(), 2);
-        assert_eq!(*tools.spoken.lock().unwrap(), 1);
+        // Said once for two identical films, at the moment its scene starts.
+        assert_eq!(
+            *tools.spoken.lock().unwrap(),
+            vec!["@1.79 hello".to_owned()]
+        );
     }
 
     #[test]

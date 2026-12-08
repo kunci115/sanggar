@@ -19,6 +19,7 @@ use sanggar_store::queue::{Job, SqliteQueue};
 
 use crate::ads::Ads;
 use crate::layout::Layout;
+use crate::stories::Stories;
 use crate::tools::{SystemTools, Tools};
 
 /// Why the studio refused or failed.
@@ -74,6 +75,7 @@ pub struct Studio {
     /// Held while a download is encoded.
     exporting: Mutex<()>,
     ads: Ads,
+    stories: Stories,
     tools: SystemTools,
     layout: Layout,
     queue: Mutex<SqliteQueue>,
@@ -159,9 +161,11 @@ impl Studio {
             MASTER,
             OUTPUT,
         );
+        let stories = Stories::new(&layout.root().join("stories"), Arc::new(tools.clone()));
         Ok(Self {
             exporting: Mutex::new(()),
             ads,
+            stories,
             tools,
             layout,
             queue: Mutex::new(queue),
@@ -209,6 +213,14 @@ impl Studio {
         &self.ads
     }
 
+    /// Films told in scenes.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn stories(&self) -> &Stories {
+        &self.stories
+    }
+
     /// The outside programs ads need, as found on this machine.
     ///
     /// # Complexity
@@ -217,11 +229,12 @@ impl Studio {
         &self.tools
     }
 
-    /// Replaces where ads get their programs and how large they are drawn, for tests.
+    /// Replaces where ads and films get their programs and how large ads are drawn, for tests.
     ///
     /// # Complexity
     /// O(1).
     pub fn use_ads(&mut self, tools: Arc<dyn Tools>, master: (u32, u32), output: (u32, u32)) {
+        self.stories = Stories::new(&self.layout.root().join("stories"), tools.clone());
         self.ads = Ads::new(&self.layout.root().join("ads"), tools, master, output);
     }
 
