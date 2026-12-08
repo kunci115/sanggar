@@ -113,6 +113,25 @@ article{background:var(--card);border:1px solid var(--line);border-radius:12px;o
 article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 .prompt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--ink)}
 
+.pick{display:flex;gap:24px;flex-wrap:wrap}
+.pick>div{display:grid;gap:6px;justify-items:start}
+.pick .chips{margin:0}
+.pick b,.pick+.field label{font-size:13px}
+.story-form{max-width:640px}
+.story-form textarea{min-height:190px;line-height:1.7}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;margin-top:20px}
+.shot{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:8px;align-content:start}
+.shot .art{aspect-ratio:9/16;border-radius:8px;overflow:hidden;background:var(--soft);display:grid;place-items:center;text-align:center;color:var(--dim);font-size:13px;padding:0}
+.shots.wide{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.wide .shot .art{aspect-ratio:16/9}
+.shot .art img,.shot .art video{width:100%;height:100%;object-fit:cover;display:block}
+.shot .art.busy{animation:pulse 1.6s ease-in-out infinite}
+.shot p{margin:0;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.shot input,.shot select{width:100%;font-size:13px}
+.line{display:grid;grid-template-columns:44px 1fr;gap:10px;align-items:center;margin-bottom:8px}
+.line img{width:44px;height:60px;object-fit:cover;border-radius:6px;background:var(--soft)}
+.line input{width:100%}
+@media (prefers-reduced-motion:reduce){.shot .art.busy{animation:none}}
 @media (max-width:760px){main{padding:24px 16px}header{padding:10px 16px;flex-wrap:wrap;gap:8px}#steps{order:3;width:100%;justify-content:space-between}#steps span{display:none}.two{grid-template-columns:1fr}h1{font-size:30px}.phone{margin:0 auto}footer{padding:10px 16px}#say{display:none}.photo{width:calc(50% - 8px)}.tile{width:calc(50% - 8px)}}
 </style>
 </head>
@@ -137,6 +156,10 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     <button type="button" class="tool" data-open="anime">
       <img src="/art/anime.jpg" alt="A city street, half photo and half anime" width="640" height="368">
       <span class="txt"><b>Anime look</b><span>Turn a picture into anime art, then make it move.</span><span class="meta">1 picture · about 7 minutes</span></span>
+    </button>
+    <button type="button" class="tool" data-open="story">
+      <img src="/art/story.jpg" alt="An anime city road seen from a motorcycle" width="640" height="368">
+      <span class="txt"><b>Story video</b><span>Write the scenes, one line each, and get a film with a narrator. Anime or realistic.</span><span class="meta">3 to 15 scenes · about 3 minutes each</span></span>
     </button>
     <button type="button" class="tool" data-open="studio">
       <img src="/art/clip.jpg" alt="A boat on a calm lake" width="640" height="368">
@@ -272,6 +295,80 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
         <a class="btn" id="get1080" download="anime-1080p.mp4" hidden>MP4 1080p (enlarged)</a>
         <button type="button" class="btn" id="asScene">Use as ad scene</button>
       </div>
+    </div>
+  </div>
+</section>
+
+<section data-screen="story1" hidden>
+  <h2>What is your story?</h2>
+  <p class="lead">One line is one scene of about two seconds. Everything is saved when you continue.</p>
+  <div class="story-form">
+    <p class="field"><label for="storyName">Name</label><input id="storyName" maxlength="60" placeholder="Evening ride"></p>
+    <div class="pick">
+      <div><b>Look</b><div class="chips" role="group" aria-label="Look">
+        <button type="button" class="chip" data-look="film">Anime film</button>
+        <button type="button" class="chip" data-look="tv">TV anime</button>
+        <button type="button" class="chip" data-look="retro">90s anime</button>
+        <button type="button" class="chip" data-look="real">Realistic</button>
+      </div></div>
+      <div><b>Shape</b><div class="chips" role="group" aria-label="Shape">
+        <button type="button" class="chip" data-tall="1">Upright 9:16</button>
+        <button type="button" class="chip" data-tall="">Wide 16:9</button>
+      </div></div>
+      <div><b>Quality</b><div class="chips" role="group" aria-label="Quality">
+        <button type="button" class="chip" data-hd="">480p · faster</button>
+        <button type="button" class="chip" data-hd="1">720p · 2–3× slower</button>
+      </div></div>
+    </div>
+    <p class="field"><label for="scenesText">Scenes, one per line <small id="sceneCount"></small></label>
+      <textarea id="scenesText" placeholder="A wide city avenue at golden hour&#10;A footbridge crossing over the road ahead&#10;Night, a street with bright shop signs"></textarea></p>
+    <p class="field"><label for="always">In every shot (keeps your subject the same)</label><input id="always" maxlength="300" placeholder="First-person view from a rider, black handlebars and brown gloves in front"></p>
+    <details>
+      <summary>Camera and guard rails</summary>
+      <div>
+        <p class="field"><label for="camera">How the camera moves in every shot</label><input id="camera" maxlength="300" placeholder="The camera rides forward smoothly, the road flows toward the viewer"></p>
+        <label><input type="checkbox" id="alone"> Keep other people and vehicles out of scenes that do not mention them</label>
+      </div>
+    </details>
+    <p><button type="button" class="link" id="example">Fill in an example</button></p>
+  </div>
+</section>
+
+<section data-screen="story2" hidden>
+  <h2>Check the pictures</h2>
+  <p class="lead">The first picture sets the style; the others start from it. Redo any you do not like before they move.</p>
+  <p class="note" id="stillState" role="status"></p>
+  <div class="shots" id="stillList"></div>
+</section>
+
+<section data-screen="story3" hidden>
+  <h2>Make them move</h2>
+  <p class="lead">Say what moves in each scene, or leave it empty for gentle motion. The Mac keeps working if you close this page.</p>
+  <p class="note" id="clipState" role="status"></p>
+  <div class="shots" id="clipList"></div>
+</section>
+
+<section data-screen="story4" hidden>
+  <div class="two">
+    <div>
+      <div class="phone" id="filmBox"><video id="film" controls playsinline hidden></video><img id="filmCover" alt="First scene"></div>
+    </div>
+    <div>
+      <h2>Sound and video</h2>
+      <p class="lead">Write what the narrator says as each scene starts. Empty lines stay quiet.</p>
+      <div id="sayList"></div>
+      <p class="note" id="sayState" role="status"></p>
+      <div class="row">
+        <label>Voice <select id="tone"><option value="friendly">Friendly</option><option value="energetic">Energetic</option><option value="serious">Serious</option></select></label>
+        <label><input type="checkbox" id="storyMusic"> Beat underneath</label>
+      </div>
+      <p class="note" id="filmState" role="status"></p>
+      <div class="row">
+        <button type="button" class="btn primary" id="join">Make the film</button>
+        <a class="btn" id="film720" download="story-720p.mp4" hidden>MP4 720p</a>
+        <a class="btn" id="film1080" download="story-1080p.mp4" hidden>MP4 1080p (enlarged)</a>
+      </div>
+      <p><label><input type="checkbox" id="filmSmooth"> Smoother motion (48 fps) in the download</label></p>
     </div>
   </div>
 </section>
@@ -687,13 +784,17 @@ const button = (label, className, act) => {
 
 // ---------- moving between screens ----------
 
-const FLOWS = { ad: ["Photos", "Scene", "Words", "Video"], anime: ["Picture", "Style", "Result"] };
+const FLOWS = {
+  ad: ["Photos", "Scene", "Words", "Video"],
+  anime: ["Picture", "Style", "Result"],
+  story: ["Story", "Pictures", "Motion", "Video"],
+};
 const flowOf = (name) => name.replace(/\d$/, "");
 const stepOf = (name) => Number(name.slice(flowOf(name).length)) || 0;
 
-function show(name) {
+function show(name, stay) {
   screen = name;
-  tell();
+  if (!stay) tell();
   document.querySelectorAll("[data-screen]").forEach((s) => (s.hidden = s.dataset.screen !== name));
   const flow = FLOWS[flowOf(name)];
   $("steps").hidden = !flow;
@@ -710,11 +811,12 @@ function show(name) {
   }
   footer();
   // Where we are survives a reload.
-  sessionStorage.setItem("where", JSON.stringify({ screen: name, adId, anime: anime.saved() }));
-  scrollTo(0, 0);
+  sessionStorage.setItem("where", JSON.stringify({ screen: name, adId, storyId: story.id, anime: anime.saved() }));
+  if (!stay) scrollTo(0, 0);
 }
 
 function reachable(flow, step) {
+  if (flow === "story") return story.reachable(step);
   if (flow === "anime") return step === 1 || (step === 2 && anime.ready()) || (step === 3 && !!anime.job);
   if (step === 1) return true;
   if (!ad || !ad.photos.length || ad.photos.some((p) => !p.checked)) return false;
@@ -726,6 +828,7 @@ async function go(name) {
     if (name === "home") await home();
     else if (name === "studio") show(name);
     else if (name.startsWith("anime")) await anime.go(name);
+    else if (name.startsWith("story")) await story.go(stepOf(name));
     else await adStep(stepOf(name));
   } catch (error) {
     tell(error);
@@ -758,6 +861,8 @@ function footer() {
     say("Saved automatically.");
   } else if (screen === "anime2") {
     anime.footer(act);
+  } else if (screen.startsWith("story")) {
+    story.footer(act);
   }
 }
 
@@ -769,6 +874,9 @@ document.querySelectorAll("[data-open]").forEach((node) => {
       adId = null;
       ad = null;
       go("ad1");
+    } else if (node.dataset.open === "story") {
+      story.reset();
+      go("story1");
     } else if (node.dataset.open === "anime") {
       anime.reset();
       go("anime1");
@@ -783,9 +891,9 @@ document.querySelectorAll("[data-step]").forEach((node) => (node.onclick = () =>
 
 async function home() {
   show("home");
-  const { ads } = await api("GET", "/api/ads");
+  const [{ ads }, { stories }] = await Promise.all([api("GET", "/api/ads"), api("GET", "/api/stories")]);
   if (screen !== "home") return;
-  const cards = [];
+  const cards = stories.slice(0, 12).map(story.card);
   for (const { id, name, step, photo, working, video } of ads.slice(0, 24)) {
     const card = element("div", undefined, "work-card");
     const art = element("div", undefined, "art");
@@ -1573,12 +1681,387 @@ $("asScene").onclick = async () => {
   }
 };
 
+// ---------- story video ----------
+
+const EXAMPLE = {
+  name: "Evening ride",
+  always: "First-person view from a motorcycle rider, black handlebars with two round mirrors and brown gloved hands in the foreground",
+  camera: "The camera rides forward smoothly, the road flows toward the viewer, the handlebars stay steady",
+  scenes: [
+    ["A wide avenue lined with glass towers and green trees, golden afternoon", "The motorcycle gathers speed", "Okay friends, I am riding through the city."],
+    ["A pedestrian footbridge crossing over the road ahead", "Riding toward the footbridge and passing under it", "Look how tall these towers are."],
+    ["Night, a warm lit coffee stall at the side of the road", "The motorcycle slows and pulls over", "Time to find some coffee."],
+  ],
+};
+// Minutes each job takes on this Mac: [picture, clip].
+const MINUTES = { "": [1, 2], 1: [2, 4.5] };
+const SCENE_SECONDS = 49 / 24 - 0.25;
+
+const story = {
+  id: null,
+  data: null,
+  jobs: {},
+  has: { video: false, render: null, tools: {} },
+  fresh: () => ({ name: "", look: "film", tall: true, hd: false, always: "", camera: "", alone: true, scenes: [], voice: "", tone: "friendly", music: false }),
+  reset() {
+    Object.assign(this, { id: null, data: this.fresh(), jobs: {}, has: { video: false, render: null, tools: {} } });
+  },
+
+  state(job) { return job ? this.jobs[job]?.state ?? "gone" : "none"; },
+  done(job) { return this.state(job) === "done"; },
+  busy(job) { return ["queued", "working"].includes(this.state(job)); },
+  every(key) { return !!this.data?.scenes.length && this.data.scenes.every((s) => this.done(s[key])); },
+  reachable(step) {
+    if (step === 1) return true;
+    if (!this.id || !this.data.scenes.length) return false;
+    return step === 2 || this.every(step === 3 ? "still" : "clip");
+  },
+
+  took(found) {
+    this.id = found.id;
+    this.data = found.story;
+    this.jobs = found.jobs;
+    this.has = found;
+  },
+  async load() { this.took(await api("GET", `/api/stories/${this.id}`)); },
+
+  // One request at a time, so a save never lands after the work it was meant to precede.
+  queue: Promise.resolve(),
+  send(method, path, body) {
+    this.queue = this.queue.catch(() => {}).then(() => api(method, path, body));
+    return this.queue;
+  },
+  async keep() {
+    if (!this.id) this.id = (await this.send("POST", "/api/stories", { name: this.data.name })).id;
+    this.took(await this.send("PUT", `/api/stories/${this.id}`, this.data));
+  },
+  async ask(what, body = {}) {
+    try {
+      tell();
+      await this.keep();
+      await this.send("POST", `/api/stories/${this.id}/${what}`, body);
+      await this.load();
+    } catch (error) {
+      tell(error);
+    }
+    this.paint();
+  },
+
+  async go(step) {
+    if (!this.data) this.reset();
+    if (this.id) await this.load();
+    while (step > 1 && !this.reachable(step)) step--;
+    show("story" + step);
+    this.paint();
+    if (step === 4 && !this.has.tools.ffmpeg) tell(new Error("ffmpeg is not installed (brew install ffmpeg)"));
+    this.watch();
+  },
+
+  // Looks again while the Mac is working, for as long as the story is on screen.
+  watching: false,
+  async watch() {
+    if (this.watching) return;
+    this.watching = true;
+    try {
+      while (screen.startsWith("story") && screen !== "story1") {
+        const working = Object.keys(this.jobs).some((job) => this.busy(job)) || this.has.render?.state === "working";
+        if (!working) break;
+        await pause(2500);
+        if (!screen.startsWith("story")) break;
+        await this.load();
+        this.paint();
+      }
+    } catch (error) {
+      tell(error);
+    }
+    this.watching = false;
+  },
+
+  paint() {
+    const step = stepOf(screen);
+    if (step === 1) this.form();
+    if (step === 2) this.pictures();
+    if (step === 3) this.clips();
+    if (step === 4) this.sound();
+    if (step) {
+      show(screen, true);
+      this.watch();
+    }
+  },
+
+  form() {
+    const d = this.data;
+    $("storyName").value = d.name;
+    $("always").value = d.always;
+    $("camera").value = d.camera;
+    $("alone").checked = d.alone;
+    $("scenesText").value = d.scenes.map((s) => s.text).join("\n");
+    this.chosen();
+  },
+  chosen() {
+    const d = this.data;
+    const press = (key, value) => document.querySelectorAll(`[data-${key}]`).forEach((node) =>
+      node.setAttribute("aria-pressed", String(node.dataset[key] === value)));
+    press("look", d.look);
+    press("tall", d.tall ? "1" : "");
+    press("hd", d.hd ? "1" : "");
+    const n = d.scenes.length;
+    const [picture, clip] = MINUTES[d.hd ? 1 : ""];
+    $("sceneCount").textContent = !n ? "up to 15"
+      : n > 15 ? `${n} — at most 15`
+      : `${n} scenes · ${Math.round(n * SCENE_SECONDS + 0.25)} s of film · about ${Math.round(n * (picture + clip))} min of work`;
+  },
+  // What was said about a scene follows its words when lines are added or moved.
+  write(text) {
+    const known = new Map();
+    for (const scene of this.data.scenes) {
+      if (!known.has(scene.text)) known.set(scene.text, []);
+      known.get(scene.text).push(scene);
+    }
+    this.data.scenes = text.split("\n").map((line) => line.trim()).filter(Boolean)
+      .map((line) => known.get(line)?.shift() || { text: line, moves: "", say: "", change: 0 });
+  },
+
+  art(job, video, empty) {
+    const box = element("div", undefined, "art" + (this.busy(job) ? " busy" : ""));
+    if (this.done(job)) {
+      const node = element(video ? "video" : "img");
+      node.src = jobImage(job);
+      if (video) Object.assign(node, { muted: true, loop: true, controls: true, playsInline: true, preload: "metadata" });
+      else node.alt = "";
+      box.append(node);
+    } else {
+      const step = this.jobs[job]?.step;
+      box.textContent = this.busy(job) ? (this.state(job) === "queued" ? "Waiting its turn" : step ? `Drawing ${step[0]}/${step[1]}` : "Working…")
+        : this.state(job) === "failed" ? "That did not work. Try again." : empty;
+    }
+    return box;
+  },
+  // Rebuilding a card restarts its video and drops the cursor, so only changed cards are.
+  list(id, key, make) {
+    const box = $(id);
+    box.classList.toggle("wide", !this.data.tall);
+    this.data.scenes.forEach((scene, number) => {
+      const jobs = [this.data.anchor, scene.still, scene.clip].map((job) => this.jobs[job]);
+      const mark = JSON.stringify([key, this.id, number, this.data.anchor, scene, jobs]);
+      const old = box.children[number];
+      if (old?.dataset.mark === mark) return;
+      const card = element("div", undefined, "shot");
+      card.dataset.mark = mark;
+      card.append(...make(scene, number));
+      if (old) old.replaceWith(card);
+      else box.append(card);
+    });
+    while (box.children.length > this.data.scenes.length) box.lastChild.remove();
+  },
+
+  pictures() {
+    const anchor = this.data.anchor;
+    $("stillState").textContent = !anchor ? "Start with one picture and see whether you like the style."
+      : this.busy(anchor) ? "Drawing the first picture…"
+      : this.data.scenes.every((s) => !s.still) ? "Happy with this style? Draw the rest, or draw it again." : "";
+    const first = !!anchor && this.data.scenes.every((s) => !s.still);
+    this.list("stillList", "still" + first, (scene, number) => {
+      const job = first && number === 0 ? anchor : scene.still;
+      const text = element("p", `${number + 1}. ${scene.text}`);
+      const parts = [this.art(job, false, "Not drawn yet"), text];
+      if (number === 0) {
+        parts.push(button(anchor ? "Draw again (redoes all)" : "Draw", "btn", () => this.ask("anchor")));
+        return parts;
+      }
+      const change = element("select");
+      change.setAttribute("aria-label", `How different scene ${number + 1} may be from the first`);
+      change.append(...[[70, "Close to the first"], [0, "A bit different"], [90, "Very different (e.g. night)"]]
+        .map(([value, label]) => new Option(label, value)));
+      change.value = scene.change || 0;
+      change.onchange = () => {
+        scene.change = Number(change.value);
+        this.keep().then(() => this.paint(), tell);
+      };
+      parts.push(change);
+      if (this.done(anchor) && !first) parts.push(button("Draw again", "btn", () => this.ask("stills", { redo: number })));
+      return parts;
+    });
+  },
+
+  clips() {
+    const left = this.data.scenes.filter((s) => !this.done(s.clip)).length;
+    $("clipState").textContent = !left ? "" : this.data.scenes.some((s) => this.busy(s.clip))
+      ? `${left} to go. About ${Math.ceil(left * MINUTES[this.data.hd ? 1 : ""][1])} minutes.` : "";
+    this.list("clipList", "clip", (scene, number) => {
+      const moves = element("input");
+      moves.value = scene.moves;
+      moves.maxLength = 300;
+      moves.placeholder = "What moves";
+      moves.setAttribute("aria-label", `What moves in scene ${number + 1}`);
+      moves.onchange = () => {
+        scene.moves = moves.value;
+        this.keep().then(() => this.paint(), tell);
+      };
+      const art = scene.clip ? this.art(scene.clip, true, "") : this.art(scene.still, false, "No picture");
+      const parts = [art, element("p", `${number + 1}. ${scene.text}`), moves];
+      if (scene.clip && !this.busy(scene.clip)) parts.push(button("Move it again", "btn", () => this.ask("clips", { redo: number })));
+      return parts;
+    });
+  },
+
+  // A rough reading speed, enough to warn before the end is cut off.
+  overrun() {
+    let free = 0;
+    this.data.scenes.forEach((scene, number) => {
+      const count = scene.say.trim().split(/\s+/).filter(Boolean).length;
+      if (count) free = Math.max(number * SCENE_SECONDS + 0.5, free) + count / 2.5;
+    });
+    return free - (this.data.scenes.length * SCENE_SECONDS + 0.25);
+  },
+  warn() {
+    const over = this.overrun();
+    $("sayState").textContent = !this.has.tools.voice && this.data.scenes.some((s) => s.say)
+      ? "The voice is not installed (run scripts/tts.sh), so these lines cannot be spoken."
+      : over > 0.3 ? `The narration runs about ${Math.ceil(over)} s past the end. Shorten some lines.` : "";
+  },
+  sound() {
+    const d = this.data;
+    const mark = JSON.stringify([this.id, d.scenes.map((s) => [s.text, s.still])]);
+    if ($("sayList").dataset.mark !== mark) {
+      $("sayList").dataset.mark = mark;
+      $("sayList").replaceChildren(...d.scenes.map((scene, number) => {
+        const row = element("div", undefined, "line");
+        const image = element("img");
+        image.src = jobImage(scene.still);
+        image.alt = "";
+        const input = element("input");
+        input.value = scene.say;
+        input.maxLength = 120;
+        input.placeholder = number ? "(quiet)" : "Okay friends, here we go.";
+        input.setAttribute("aria-label", `Narration for scene ${number + 1}: ${scene.text}`);
+        input.oninput = () => { this.data.scenes[number].say = input.value; this.warn(); };
+        input.onchange = () => this.keep().catch(tell);
+        row.append(image, input);
+        return row;
+      }));
+    }
+    this.warn();
+    $("tone").value = d.tone || "friendly";
+    $("storyMusic").checked = d.music;
+    const render = this.has.render;
+    const working = render?.state === "working";
+    $("join").disabled = working;
+    $("join").textContent = working ? "Putting it together…" : this.has.video ? "Make the film again" : "Make the film";
+    $("filmState").textContent = render?.state === "failed" ? "That did not work: " + render.error
+      : working ? "Recording the narration and joining the scenes. A few minutes with a voice." : "";
+    const video = this.has.video && !working;
+    $("film").hidden = !video;
+    $("filmCover").hidden = video;
+    $("filmCover").src = jobImage(d.scenes[0].still);
+    $("filmBox").style.aspectRatio = d.tall ? "9/16" : "16/9";
+    if (video && !$("film").src) $("film").src = `/api/stories/${this.id}/video?${secret()}&v=${Date.now()}`;
+    if (!video) $("film").removeAttribute("src");
+    const smooth = $("filmSmooth").checked ? "&smooth=1" : "";
+    for (const size of [720, 1080]) {
+      const link = $("film" + size);
+      link.hidden = !video;
+      link.href = `/api/stories/${this.id}/export?size=${size}&${secret()}${smooth}`;
+    }
+  },
+
+  footer(act) {
+    const step = stepOf(screen);
+    const d = this.data;
+    if (step === 1) {
+      const n = d.scenes.length;
+      act("Next: pictures", () => {
+        if (!d.name.trim()) d.name = d.scenes[0].text.slice(0, 60);
+        this.keep().then(() => this.go(2), tell);
+      }, !n ? "Write at least one scene." : n > 15 ? "At most 15 scenes." : "");
+    } else if (step === 2) {
+      const waiting = [d.anchor, ...d.scenes.map((s) => s.still)].some((job) => this.busy(job));
+      const missing = d.scenes.filter((s) => !this.done(s.still)).length;
+      if (waiting) act("Drawing…", null, "You can leave; the Mac keeps drawing.");
+      else if (!this.done(d.anchor)) act("Draw the first picture", () => this.ask("anchor"));
+      else if (missing) act(`Looks good, draw ${missing} scene${missing > 1 ? "s" : ""}`, () => this.ask("stills"));
+      else act("Next: motion", () => this.go(3));
+    } else if (step === 3) {
+      const waiting = d.scenes.some((s) => this.busy(s.clip));
+      const missing = d.scenes.filter((s) => !this.done(s.clip)).length;
+      if (waiting) act("Stop", () => this.ask("stop"));
+      else if (missing) act(`Make ${missing} scene${missing > 1 ? "s" : ""} move (about ${Math.ceil(missing * MINUTES[d.hd ? 1 : ""][1])} min)`, () => this.ask("clips"));
+      else act("Next: sound", () => this.go(4));
+    }
+  },
+
+  card({ id, name, scenes, drawn, picture, video }) {
+    const card = element("div", undefined, "work-card");
+    const art = element("div", undefined, "art");
+    if (picture) {
+      const image = element("img");
+      image.src = jobImage(picture);
+      image.alt = "";
+      image.loading = "lazy";
+      art.append(image);
+    } else {
+      art.append(element("span", "No picture yet", "meta"));
+    }
+    const text = element("div", undefined, "txt");
+    text.append(element("b", name), element("span", `Story video · ${video ? "Ready" : `${drawn} of ${scenes} drawn`}`, "meta"),
+      button(video ? "Watch" : "Continue", "btn", () => {
+        story.reset();
+        story.id = id;
+        // The furthest step that has what it needs.
+        go("story" + (video ? 4 : drawn ? 3 : 1));
+      }));
+    card.append(art, text);
+    return card;
+  },
+};
+story.reset();
+
+$("storyName").oninput = () => (story.data.name = $("storyName").value);
+$("always").oninput = () => (story.data.always = $("always").value);
+$("camera").oninput = () => (story.data.camera = $("camera").value);
+$("alone").onchange = () => (story.data.alone = $("alone").checked);
+$("scenesText").oninput = () => {
+  story.write($("scenesText").value);
+  story.chosen();
+  footer();
+};
+for (const [key, read] of [["look", (v) => v], ["tall", Boolean], ["hd", Boolean]]) {
+  document.querySelectorAll(`[data-${key}]`).forEach((node) => {
+    node.onclick = () => {
+      story.data[key] = read(node.dataset[key]);
+      story.chosen();
+    };
+  });
+}
+$("example").onclick = () => {
+  if (story.data.scenes.length && story.data.scenes[0].text !== EXAMPLE.scenes[0][0]) {
+    tell(new Error("Clear the scenes first, so your own words are not replaced."));
+    return;
+  }
+  Object.assign(story.data, {
+    name: story.data.name || EXAMPLE.name, always: EXAMPLE.always, camera: EXAMPLE.camera,
+    scenes: EXAMPLE.scenes.map(([text, moves, say]) => ({ text, moves, say, change: 0 })),
+  });
+  story.form();
+  footer();
+};
+$("tone").onchange = () => { story.data.tone = $("tone").value; story.keep().catch(tell); };
+$("storyMusic").onchange = () => { story.data.music = $("storyMusic").checked; story.keep().catch(tell); };
+$("filmSmooth").onchange = () => story.sound();
+$("join").onclick = () => {
+  $("film").removeAttribute("src");
+  story.ask("render");
+};
+
 // ---------- start ----------
 
 const where = JSON.parse(sessionStorage.getItem("where") || "null");
 if (where?.anime && where.screen === "anime3") {
   Object.assign(anime, where.anime);
   go("anime3");
+} else if (where?.storyId && where.screen.startsWith("story")) {
+  story.id = where.storyId;
+  go(where.screen);
 } else if (where?.adId && where.screen.startsWith("ad")) {
   adId = where.adId;
   go(where.screen);
