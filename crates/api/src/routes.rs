@@ -823,6 +823,16 @@ mod tests {
     }
 
     #[test]
+    fn the_studio_and_each_tool_have_a_drawing() {
+        has(&["class=\"mark\""]);
+        assert_eq!(
+            PAGE.matches("class=\"art-svg\" viewBox=\"0 0 240 150\"")
+                .count(),
+            3
+        );
+    }
+
+    #[test]
     fn a_build_is_picked_up_again_and_shared_between_tabs() {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
