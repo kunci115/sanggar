@@ -444,6 +444,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sanggar-ad"
+version = "0.1.0"
+
+[[package]]
 name = "sanggar-api"
 version = "0.1.0"
 dependencies = [
