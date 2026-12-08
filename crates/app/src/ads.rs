@@ -12,7 +12,7 @@ use sanggar_ad::music::{RATE, beat};
 use sanggar_ad::product::{Patch, despeckle, hide};
 use sanggar_ad::raster::Picture;
 use sanggar_ad::render::{Scene, frame, render};
-use sanggar_ad::storyboard::{Area, FPS, template};
+use sanggar_ad::storyboard::{Area, FPS, Source, template};
 use sanggar_media::file::write_atomically;
 use sanggar_media::{picture, wav};
 use serde::{Deserialize, Serialize};
@@ -261,7 +261,7 @@ impl Ads {
     /// O(p) pixels.
     pub fn preview(&self, id: u32, scene: &Path, shot: usize) -> Result<Vec<u8>, Error> {
         let ad = self.get(id)?;
-        let composed = self.compose(id, &ad, scene)?;
+        let composed = self.compose(id, &ad, scene, Some(shot))?;
         let length = composed.shots.get(shot).ok_or(Error::Missing)?.frames;
         let half = (self.output.0 / 2, self.output.1 / 2);
         // The page only needs a small one; tests render tiny frames already.
@@ -274,8 +274,28 @@ impl Ads {
     ///
     /// # Complexity
     /// O(1) once made, else O(p) pixels.
-    pub fn thumbnail(&self, _id: u32, _scene: &Path) -> Result<Vec<u8>, Error> {
-        Err(Error::Missing)
+    pub fn thumbnail(&self, id: u32, scene: &Path) -> Result<Vec<u8>, Error> {
+        let kept = self.folder(id).join("thumb.png");
+        if let Ok(bytes) = std::fs::read(&kept) {
+            return Ok(bytes);
+        }
+        let ad = self.get(id)?;
+        // The second to last shot shows the product and the scene around it.
+        let shot = template(ad.photos.len(), ad.anchor, ad.tall)
+            .len()
+            .saturating_sub(2);
+        let composed = self.compose(id, &ad, scene, Some(shot))?;
+        let size = (self.output.0.div_ceil(4), self.output.1.div_ceil(4));
+        let made = frame(&composed, shot, 0, size).ok_or(Error::Missing)?;
+        let bytes =
+            picture::encode(made.width(), made.height(), made.data()).map_err(Error::Storage)?;
+        // Drawing is done without the lock so that several can be drawn at once; the picture
+        // is kept only if the project has not changed in the meantime.
+        let _held = lock(&self.writing);
+        if self.get(id)? == ad {
+            write_atomically(&kept, &bytes).map_err(storage)?;
+        }
+        Ok(bytes)
     }
 
     /// Starts rendering on another thread.
@@ -338,7 +358,7 @@ impl Ads {
     /// # Complexity
     /// O(p) for the pixels of the scene and the photos.
     fn prepare(&self, id: u32, ad: &Ad, material: &Material) -> Result<Work, Error> {
-        let mut scene = self.compose(id, ad, &material.scene)?;
+        let mut scene = self.compose(id, ad, &material.scene, None)?;
         scene.captions = material
             .captions
             .iter()
@@ -360,11 +380,12 @@ impl Ads {
         })
     }
 
-    /// The scene with the product stood in it, once per photo.
+    /// The scene with the product stood in it, once per photo that will be drawn: all of
+    /// them for a video, or only the one shot `only` shows.
     ///
     /// # Complexity
-    /// O(n p) for n photos.
-    fn compose(&self, id: u32, ad: &Ad, scene: &Path) -> Result<Scene, Error> {
+    /// O(n p) for the n photos drawn; O(p) for one shot.
+    fn compose(&self, id: u32, ad: &Ad, scene: &Path, only: Option<usize>) -> Result<Scene, Error> {
         let bytes = std::fs::read(scene).map_err(storage)?;
         let drawn = read_picture(&bytes)?;
         let whole = Area {
@@ -374,15 +395,31 @@ impl Ads {
             height: drawn.height() as f32,
         };
         let empty = drawn.resample(whole, self.master.0, self.master.1);
-        let stood = ad
-            .photos
-            .iter()
-            .map(|p| Ok(stand(&empty, &self.prepared(id, p)?, ad.anchor, ad.tall)))
-            .collect::<Result<Vec<_>, Error>>()?;
-        let shots = template(stood.len(), ad.anchor, ad.tall);
+        let shots = template(ad.photos.len(), ad.anchor, ad.tall);
         if shots.is_empty() {
             return invalid("add a product photo first");
         }
+        let wanted = match only {
+            Some(number) => match shots.get(number).ok_or(Error::Missing)?.source {
+                Source::Product(photo) => Some(photo),
+                Source::Opening => None,
+            },
+            None => None,
+        };
+        let stood = ad
+            .photos
+            .iter()
+            .enumerate()
+            .map(|(index, photo)| {
+                if only.is_none() || wanted == Some(index) {
+                    let cut = self.prepared(id, photo)?;
+                    Ok(stand(&empty, &cut, ad.anchor, ad.tall))
+                } else {
+                    // Holds the place so that the shots still find theirs by number.
+                    Ok(Picture::filled(1, 1, [0, 0, 0, 0]))
+                }
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         Ok(Scene {
             empty,
             stood,
@@ -442,7 +479,10 @@ impl Ads {
     /// O(s) in its size.
     fn write(&self, id: u32, ad: &Ad) -> Result<(), Error> {
         let bytes = serde_json::to_vec_pretty(ad).map_err(|e| Error::Storage(e.to_string()))?;
-        write_atomically(&self.folder(id).join("ad.json"), &bytes).map_err(storage)
+        write_atomically(&self.folder(id).join("ad.json"), &bytes).map_err(storage)?;
+        // The kept picture shows the project as it was; there may be none yet.
+        let _ = std::fs::remove_file(self.folder(id).join("thumb.png"));
+        Ok(())
     }
 }
 
@@ -474,8 +514,17 @@ impl Work {
             sound
         } else {
             let spoken = self.folder.join("spoken.wav");
+            let record = self.folder.join("spoken.txt");
             let manner = manner(&self.style);
-            self.tools.narrate(&self.voice, manner, &sound, &spoken)?;
+            // Speaking takes far longer than anything else here, so it is done again only
+            // when the manner, the words or the length of the music differ.
+            let script = format!("{manner}\n{total}\n{}", self.voice);
+            let same = std::fs::read_to_string(&record).is_ok_and(|old| old == script);
+            if !(same && spoken.is_file()) {
+                let _ = std::fs::remove_file(&record);
+                self.tools.narrate(&self.voice, manner, &sound, &spoken)?;
+                write_atomically(&record, script.as_bytes()).map_err(|e| e.to_string())?;
+            }
             spoken
         };
         let mut encoder = self.tools.encoder(self.output, FPS, &sound, &partial)?;

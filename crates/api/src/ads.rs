@@ -11,6 +11,29 @@ use serde_json::{Value, json};
 
 use crate::routes::{Outgoing, parameter, refusal, reply};
 
+/// What a list shows about one project; `None` if it cannot be read.
+///
+/// # Complexity
+/// O(s) in the size of the project.
+fn summary(studio: &Studio, id: u32, name: &str) -> Option<Value> {
+    let ads = studio.ads();
+    let ad = ads.get(id).ok()?;
+    let checked = !ad.photos.is_empty() && ad.photos.iter().all(|p| p.checked);
+    let step = match (checked, ad.background) {
+        (false, _) => 1,
+        (true, None) => 2,
+        (true, Some(_)) => 3,
+    };
+    Some(json!({
+        "id": id,
+        "name": name,
+        "step": step,
+        "photo": ad.photos.first().map(|p| p.id),
+        "working": matches!(ads.rendering(id), Some(Render::Working(..))),
+        "video": ads.video(id).is_some(),
+    }))
+}
+
 /// Answers a call below `/api/ads`; `rest` is what follows it.
 ///
 /// # Complexity
@@ -20,7 +43,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("GET", []) => studio.ads().list().map(|ads| {
             let ads: Vec<Value> = ads
                 .into_iter()
-                .map(|(id, name)| json!({ "id": id, "name": name }))
+                .filter_map(|(id, name)| summary(studio, id, &name))
                 .collect();
             reply(200, &json!({ "ads": ads }))
         }),
@@ -76,6 +99,10 @@ fn one(
                 "image/png",
                 ads.preview(id, &scene, shot.unwrap_or(1))?,
             ))
+        }
+        ("GET", ["thumb"]) => {
+            let scene = scene_of(studio, &ads.get(id)?)?;
+            Ok(file("image/png", ads.thumbnail(id, &scene)?))
         }
         ("POST", ["render"]) => render(studio, id, body),
         ("GET", ["video"]) => {

@@ -765,14 +765,14 @@ document.querySelectorAll("[data-step]").forEach((node) => (node.onclick = () =>
 async function home() {
   show("home");
   const { ads } = await api("GET", "/api/ads");
-  const found = await Promise.all(ads.slice(0, 12).map((a) => api("GET", `/api/ads/${a.id}`).catch(() => null)));
   if (screen !== "home") return;
-  const cards = found.filter(Boolean).map(({ id, ad: project, video, render }) => {
+  const cards = [];
+  for (const { id, name, step, photo, working, video } of ads.slice(0, 24)) {
     const card = element("div", undefined, "work-card");
     const art = element("div", undefined, "art");
-    const checked = project.photos.length && project.photos.every((p) => p.checked);
-    const source = checked && project.background ? `/api/ads/${id}/frame?shot=6&${secret()}`
-      : project.photos.length ? `/api/ads/${id}/photos/${project.photos[0].id}?${secret()}` : null;
+    // A small kept picture once there is a scene, before that the first cut-out.
+    const source = step === 3 ? `/api/ads/${id}/thumb?${secret()}&v=${Date.now()}`
+      : photo ? `/api/ads/${id}/photos/${photo}?${secret()}` : null;
     if (source) {
       const image = element("img");
       image.src = source;
@@ -782,18 +782,17 @@ async function home() {
     } else {
       art.append(element("span", "No photo yet", "meta"));
     }
-    const step = !checked ? 1 : !project.background ? 2 : 3;
-    const status = render?.state === "working" ? "Making the video" : video ? "Ready" : `Step ${step} of 4 · ${FLOWS.ad[step - 1]}`;
+    const status = working ? "Making the video" : video ? "Ready" : `Step ${step} of 4 · ${FLOWS.ad[step - 1]}`;
     const text = element("div", undefined, "txt");
-    text.append(element("b", project.name), element("span", "Product ad · " + status, "meta"),
+    text.append(element("b", name), element("span", "Product ad · " + status, "meta"),
       button(video ? "Watch" : "Continue", "btn", () => {
         adId = id;
-        ad = project;
-        go("ad" + (video || render?.state === "working" ? 4 : step));
+        ad = null;
+        go("ad" + (video || working ? 4 : step));
       }));
     card.append(art, text);
-    return card;
-  });
+    cards.push(card);
+  }
   $("workList").replaceChildren(...cards);
   $("work").hidden = !cards.length;
 }
