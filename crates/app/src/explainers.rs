@@ -121,7 +121,25 @@ impl Explainers {
     pub fn save(&self, id: u32, asked: &Explainer) -> Result<(), Error> {
         check(asked)?;
         let _held = lock(&self.writing);
-        self.get(id)?;
+        let old = self.get(id)?;
+        // The name and the language chip are not in the film; everything else is.
+        let seen = Explainer {
+            name: asked.name.clone(),
+            language: asked.language.clone(),
+            ..old
+        };
+        if seen != *asked {
+            if matches!(self.rendering(id), Some(Render::Working(..))) {
+                return Err(Error::Busy);
+            }
+            match std::fs::remove_file(self.folder(id).join("film.mp4")) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(storage(error));
+                }
+                _ => {}
+            }
+            lock(&self.board).remove(&id);
+        }
         self.write(id, asked)
     }
 

@@ -411,7 +411,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     </div>
     <div>
       <h2>Sound and video</h2>
-      <p class="lead">Tap a picture to see that line. Captions follow the voice.</p>
+      <p class="lead">Captions follow the voice. Change anything and make it again.</p>
       <div class="looks" id="explainLooks"></div>
       <div class="row">
         <label><input type="checkbox" id="explainVoice"> Read the lines aloud</label>
@@ -2265,6 +2265,8 @@ const explain = {
     $("explainHd").checked = d.hd;
     const render = this.has.render;
     const working = render?.state === "working";
+    for (const id of ["explainVoice", "explainMusic", "explainHd"]) $(id).disabled = working;
+    $("explainTone").disabled = working || !d.voice;
     $("explainMake").disabled = working;
     $("explainMake").textContent = working ? "Making it…" : this.has.video ? "Make the video again" : "Make the video";
     $("explainState").textContent = render?.state === "failed" ? "That did not work: " + render.error
@@ -2274,6 +2276,7 @@ const explain = {
     $("explainProgress").hidden = !working || !render.done;
     if (working) Object.assign($("explainProgress"), { max: render.total, value: render.done });
     const video = this.has.video && !working;
+    $("explainLooks").hidden = video;
     $("explainFilm").hidden = !video;
     $("explainStill").hidden = video;
     $("explainStill").src = this.still(this.shown);
@@ -2283,7 +2286,7 @@ const explain = {
     $("explainDownload").hidden = !video;
     $("explainDownload").href = source;
   },
-  // A tapped line shows its picture again in place of a finished video.
+  // Looks again while the video is being made.
   async watch() {
     if (this.watching || screen !== "explain2") return;
     this.watching = true;
@@ -2374,7 +2377,6 @@ $("explainTone").onchange = () => explain.choose({ tone: $("explainTone").value 
 $("explainMusic").onchange = () => explain.choose({ music: $("explainMusic").checked });
 $("explainHd").onchange = () => explain.choose({ hd: $("explainHd").checked });
 $("explainMake").onclick = () => explain.make();
-$("explainLooks").onclick = () => $("explainFilm").pause();
 
 // ---------- start ----------
 
