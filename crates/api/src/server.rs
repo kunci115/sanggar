@@ -86,6 +86,7 @@ fn answer(studio: &Studio, guard: &Guard, mut request: Request) {
             status: 413,
             content_type: "application/json",
             body: br#"{"error":"request too large"}"#.to_vec(),
+            file: None,
         }
     } else {
         handle(studio, guard, &incoming)
@@ -107,6 +108,41 @@ fn answer(studio: &Studio, guard: &Guard, mut request: Request) {
     }
     // The client may be gone; nothing is left to do then.
     let _ = request.respond(response);
+}
+
+/// The part of a file that a `Range` header asks for.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Span {
+    /// All of it: nothing, or nothing understood, was asked.
+    Whole,
+    /// `length` bytes from `start`.
+    Part {
+        /// First byte.
+        start: u64,
+        /// How many.
+        length: u64,
+    },
+    /// Beyond the end.
+    Beyond,
+}
+
+/// Reads a `Range` header naming one range of bytes of a file of `length` bytes.
+///
+/// # Complexity
+/// O(n) in the length of the header.
+#[allow(dead_code)]
+fn span(_range: &str, _length: u64) -> Span {
+    Span::Whole
+}
+
+/// Whether answering may take so long that it must not occupy a serving thread.
+///
+/// # Complexity
+/// O(n) in the length of the address.
+#[allow(dead_code)]
+fn slow(_url: &str) -> bool {
+    false
 }
 
 /// 32 random bytes as hexadecimal.
@@ -221,7 +257,36 @@ mod tests {
     use sanggar_engine::runner::{Backend, BackendError, Request};
     use sanggar_models::manifest::Manifest;
 
-    use super::{Arc, HttpRemote, Studio, Value, json, listen};
+    use super::{Arc, HttpRemote, Span, Studio, Value, json, listen, slow, span};
+
+    #[test]
+    fn one_range_of_bytes_is_understood() {
+        let part = |start, length| Span::Part { start, length };
+        assert_eq!(span("bytes=0-99", 1000), part(0, 100));
+        assert_eq!(span("bytes=900-", 1000), part(900, 100));
+        assert_eq!(span("bytes=900-5000", 1000), part(900, 100));
+        assert_eq!(span("bytes=-100", 1000), part(900, 100));
+        assert_eq!(span("bytes=-5000", 1000), part(0, 1000));
+        assert_eq!(span("bytes=1000-", 1000), Span::Beyond);
+        assert_eq!(span("bytes=0-", 0), Span::Beyond);
+        for odd in [
+            "",
+            "bytes=",
+            "bytes=5-2",
+            "bytes=a-b",
+            "bytes=0-1,4-5",
+            "lines=1-2",
+        ] {
+            assert_eq!(span(odd, 1000), Span::Whole, "{odd}");
+        }
+    }
+
+    #[test]
+    fn exports_are_answered_off_the_serving_threads() {
+        assert!(slow("/api/jobs/3/export?size=720"));
+        assert!(!slow("/api/jobs/3/image?token=export"));
+        assert!(!slow("/api/status"));
+    }
     use crate::mcp::Remote;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\0IHDR\0\0\0\0\0\0\0\0IEND\0\0\0\0";

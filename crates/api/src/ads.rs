@@ -209,6 +209,7 @@ fn file(content_type: &'static str, body: Vec<u8>) -> Outgoing {
         status: 200,
         content_type,
         body,
+        file: None,
     }
 }
 

@@ -280,6 +280,7 @@ impl Studio {
         let clip = self.job(id)?.is_some_and(|job| job.request.frames > 1);
         let source = self.image(id).filter(|_| clip).ok_or(Error::NotRunnable)?;
         crate::export::resized(
+            &std::sync::Mutex::new(()),
             self.ads.programs(),
             &source,
             &self.layout.root().join("exports"),

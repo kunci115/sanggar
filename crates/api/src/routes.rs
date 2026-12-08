@@ -37,6 +37,8 @@ pub struct Outgoing {
     pub content_type: &'static str,
     /// Response body.
     pub body: Vec<u8>,
+    /// A file to send instead of `body`, read as it goes out and in parts if asked.
+    pub file: Option<std::path::PathBuf>,
 }
 
 /// Who may talk to the server.
@@ -83,6 +85,7 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
             status: 200,
             content_type: "text/html; charset=utf-8",
             body: PAGE.into(),
+            file: None,
         };
     }
     if let Some(picture) = art(path).filter(|_| request.method == "GET") {
@@ -90,6 +93,7 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
             status: 200,
             content_type: "image/jpeg",
             body: picture.to_vec(),
+            file: None,
         };
     }
     let bearer = request.authorization.strip_prefix("Bearer ");
@@ -142,6 +146,7 @@ fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str], query: &str) -> 
                         "image/png"
                     },
                     body,
+                    file: None,
                 },
                 Err(_) => refusal(404, "no image"),
             },
@@ -160,6 +165,7 @@ fn one(studio: &Studio, method: &str, id: JobId, rest: &[&str], query: &str) -> 
                         status: 200,
                         content_type: "video/mp4",
                         body,
+                        file: None,
                     },
                     Err(_) => refusal(404, "no video"),
                 },
@@ -384,6 +390,7 @@ pub(crate) fn reply(status: u16, value: &Value) -> Outgoing {
         status,
         content_type: "application/json",
         body: value.to_string().into_bytes(),
+        file: None,
     }
 }
 
@@ -875,6 +882,29 @@ mod tests {
         ]);
         has(&["if (studioShown()) await refresh();"]);
         assert!(!PAGE.contains("video.src = `/api/jobs/${job.id}/image"));
+    }
+
+    #[test]
+    fn a_picture_or_clip_is_sent_from_its_file() {
+        let server = Server::new("from-file");
+        let (_, made) = server.call("POST", "/api/jobs", r#"{"prompt":"a"}"#);
+        let path = format!("/api/jobs/{}", made["id"]);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while server.call("GET", &path, "").1["state"] != "done" {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let asked = Incoming {
+            method: "GET".into(),
+            url: format!("{path}/image?token={}", server.guard.token),
+            host: format!("127.0.0.1:{}", server.guard.port),
+            authorization: String::new(),
+            body: Vec::new(),
+        };
+        let got = handle(server.studio.as_ref().unwrap(), &server.guard, &asked);
+        assert_eq!((got.status, got.content_type), (200, "image/png"));
+        assert!(got.body.is_empty(), "the file is not read into memory");
+        assert!(got.file.unwrap().is_file());
     }
 
     #[test]
