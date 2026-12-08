@@ -244,4 +244,22 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn text_above_the_product_never_covers_it() {
+        let base = 0.66;
+        for tall in [0.2, 0.32, 0.38] {
+            let shots = template(3, (0.5, base), tall);
+            // Every product shot but the close-up has its text on top; the end card more.
+            for (index, room) in [(1, 0.27), (2, 0.27), (3, 0.27), (5, 0.27), (6, 0.33)] {
+                for camera in [shots[index].from, shots[index].to] {
+                    let seen = view(camera, 2160, 3840);
+                    let top = ((base - tall) * 3840.0 - seen.y) / seen.height;
+                    let foot = (base * 3840.0 - seen.y) / seen.height;
+                    assert!(top >= room, "shot {index}, tall {tall}: {top}");
+                    assert!(foot <= 0.95, "shot {index}, tall {tall}: {foot}");
+                }
+            }
+        }
+    }
 }
