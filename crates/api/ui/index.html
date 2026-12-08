@@ -159,7 +159,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     </button>
     <button type="button" class="tool" data-open="story">
       <img src="/art/story.jpg" alt="An anime city road seen from a motorcycle" width="640" height="368">
-      <span class="txt"><b>Story video</b><span>Write the scenes, one line each, and get a film with a narrator. Anime or realistic.</span><span class="meta">3 to 15 scenes · about 3 minutes each</span></span>
+      <span class="txt"><b>Story video</b><span>Write the scenes, one line each, and get a film with a narrator. Anime or realistic.</span><span class="meta">Up to 15 scenes · about 3 minutes each</span></span>
     </button>
     <button type="button" class="tool" data-open="studio">
       <img src="/art/clip.jpg" alt="A boat on a calm lake" width="640" height="368">
@@ -846,7 +846,7 @@ function footer() {
     next.disabled = !!why;
     say(why || "");
   };
-  bar.hidden = ["home", "studio", "ad4", "anime1", "anime3"].includes(screen);
+  bar.hidden = ["home", "studio", "ad4", "anime1", "anime3", "story4"].includes(screen);
   if (bar.hidden) return;
   $("back").onclick = () => go(stepOf(screen) > 1 ? flowOf(screen) + (stepOf(screen) - 1) : "home");
   if (screen === "ad1") {
@@ -1688,9 +1688,9 @@ const EXAMPLE = {
   always: "First-person view from a motorcycle rider, black handlebars with two round mirrors and brown gloved hands in the foreground",
   camera: "The camera rides forward smoothly, the road flows toward the viewer, the handlebars stay steady",
   scenes: [
-    ["A wide avenue lined with glass towers and green trees, golden afternoon", "The motorcycle gathers speed", "Okay friends, I am riding through the city."],
-    ["A pedestrian footbridge crossing over the road ahead", "Riding toward the footbridge and passing under it", "Look how tall these towers are."],
-    ["Night, a warm lit coffee stall at the side of the road", "The motorcycle slows and pulls over", "Time to find some coffee."],
+    ["A wide avenue lined with glass towers and green trees, golden afternoon", "The motorcycle gathers speed", "Hey, city ride!", 0],
+    ["A pedestrian footbridge crossing over the road ahead", "Riding toward the footbridge and passing under it", "Under the bridge.", 0],
+    ["Night, a warm lit coffee stall at the side of the road", "The motorcycle slows and pulls over", "Coffee time.", 90],
   ],
 };
 // Minutes each job takes on this Mac: [picture, clip].
@@ -2007,8 +2007,8 @@ const story = {
       button(video ? "Watch" : "Continue", "btn", () => {
         story.reset();
         story.id = id;
-        // The furthest step that has what it needs.
-        go("story" + (video ? 4 : drawn ? 3 : 1));
+        // The furthest step that may have what it needs; go() steps back if not.
+        go("story" + (video ? 4 : drawn === scenes ? 3 : picture ? 2 : 1));
       }));
     card.append(art, text);
     return card;
@@ -2040,7 +2040,7 @@ $("example").onclick = () => {
   }
   Object.assign(story.data, {
     name: story.data.name || EXAMPLE.name, always: EXAMPLE.always, camera: EXAMPLE.camera,
-    scenes: EXAMPLE.scenes.map(([text, moves, say]) => ({ text, moves, say, change: 0 })),
+    scenes: EXAMPLE.scenes.map(([text, moves, say, change]) => ({ text, moves, say, change })),
   });
   story.form();
   footer();

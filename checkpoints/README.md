@@ -6,6 +6,7 @@ before picking up work. Add a new file for each milestone; do not rewrite old on
 | Checkpoint | Covers |
 | --- | --- |
 | [2026-12-08](2026-12-08-guided-studio.md) | guided web studio, product ads with voice, exports, first speed pass |
+| [2026-12-08](2026-12-08-story-video.md) | Story video: films in scenes from the web |
 
 Each checkpoint uses three labels:
 

@@ -102,7 +102,7 @@ pub fn picture_prompt(name: &str, always: &str, seen: &str, alone: bool) -> Stri
 ///
 /// # Complexity
 /// O(n) in the length of the texts.
-pub fn motion_prompt(name: &str, seen: &str, moves: &str, camera: &str, _alone: bool) -> String {
+pub fn motion_prompt(name: &str, seen: &str, moves: &str, camera: &str, alone: bool) -> String {
     let tidy = |text: &str| text.trim().trim_end_matches('.').to_owned();
     let moves = match tidy(moves) {
         given if given.is_empty() => "The scene comes alive with gentle movement".to_owned(),
@@ -117,7 +117,20 @@ pub fn motion_prompt(name: &str, seen: &str, moves: &str, camera: &str, _alone: 
         given if given.is_empty() => String::new(),
         given => format!(" {given}."),
     };
-    format!("{}. {moves}.{camera} Clean clear air.{shot}", tidy(seen))
+    let nobody = alone
+        && !mentions(seen, VEHICLES)
+        && !mentions(seen, PEOPLE)
+        && !mentions(&moves, VEHICLES)
+        && !mentions(&moves, PEOPLE);
+    let rule = if nobody {
+        " No other vehicles or people appear."
+    } else {
+        ""
+    };
+    format!(
+        "{}. {moves}.{camera}{rule} Clean clear air.{shot}",
+        tidy(seen)
+    )
 }
 
 #[cfg(test)]

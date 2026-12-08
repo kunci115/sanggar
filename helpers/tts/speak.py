@@ -23,6 +23,15 @@ def timed(text):
     return [(float(m.group(1)), m.group(2)) for m in found]
 
 
+def spoken(audio, rate, np):
+    """`audio` without the silence the model leaves around it. O(n)."""
+    loud = np.flatnonzero(np.abs(audio) > 0.02 * np.abs(audio).max())
+    if loud.size == 0:
+        return audio
+    margin = int(0.05 * rate)
+    return audio[max(loud[0] - margin, 0):loud[-1] + margin]
+
+
 def main() -> None:
     import numpy as np
     from mlx_audio.audio_io import write
@@ -54,6 +63,7 @@ def main() -> None:
                                    prompt_audio=sample, prompt_text=first)))
     track, free = np.zeros(0, dtype=opening.dtype), 0
     for at, audio in placed:
+        audio = spoken(audio, rate, np)
         start = max(int(at * rate), free)
         quiet = np.zeros(start - len(track), dtype=opening.dtype)
         track = np.concatenate([track, quiet, audio])
