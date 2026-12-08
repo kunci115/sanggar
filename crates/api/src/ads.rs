@@ -54,13 +54,36 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         },
         _ => return refusal(404, "no such route"),
     };
-    outcome.unwrap_or_else(|error| match error {
+    outcome.unwrap_or_else(|error| told(error, "another ad is being made"))
+}
+
+/// An error as a response; `busy` says what is in the way.
+///
+/// # Complexity
+/// O(n) in the length of the reason.
+pub(crate) fn told(error: Error, busy: &str) -> Outgoing {
+    match error {
         Error::Missing => refusal(404, "not found"),
         Error::Invalid(why) => refusal(400, &why),
-        Error::Busy => refusal(409, "another ad is being made"),
+        Error::Busy => refusal(409, busy),
         Error::Tool(why) => refusal(503, &why),
         Error::Storage(why) => refusal(500, &why),
-    })
+    }
+}
+
+/// How a render stands, for a page.
+///
+/// # Complexity
+/// O(n) in the length of a failure's reason.
+pub(crate) fn progress(render: Option<Render>) -> Value {
+    match render {
+        None => json!(null),
+        Some(Render::Working(done, total)) => {
+            json!({ "state": "working", "done": done, "total": total })
+        }
+        Some(Render::Done) => json!({ "state": "done" }),
+        Some(Render::Failed(why)) => json!({ "state": "failed", "error": why }),
+    }
 }
 
 /// Calls that name one ad.
@@ -127,14 +150,7 @@ fn create(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
 /// O(s) in the size of the project.
 fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
     let ad = studio.ads().get(id)?;
-    let render = match studio.ads().rendering(id) {
-        None => json!(null),
-        Some(Render::Working(done, total)) => {
-            json!({ "state": "working", "done": done, "total": total })
-        }
-        Some(Render::Done) => json!({ "state": "done" }),
-        Some(Render::Failed(why)) => json!({ "state": "failed", "error": why }),
-    };
+    let render = progress(studio.ads().rendering(id));
     let tools = studio.tools();
     Ok(reply(
         200,

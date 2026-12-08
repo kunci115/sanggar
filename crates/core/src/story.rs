@@ -33,7 +33,7 @@ pub fn look(name: &str) -> Option<&'static str> {
 ///
 /// # Complexity
 /// O(n) in the length of the texts.
-pub fn picture_prompt(name: &str, always: &str, seen: &str) -> String {
+pub fn picture_prompt(name: &str, always: &str, seen: &str, _alone: bool) -> String {
     [look(name).unwrap_or_default(), always, seen]
         .into_iter()
         .map(|part| part.trim().trim_end_matches('.'))
@@ -47,7 +47,7 @@ pub fn picture_prompt(name: &str, always: &str, seen: &str) -> String {
 ///
 /// # Complexity
 /// O(n) in the length of the texts.
-pub fn motion_prompt(name: &str, seen: &str, moves: &str) -> String {
+pub fn motion_prompt(name: &str, seen: &str, moves: &str, _camera: &str) -> String {
     let tidy = |text: &str| text.trim().trim_end_matches('.').to_owned();
     let moves = match tidy(moves) {
         given if given.is_empty() => "The scene comes alive with gentle movement".to_owned(),
@@ -67,28 +67,63 @@ mod tests {
 
     #[test]
     fn a_picture_is_asked_with_the_look_and_what_never_changes() {
-        let made = picture_prompt(
-            "film",
-            " a rider's handlebars ",
-            "a bridge | riding under it",
-        );
+        let made = picture_prompt("film", " a rider's handlebars ", "a bridge.", false);
         assert!(made.starts_with("Hand-painted anime movie art"), "{made}");
         assert!(made.ends_with("a rider's handlebars. a bridge."), "{made}");
     }
 
     #[test]
+    fn nobody_is_invited_into_a_scene_that_mentions_nobody() {
+        let empty = picture_prompt("real", "", "a quiet road under a bridge", true);
+        assert!(
+            empty.ends_with("No other people and no vehicles."),
+            "{empty}"
+        );
+        for busy in [
+            "a blue bus ahead",
+            "an old woman at a stall",
+            "orang di pasar",
+        ] {
+            let made = picture_prompt("real", "", busy, true);
+            assert!(!made.contains("No other people"), "{made}");
+        }
+    }
+
+    #[test]
+    fn vehicles_seen_from_the_riders_eyes_drive_away() {
+        let made = picture_prompt(
+            "film",
+            "First-person view from a rider",
+            "a bus ahead",
+            true,
+        );
+        assert!(made.ends_with("seen from behind."), "{made}");
+        let side = picture_prompt("film", "", "a bus at a stop", true);
+        assert!(!side.contains("seen from behind"), "{side}");
+    }
+
+    #[test]
     fn movement_is_what_was_said_or_else_gentle() {
-        let said = motion_prompt("film", "a bridge", "riding under it.");
-        assert!(said.starts_with("a bridge. riding under it."), "{said}");
+        let said = motion_prompt(
+            "film",
+            "a bridge",
+            "riding under it.",
+            "The camera rides on",
+        );
+        assert!(
+            said.starts_with("a bridge. riding under it. The camera rides on."),
+            "{said}"
+        );
         assert!(said.contains("Anime film shot"), "{said}");
-        let quiet = motion_prompt("real", "a bridge", " ");
+        let quiet = motion_prompt("real", "a bridge", " ", "");
         assert!(quiet.contains("gentle"), "{quiet}");
         assert!(!quiet.contains("Anime"), "{quiet}");
     }
 
     #[test]
-    fn only_the_three_looks_exist() {
+    fn only_the_four_looks_exist() {
         assert!(look("tv").is_some());
+        assert!(look("retro").is_some());
         assert!(look("oil painting").is_none());
     }
 }

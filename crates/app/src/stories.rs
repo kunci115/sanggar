@@ -18,7 +18,6 @@ use crate::tools::{CLIP_SECONDS, FADE, Tools};
 pub const MOST_SCENES: usize = 15;
 
 /// The most characters of one scene's narration.
-#[allow(dead_code)] // red: not checked yet
 const MOST_SPOKEN: usize = 120;
 
 /// One scene.
@@ -57,6 +56,12 @@ pub struct Story {
     /// What is in every scene.
     #[serde(default)]
     pub always: String,
+    /// How the camera moves in every shot.
+    #[serde(default)]
+    pub camera: String,
+    /// Keep people and vehicles out of scenes that mention none.
+    #[serde(default)]
+    pub alone: bool,
     /// The scenes in order.
     #[serde(default)]
     pub scenes: Vec<Scene>,
@@ -154,16 +159,25 @@ impl Stories {
                 known.entry(scene.text.clone()).or_default().push(scene);
             }
         }
-        // Job numbers come only from what is kept here, never from what was sent.
+        // Job numbers come only from what is kept here, never from what was sent. A picture
+        // is kept while its words and freedom are; its clip while the movement and size are.
         let scenes = asked
             .scenes
             .iter()
             .map(|scene| {
                 let kept = known.get_mut(&scene.text).and_then(Vec::pop);
-                kept.unwrap_or_else(|| Scene {
-                    text: scene.text.clone(),
-                    ..Scene::default()
-                })
+                let still = kept
+                    .as_ref()
+                    .filter(|k| k.change == scene.change)
+                    .and_then(|k| k.still);
+                let clip = kept
+                    .filter(|k| still.is_some() && k.moves == scene.moves && old.hd == asked.hd)
+                    .and_then(|k| k.clip);
+                Scene {
+                    still,
+                    clip,
+                    ..scene.clone()
+                }
             })
             .collect();
         let story = Story {
@@ -281,8 +295,8 @@ fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> R
     } else {
         vec![0; seconds as usize * RATE as usize]
     };
-    let voice = (String::new(), manner(&story.tone));
-    let voice = (voice.0.as_str(), voice.1);
+    let script = script(story);
+    let voice = (script.as_str(), manner(&story.tone));
     let sound = soundtrack(tools, folder, &music, voice)?;
     let part = folder.join("film.part");
     let video = folder.join("film.mp4");
@@ -294,6 +308,24 @@ fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> R
         let _ = std::fs::remove_file(&part);
     }
     made
+}
+
+/// What the voice program is given: a line for each scene that has words, with the second
+/// its scene starts.
+///
+/// # Complexity
+/// O(s) in the size of the project.
+fn script(story: &Story) -> String {
+    let lines = story
+        .scenes
+        .iter()
+        .enumerate()
+        .filter_map(|(number, scene)| {
+            let words = scene.say.split_whitespace().collect::<Vec<_>>().join(" ");
+            let starts = number as f64 * (CLIP_SECONDS - FADE);
+            (!words.is_empty()).then(|| format!("@{starts:.2} {words}"))
+        });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// Refuses what could not be drawn, filmed or spoken.
@@ -315,6 +347,19 @@ fn check(story: &Story) -> Result<(), Error> {
     let long = |text: &str| text.chars().count() > 300;
     if long(&story.always) || story.scenes.iter().any(|s| long(&s.text)) {
         return refuse("a scene is limited to 300 characters");
+    }
+    if story.scenes.iter().any(|s| long(&s.moves)) {
+        return refuse("a movement is limited to 300 characters");
+    }
+    if story
+        .scenes
+        .iter()
+        .any(|s| s.say.chars().count() > MOST_SPOKEN)
+    {
+        return refuse("a line of narration is limited to 120 characters");
+    }
+    if story.scenes.iter().any(|s| s.change > 100) {
+        return refuse("the change goes up to 100");
     }
     if story.scenes.iter().any(|s| s.text.trim().is_empty()) {
         return refuse("a scene needs words");
@@ -460,6 +505,13 @@ mod tests {
         assert_eq!(
             (kept.scenes[1].still, kept.scenes[1].clip),
             (Some(11), Some(21))
+        );
+        asked.camera = "riding forward".into();
+        let kept = stories.save(id, &asked).unwrap();
+        assert!(
+            kept.scenes
+                .iter()
+                .all(|s| s.still.is_some() && s.clip.is_none())
         );
         asked.hd = true;
         let kept = stories.save(id, &asked).unwrap();

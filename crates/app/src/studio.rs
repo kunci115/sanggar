@@ -306,6 +306,29 @@ impl Studio {
         )
     }
 
+    /// A finished film as an MP4 whose shorter side is `short` pixels.
+    ///
+    /// # Complexity
+    /// O(1) when already made, else O(f p) for f frames of p pixels.
+    pub fn export_story(&self, id: u32, short: u32, smooth: bool) -> Result<PathBuf, Error> {
+        let source = self.stories.video(id).ok_or(Error::NotRunnable)?;
+        // A film made again has a new time, so an old copy is never handed out for it.
+        let made = std::fs::metadata(&source)
+            .and_then(|about| about.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |since| since.as_millis());
+        crate::export::resized(
+            &self.exporting,
+            self.ads.programs(),
+            &source,
+            &self.layout.root().join("exports"),
+            &format!("story{id}-{made}"),
+            short,
+            smooth,
+        )
+    }
+
     /// Keeps an uploaded PNG or JPEG and returns where.
     ///
     /// # Complexity

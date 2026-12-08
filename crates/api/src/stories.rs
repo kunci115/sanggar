@@ -1,16 +1,390 @@
 //! Routes of films told in scenes. Pictures and clips are queued as ordinary jobs, so they
 //! are made even if the page is closed.
 
-use sanggar_app::studio::Studio;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
-use crate::routes::{Outgoing, refusal};
+use sanggar_app::ads::Error;
+use sanggar_app::stories::{Scene, Story};
+use sanggar_app::studio::Studio;
+use sanggar_core::job::{Init, Request, State};
+use sanggar_core::queue::JobId;
+use sanggar_core::realism::grounded;
+use sanggar_core::story::{motion_prompt, picture_prompt};
+use serde_json::{Value, json};
+
+use crate::ads::{progress, told};
+use crate::routes::{Outgoing, parameter, refusal, reply, sent};
+
+/// How far a scene leaves the first picture when nothing is said, in percent.
+const USUAL_CHANGE: u8 = 80;
 
 /// Answers a request under `/api/stories`.
 ///
 /// # Complexity
 /// O(s log s) in the size of the project, plus the response.
-pub fn route(_studio: &Studio, _method: &str, _rest: &[&str], _body: &[u8]) -> Outgoing {
-    refusal(404, "no such route")
+pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[u8]) -> Outgoing {
+    let outcome = match (method, rest) {
+        ("GET", []) => list(studio),
+        ("POST", []) => create(studio, body),
+        (_, [id, rest @ ..]) => match id.parse() {
+            Ok(id) => one(studio, method, id, rest, query, body),
+            Err(_) => Err(Error::Missing),
+        },
+        _ => return refusal(404, "no such route"),
+    };
+    outcome.unwrap_or_else(|error| told(error, "another film is being made"))
+}
+
+/// Answers a request about one film.
+///
+/// # Complexity
+/// O(s log n) for s scenes among n jobs; a download takes as long as its encoding.
+fn one(
+    studio: &Studio,
+    method: &str,
+    id: u32,
+    rest: &[&str],
+    query: &str,
+    body: &[u8],
+) -> Result<Outgoing, Error> {
+    let stories = studio.stories();
+    let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let redo = asked
+        .get("redo")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    match (method, rest) {
+        ("GET", []) => describe(studio, id),
+        ("PUT", []) => {
+            let story: Story = serde_json::from_slice(body)
+                .map_err(|e| Error::Invalid(format!("not a film: {e}")))?;
+            stories.save(id, &story)?;
+            describe(studio, id)
+        }
+        ("POST", ["anchor"]) => anchor(studio, id),
+        ("POST", ["stills"]) => stills(studio, id, redo),
+        ("POST", ["clips"]) => clips(studio, id, redo),
+        ("POST", ["stop"]) => {
+            let story = stories.get(id)?;
+            for job in jobs_of(&story) {
+                // One that has already ended cannot be stopped, which is fine.
+                let _ = studio.cancel(JobId::new(job));
+            }
+            describe(studio, id)
+        }
+        ("POST", ["render"]) => {
+            let story = stories.get(id)?;
+            let made: Option<Vec<PathBuf>> = story
+                .scenes
+                .iter()
+                .map(|scene| ready(studio, scene.clip))
+                .collect();
+            match made.filter(|clips| !clips.is_empty()) {
+                Some(clips) => {
+                    stories.render(id, clips)?;
+                    Ok(reply(202, &json!({})))
+                }
+                None => Ok(refusal(409, "every scene needs its clip first")),
+            }
+        }
+        ("GET", ["video"]) => Ok(sent("video/mp4", stories.video(id).ok_or(Error::Missing)?)),
+        ("GET", ["export"]) => {
+            let size = parameter(query, "size").and_then(|v| v.parse().ok());
+            let smooth = parameter(query, "smooth") == Some("1");
+            Ok(match studio.export_story(id, size.unwrap_or(0), smooth) {
+                Ok(path) => sent("video/mp4", path),
+                Err(error) => refusal(409, &format!("{error:?}")),
+            })
+        }
+        _ => Ok(refusal(404, "no such route")),
+    }
+}
+
+/// Every film with how far it is.
+///
+/// # Complexity
+/// O(n s) for n films of size s.
+fn list(studio: &Studio) -> Result<Outgoing, Error> {
+    let stories = studio.stories();
+    let found: Vec<Value> = stories
+        .list()?
+        .into_iter()
+        .filter_map(|(id, name)| {
+            let story = stories.get(id).ok()?;
+            let drawn = story.scenes.iter().filter(|s| s.still.is_some()).count();
+            Some(json!({
+                "id": id,
+                "name": name,
+                "scenes": story.scenes.len(),
+                "drawn": drawn,
+                "picture": story.anchor,
+                "video": stories.video(id).is_some(),
+            }))
+        })
+        .collect();
+    Ok(reply(200, &json!({ "stories": found })))
+}
+
+/// A new film.
+///
+/// # Complexity
+/// O(n) films.
+fn create(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
+    let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let name = asked
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Invalid("`name` must be a string".to_owned()))?;
+    let id = studio.stories().create(name)?;
+    Ok(reply(201, &json!({ "id": id })))
+}
+
+/// A film, the state of its jobs and of its video.
+///
+/// # Complexity
+/// O(s log n) for s scenes among n jobs.
+fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
+    let stories = studio.stories();
+    let story = stories.get(id)?;
+    let jobs: BTreeMap<String, Value> = jobs_of(&story)
+        .filter_map(|number| {
+            let job = studio.job(JobId::new(number)).ok().flatten()?;
+            let state = match job.state {
+                State::Done => "done",
+                State::Cancelled => "cancelled",
+                State::Failed(_) => "failed",
+                State::Queued => "queued",
+                _ => "working",
+            };
+            let step = match job.state {
+                State::Sampling { step, total } => json!([step, total]),
+                _ => json!(null),
+            };
+            Some((number.to_string(), json!({ "state": state, "step": step })))
+        })
+        .collect();
+    let tools = studio.tools();
+    Ok(reply(
+        200,
+        &json!({
+            "id": id,
+            "story": serde_json::to_value(story).map_err(|e| Error::Storage(e.to_string()))?,
+            "jobs": jobs,
+            "render": progress(stories.rendering(id)),
+            "video": stories.video(id).is_some(),
+            "tools": { "ffmpeg": tools.ffmpeg.is_some(), "voice": tools.voice.is_some() },
+        }),
+    ))
+}
+
+/// The numbers of every job a film names.
+///
+/// # Complexity
+/// O(s) scenes.
+fn jobs_of(story: &Story) -> impl Iterator<Item = u64> + '_ {
+    let scenes = story.scenes.iter().flat_map(|s| [s.still, s.clip]);
+    std::iter::once(story.anchor).chain(scenes).flatten()
+}
+
+/// Whether the job recorded must be queued again: there is none, or it came to nothing.
+///
+/// # Complexity
+/// O(log n) jobs.
+fn wanted(studio: &Studio, job: Option<u64>) -> bool {
+    job.and_then(|id| studio.job(JobId::new(id)).ok().flatten())
+        .is_none_or(|job| matches!(job.state, State::Cancelled | State::Failed(_)))
+}
+
+/// The file a finished job made.
+///
+/// # Complexity
+/// O(log n) jobs.
+fn ready(studio: &Studio, job: Option<u64>) -> Option<PathBuf> {
+    let id = JobId::new(job?);
+    let done = studio.job(id).ok().flatten()?.state == State::Done;
+    studio.image(id).filter(|_| done)
+}
+
+/// Queues one job and returns its number.
+///
+/// # Complexity
+/// O(log n + p) for a prompt of length p.
+fn queue(
+    studio: &Studio,
+    prompt: String,
+    (width, height): (u32, u32),
+    frames: u32,
+    init: Option<Init>,
+) -> Result<u64, Error> {
+    // Without a seed of its own, a picture drawn again would be the same picture.
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| i64::from(since.subsec_nanos()));
+    let request = Request {
+        prompt,
+        width,
+        height,
+        steps: if frames > 1 { 4 } else { 8 },
+        seed,
+        init,
+        loras: Vec::new(),
+        frames,
+    };
+    let id = studio
+        .submit(&request)
+        .map_err(|e| Error::Invalid(format!("{e:?}")))?;
+    Ok(id.get())
+}
+
+/// The size of a film's pictures: 480p, or about 720p.
+///
+/// # Complexity
+/// O(1).
+fn size(story: &Story, hd: bool) -> (u32, u32) {
+    let (long, short) = if hd { (1248, 704) } else { (832, 480) };
+    if story.tall {
+        (short, long)
+    } else {
+        (long, short)
+    }
+}
+
+/// Draws the picture every scene starts from; what was drawn from an older one is dropped.
+///
+/// # Complexity
+/// O(s) in the size of the project.
+fn anchor(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
+    let stories = studio.stories();
+    let story = stories.get(id)?;
+    let Some(first) = story.scenes.first() else {
+        return Ok(refusal(409, "write a scene first"));
+    };
+    for job in jobs_of(&story) {
+        let _ = studio.cancel(JobId::new(job));
+    }
+    let prompt = picture_prompt(&story.look, &story.always, &first.text, story.alone);
+    let job = queue(studio, prompt, size(&story, story.hd), 1, None)?;
+    stories.record(id, |story| {
+        story.anchor = Some(job);
+        for scene in &mut story.scenes {
+            scene.still = None;
+            scene.clip = None;
+        }
+    })?;
+    Ok(reply(202, &json!({})))
+}
+
+/// Draws the scenes that have no picture, or the one asked to be drawn again.
+///
+/// # Complexity
+/// O(s) scenes.
+fn stills(studio: &Studio, id: u32, redo: Option<usize>) -> Result<Outgoing, Error> {
+    let stories = studio.stories();
+    let story = stories.get(id)?;
+    let Some(from) = ready(studio, story.anchor) else {
+        return Ok(refusal(409, "the first picture is not ready yet"));
+    };
+    if redo.is_some_and(|number| number >= story.scenes.len()) {
+        return Err(Error::Missing);
+    }
+    let mut made: Vec<(usize, u64)> = Vec::new();
+    for (number, scene) in story.scenes.iter().enumerate() {
+        let asked = match redo {
+            Some(chosen) => chosen == number,
+            None => wanted(studio, scene.still),
+        };
+        if !asked {
+            continue;
+        }
+        // The first scene is the first picture itself, unless asked to differ.
+        let job = match story.anchor.filter(|_| number == 0 && redo.is_none()) {
+            Some(anchor) => anchor,
+            None => queue(
+                studio,
+                picture_prompt(&story.look, &story.always, &scene.text, story.alone),
+                size(&story, story.hd),
+                1,
+                Some(Init {
+                    image: from.display().to_string(),
+                    mask: None,
+                    strength: match scene.change {
+                        0 => USUAL_CHANGE,
+                        asked => asked,
+                    },
+                }),
+            )?,
+        };
+        made.push((number, job));
+    }
+    record(studio, id, made, |scene, job| {
+        scene.still = Some(job);
+        scene.clip = None;
+    })
+}
+
+/// Sets in motion the scenes that have no clip, or the one asked to be made again.
+///
+/// # Complexity
+/// O(s) scenes.
+fn clips(studio: &Studio, id: u32, redo: Option<usize>) -> Result<Outgoing, Error> {
+    let stories = studio.stories();
+    let story = stories.get(id)?;
+    let pictures: Option<Vec<PathBuf>> = story
+        .scenes
+        .iter()
+        .map(|scene| ready(studio, scene.still))
+        .collect();
+    let Some(pictures) = pictures.filter(|found| !found.is_empty()) else {
+        return Ok(refusal(409, "every scene needs its picture first"));
+    };
+    if redo.is_some_and(|number| number >= story.scenes.len()) {
+        return Err(Error::Missing);
+    }
+    let mut made: Vec<(usize, u64)> = Vec::new();
+    for (number, (scene, picture)) in story.scenes.iter().zip(pictures).enumerate() {
+        let asked = match redo {
+            Some(chosen) => chosen == number,
+            None => wanted(studio, scene.clip),
+        };
+        if !asked {
+            continue;
+        }
+        let prompt = grounded(&motion_prompt(
+            &story.look,
+            &scene.text,
+            &scene.moves,
+            &story.camera,
+        ));
+        let init = Init {
+            image: picture.display().to_string(),
+            mask: None,
+            strength: 50,
+        };
+        let job = queue(studio, prompt, size(&story, story.hd), 49, Some(init))?;
+        made.push((number, job));
+    }
+    record(studio, id, made, |scene, job| scene.clip = Some(job))
+}
+
+/// Writes the new job numbers into the project.
+///
+/// # Complexity
+/// O(s) scenes.
+fn record(
+    studio: &Studio,
+    id: u32,
+    made: Vec<(usize, u64)>,
+    set: impl Fn(&mut Scene, u64),
+) -> Result<Outgoing, Error> {
+    studio.stories().record(id, |story| {
+        for (number, job) in made {
+            if let Some(scene) = story.scenes.get_mut(number) {
+                set(scene, job);
+            }
+        }
+    })?;
+    Ok(reply(202, &json!({})))
 }
 
 #[cfg(test)]
@@ -118,7 +492,7 @@ mod tests {
         fn raw(&self, method: &str, path: &str, body: &Value) -> Outgoing {
             let rest: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
             let body = body.to_string();
-            route(self.0.as_ref().unwrap(), method, &rest, body.as_bytes())
+            route(self.0.as_ref().unwrap(), method, &rest, "", body.as_bytes())
         }
 
         fn call(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
