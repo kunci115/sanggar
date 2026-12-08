@@ -38,8 +38,9 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 
 **What it took, and where it falls short**
 
-- This was driven by a script against the [HTTP API](#http-api). The web page does not make
-  multi-scene films yet.
+- These two were driven by a script against the [HTTP API](#http-api). The web page has since gained
+  [Story video](#story-video), which follows the same steps; it has been tried with 3 scenes,
+  not yet 15.
 - Every scene starts from one anchor picture, which keeps the motorcycle consistent. It still
   changes a little between shots.
 - Models invent things: a bus drawn facing the camera seemed to reverse, and an extra rider
