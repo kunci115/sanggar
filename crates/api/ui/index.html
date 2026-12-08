@@ -41,7 +41,7 @@ input[type=checkbox],input[type=range]{accent-color:var(--accent);padding:0;bord
 .tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
 .tool{display:flex;flex-direction:column;text-align:left;padding:0;overflow:hidden;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;cursor:pointer;font:inherit}
 .tool:hover{border-color:var(--ink)}
-.tool svg{display:block;width:100%;height:180px}
+.tool img{display:block;width:100%;height:180px;object-fit:cover}
 .tool .txt{padding:16px;display:grid;gap:6px}
 .tool b{font-size:20px;letter-spacing:-.01em}
 .work{margin-top:48px}
@@ -131,51 +131,15 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <p class="lead">Videos and pictures, made on this Mac. Nothing is uploaded anywhere. Pick one and you are guided step by step.</p>
   <div class="tools">
     <button type="button" class="tool" data-open="ad">
-      <svg class="art-svg" viewBox="0 0 240 150" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
-        <defs><linearGradient id="adWall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2b2a"/><stop offset="1" stop-color="#0d1214"/></linearGradient>
-        <radialGradient id="adGlow" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="#ffb066" stop-opacity=".55"/><stop offset="1" stop-color="#ffb066" stop-opacity="0"/></radialGradient>
-        <linearGradient id="adCan" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0e4a37"/><stop offset=".35" stop-color="#1d8a63"/><stop offset="1" stop-color="#0b3a2c"/></linearGradient></defs>
-        <rect width="240" height="150" fill="url(#adWall)"/><rect width="240" height="150" fill="url(#adGlow)"/>
-        <g stroke="#3f6fd8" stroke-width="5" fill="none" opacity=".55" stroke-linecap="round"><circle cx="46" cy="94" r="24"/><circle cx="194" cy="94" r="24"/><path d="M46 94l36-34h58l54 34M82 60l30 34h40l-12-34M140 60l-6-16h16"/></g>
-        <path d="M30 118h180l10 32H20z" fill="#232a30"/><path d="M30 118h180" stroke="#6a7784" stroke-width="3"/>
-        <path d="M98 42h30l6-8h12v14l6 6v62a4 4 0 0 1-4 4h-50a4 4 0 0 1-4-4V46a4 4 0 0 1 4-4z" fill="url(#adCan)"/>
-        <rect x="136" y="30" width="12" height="6" rx="2" fill="#d8dee4"/>
-        <rect x="102" y="62" width="42" height="34" rx="3" fill="#f4f1ea"/><path d="M110 72h26M110 80h18" stroke="#0e4a37" stroke-width="4" stroke-linecap="round"/><path d="M110 89h26" stroke="#e8672c" stroke-width="3" stroke-linecap="round"/>
-        <rect x="64" y="10" width="112" height="14" rx="7" fill="#fff" opacity=".92"/><path d="M78 17h84" stroke="#16181d" stroke-width="3" stroke-linecap="round" stroke-dasharray="26 7 34 7 14"/>
-        <circle cx="208" cy="126" r="15" fill="#c2410c"/><path d="M203 118l13 8-13 8z" fill="#fff"/>
-      </svg>
+      <img src="/art/ad.jpg" alt="A green bicycle against a yellow wall" width="640" height="368">
       <span class="txt"><b>Product ad</b><span>Photos of your product become a 15-second video ad. The product is never redrawn.</span><span class="meta">3 photos · about 10 minutes</span></span>
     </button>
     <button type="button" class="tool" data-open="anime">
-      <svg class="art-svg" viewBox="0 0 240 150" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
-        <defs><linearGradient id="anSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a8fe7"/><stop offset="1" stop-color="#ffd1b3"/></linearGradient>
-        <clipPath id="anRight"><path d="M132 0h108v150H108z"/></clipPath></defs>
-        <rect width="240" height="150" fill="#b9bfc4"/><circle cx="66" cy="46" r="17" fill="#e4e2dc"/>
-        <path d="M0 118l40-24 30 16 70-60 60 64 40-22v58H0z" fill="#7d858a"/><path d="M0 128q60-18 120 0t120-4v26H0z" fill="#62696c"/>
-        <g clip-path="url(#anRight)">
-          <rect width="240" height="150" fill="url(#anSky)"/>
-          <g fill="#fff" stroke="#1b2140" stroke-width="2.5"><path d="M166 40a12 12 0 0 1 22-5 10 10 0 0 1 17 8 8 8 0 0 1-2 16h-36a10 10 0 0 1-1-19z"/></g>
-          <path d="M0 118l40-24 30 16 70-60 60 64 40-22v58H0z" fill="#7a5fc4" stroke="#1b2140" stroke-width="3" stroke-linejoin="round"/>
-          <path d="M140 50l18 19-11 1-7-7-9 9-8-4z" fill="#fff" stroke="#1b2140" stroke-width="2" stroke-linejoin="round"/>
-          <path d="M0 128q60-18 120 0t120-4v26H0z" fill="#3fbf7f" stroke="#1b2140" stroke-width="3"/>
-          <g fill="#ff8fb1" stroke="#1b2140" stroke-width="1.5"><circle cx="190" cy="112" r="9"/><circle cx="202" cy="106" r="10"/><circle cx="212" cy="115" r="8"/></g><path d="M200 116v22" stroke="#1b2140" stroke-width="3"/>
-        </g>
-        <path d="M132 0L108 150" stroke="#fff" stroke-width="4"/>
-        <path d="M200 76l3 8 8 3-8 3-3 8-3-8-8-3 8-3z" fill="#ffe45c" stroke="#1b2140" stroke-width="2" stroke-linejoin="round"/>
-      </svg>
+      <img src="/art/anime.jpg" alt="A city street, half photo and half anime" width="640" height="368">
       <span class="txt"><b>Anime look</b><span>Turn a picture into anime art, then make it move.</span><span class="meta">1 picture · about 7 minutes</span></span>
     </button>
     <button type="button" class="tool" data-open="studio">
-      <svg class="art-svg" viewBox="0 0 240 150" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
-        <defs><linearGradient id="clBack" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b2350"/><stop offset="1" stop-color="#12344a"/></linearGradient></defs>
-        <rect width="240" height="150" fill="url(#clBack)"/>
-        <g transform="rotate(-8 60 58)"><rect x="30" y="26" width="58" height="66" rx="8" fill="#ffb36b"/><circle cx="48" cy="46" r="8" fill="#fff3d6"/><path d="M30 80l20-18 16 14 10-8 12 11v13H30z" fill="#b4532a"/></g>
-        <g transform="rotate(7 180 58)"><rect x="152" y="24" width="58" height="66" rx="8" fill="#7bd3c4"/><circle cx="181" cy="52" r="17" fill="#fff" opacity=".9"/><path d="M175 43l15 9-15 9z" fill="#12344a"/></g>
-        <rect x="91" y="18" width="58" height="72" rx="8" fill="#e98ac0"/><path d="M120 30c14 10 18 24 8 36h-16c-10-12-6-26 8-36z" fill="#fff"/><circle cx="120" cy="48" r="5" fill="#2b2350"/><path d="M112 66l-6 12 12-6zM128 66l6 12-12-6z" fill="#fff"/>
-        <rect x="26" y="106" width="188" height="30" rx="15" fill="#fff"/>
-        <path d="M42 121h34M82 121h22M110 121h38" stroke="#5e6470" stroke-width="5" stroke-linecap="round"/><path d="M156 113v16" stroke="#c2410c" stroke-width="3" stroke-linecap="round"/>
-        <circle cx="199" cy="121" r="10" fill="#c2410c"/><path d="M195 121h8m-4-4l4 4-4 4" stroke="#fff" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+      <img src="/art/clip.jpg" alt="A boat on a calm lake" width="640" height="368">
       <span class="txt"><b>Image &amp; clip</b><span>Type what you want, for one picture or a short clip.</span><span class="meta">1 sentence · 2 to 5 minutes</span></span>
     </button>
   </div>

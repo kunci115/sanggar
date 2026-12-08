@@ -54,6 +54,20 @@ const PAGE: &str = include_str!("../ui/index.html");
 /// Jobs listed when the caller does not say.
 const DEFAULT_LIMIT: u32 = 30;
 
+/// The photographs on the first screen. Like the page itself they are the same for everyone,
+/// so they need no token.
+///
+/// # Complexity
+/// O(1).
+fn art(path: &str) -> Option<&'static [u8]> {
+    match path {
+        "/art/ad.jpg" => Some(include_bytes!("../ui/art/ad.jpg")),
+        "/art/anime.jpg" => Some(include_bytes!("../ui/art/anime.jpg")),
+        "/art/clip.jpg" => Some(include_bytes!("../ui/art/clip.jpg")),
+        _ => None,
+    }
+}
+
 /// Answers one request.
 ///
 /// # Complexity
@@ -69,6 +83,13 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
             status: 200,
             content_type: "text/html; charset=utf-8",
             body: PAGE.into(),
+        };
+    }
+    if let Some(picture) = art(path).filter(|_| request.method == "GET") {
+        return Outgoing {
+            status: 200,
+            content_type: "image/jpeg",
+            body: picture.to_vec(),
         };
     }
     let bearer = request.authorization.strip_prefix("Bearer ");
