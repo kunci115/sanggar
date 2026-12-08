@@ -35,16 +35,42 @@ pub fn look(name: &str) -> Option<&'static str> {
 ///
 /// # Complexity
 /// O(n) in the length of the texts.
-pub fn picture_prompt(_look: &str, _always: &str, _scene: &str) -> String {
-    String::new()
+pub fn picture_prompt(name: &str, always: &str, scene: &str) -> String {
+    let (seen, _) = parts(scene);
+    [look(name).unwrap_or_default(), always, seen]
+        .into_iter()
+        .map(|part| part.trim().trim_end_matches('.'))
+        .filter(|part| !part.is_empty())
+        .map(|part| format!("{part}."))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A scene line split into what is seen and what moves.
+///
+/// # Complexity
+/// O(n) in the length of the line.
+fn parts(scene: &str) -> (&str, &str) {
+    scene.split_once('|').unwrap_or((scene, ""))
 }
 
 /// How a drawn scene is to move.
 ///
 /// # Complexity
 /// O(n) in the length of the scene.
-pub fn motion_prompt(_look: &str, _scene: &str) -> String {
-    String::new()
+pub fn motion_prompt(name: &str, scene: &str) -> String {
+    let (seen, moves) = parts(scene);
+    let tidy = |text: &str| text.trim().trim_end_matches('.').to_owned();
+    let moves = match tidy(moves) {
+        given if given.is_empty() => "The scene comes alive with gentle movement".to_owned(),
+        given => given,
+    };
+    let shot = if name == "real" {
+        ""
+    } else {
+        " Anime film shot."
+    };
+    format!("{}. {moves}. Clean clear air.{shot}", tidy(seen))
 }
 
 #[cfg(test)]
