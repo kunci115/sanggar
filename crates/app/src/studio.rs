@@ -187,11 +187,15 @@ impl Studio {
     /// Cancels a waiting or running job.
     ///
     /// # Complexity
-    /// O(log n).
+    /// O(log n) in the number of jobs stored.
     pub fn cancel(&self, id: JobId) -> Result<(), Error> {
         // Holding the flags keeps the worker from starting the job meanwhile.
         let mut control = self.shared.control();
         if control.running == Some(id) {
+            // The worker may not have let go yet of a job it has already finished.
+            if self.job(id)?.is_some_and(|job| job.state.is_terminal()) {
+                return Err(Error::NotRunnable);
+            }
             control.cancel = true;
             return Ok(());
         }
