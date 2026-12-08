@@ -674,4 +674,13 @@ mod tests {
             assert!(html.contains(part), "{part}");
         }
     }
+
+    #[test]
+    fn hidden_rows_stay_hidden() {
+        let server = Server::new("hidden");
+        let page = server.send(&get("/", "127.0.0.1:7000", ""));
+        let html = String::from_utf8(page.body).unwrap();
+        // `.row` sets a display, which would otherwise win over the `hidden` attribute.
+        assert!(html.contains("[hidden]{display:none!important}"));
+    }
 }
