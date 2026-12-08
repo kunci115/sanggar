@@ -59,6 +59,12 @@ pub struct Ad {
     /// Lines of text for each shot.
     #[serde(default)]
     pub captions: Vec<Vec<String>>,
+    /// Words spoken over the video, in whatever language they are written; empty for none.
+    #[serde(default)]
+    pub voice: String,
+    /// How they are spoken: `energetic`, `friendly` or `serious`; empty means friendly.
+    #[serde(default)]
+    pub style: String,
 }
 
 /// Why something about an ad was refused.
@@ -152,6 +158,8 @@ impl Ads {
             anchor: (0.5, 0.65),
             tall: 0.32,
             captions: Vec::new(),
+            voice: String::new(),
+            style: String::new(),
         };
         check(&ad)?;
         let _held = lock(&self.writing);
@@ -541,6 +549,7 @@ mod tests {
         cut: Vec<Vec<u8>>,
         frames: u32,
         sound: u64,
+        spoken: Vec<String>,
     }
 
     struct Fake {
@@ -565,6 +574,22 @@ mod tests {
     }
 
     impl Tools for Fake {
+        fn narrate(
+            &self,
+            text: &str,
+            manner: &str,
+            music: &Path,
+            out: &Path,
+        ) -> Result<(), String> {
+            let heard = std::fs::metadata(music).map_err(|e| e.to_string())?.len();
+            assert!(heard > 0, "no music to speak over");
+            self.seen
+                .lock()
+                .unwrap()
+                .spoken
+                .push(format!("{manner}|{text}"));
+            std::fs::write(out, b"voice and music").map_err(|e| e.to_string())
+        }
         fn resize(&self, _: &Path, _: u32, out: &Path) -> Result<(), String> {
             std::fs::write(out, b"mp4").map_err(|e| e.to_string())
         }
@@ -735,6 +760,59 @@ mod tests {
         bench.ads.save(id, &without).unwrap();
         bench.ads.save(id, &ad).unwrap();
         assert_eq!(bench.ads.get(id).unwrap().photos, ad.photos);
+    }
+
+    #[test]
+    fn written_words_are_spoken_over_the_music() {
+        let bench = bench("voice", false);
+        let id = bench.checked();
+        bench.ads.render(id, bench.material()).unwrap();
+        assert_eq!(bench.wait(id), Render::Done);
+        let music_only = bench.seen.lock().unwrap().sound;
+        assert!(bench.seen.lock().unwrap().spoken.is_empty());
+        let ad = Ad {
+            voice: "Ready to ride?".into(),
+            style: "serious".into(),
+            ..bench.ads.get(id).unwrap()
+        };
+        bench.ads.save(id, &ad).unwrap();
+        bench.ads.render(id, bench.material()).unwrap();
+        assert_eq!(bench.wait(id), Render::Done);
+        let seen = bench.seen.lock().unwrap();
+        assert_eq!(seen.spoken.len(), 1);
+        assert!(seen.spoken[0].contains("serious"), "{}", seen.spoken[0]);
+        assert!(seen.spoken[0].ends_with("|Ready to ride?"));
+        assert_ne!(seen.sound, music_only, "the video got the music alone");
+    }
+
+    #[test]
+    fn a_voice_over_has_to_fit_the_video() {
+        let bench = bench("long-voice", false);
+        let id = bench.checked();
+        let good = bench.ads.get(id).unwrap();
+        for ad in [
+            Ad {
+                voice: "a".repeat(221),
+                ..good.clone()
+            },
+            Ad {
+                style: "shouting".into(),
+                ..good.clone()
+            },
+        ] {
+            assert!(matches!(bench.ads.save(id, &ad), Err(Error::Invalid(_))));
+        }
+    }
+
+    #[test]
+    fn the_music_gives_way_to_the_voice() {
+        let args =
+            crate::tools::mix_args(Path::new("m.wav"), Path::new("v.wav"), Path::new("o.wav"));
+        let line = args.join(" ");
+        assert!(line.contains("-i m.wav -i v.wav"), "{line}");
+        assert!(line.contains("sidechaincompress"), "{line}");
+        assert!(line.contains("duration=first"), "{line}");
+        assert!(line.ends_with("o.wav"), "{line}");
     }
 
     #[test]

@@ -73,6 +73,9 @@ mod tests {
         ) -> Result<Box<dyn Encoder>, String> {
             Err("not here".into())
         }
+        fn narrate(&self, _: &str, _: &str, _: &Path, _: &Path) -> Result<(), String> {
+            Err("not here".into())
+        }
         fn resize(&self, _: &Path, short: u32, out: &Path) -> Result<(), String> {
             self.0.lock().unwrap().push(short);
             std::fs::write(out, b"mp4").map_err(|e| e.to_string())

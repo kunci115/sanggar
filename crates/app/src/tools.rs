@@ -48,6 +48,11 @@ pub trait Tools: Send + Sync {
     /// # Complexity
     /// O(f p) for f frames of p pixels.
     fn resize(&self, source: &Path, short: u32, out: &Path) -> Result<(), String>;
+    /// Speaks `text` the way `manner` describes, over `music`, into the sound file `out`.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the speech.
+    fn narrate(&self, text: &str, manner: &str, music: &Path, out: &Path) -> Result<(), String>;
 }
 
 /// The arguments that make `ffmpeg` turn raw frames and a sound into an MP4.
@@ -88,6 +93,14 @@ pub fn export_args(source: &Path, short: u32, out: &Path) -> Vec<String> {
     args.extend(rest.split_whitespace().map(str::to_owned));
     args.push(out.display().to_string());
     args
+}
+
+/// The arguments that make `ffmpeg` lay a voice over music, the music giving way to it.
+///
+/// # Complexity
+/// O(1).
+pub fn mix_args(_music: &Path, _voice: &Path, _out: &Path) -> Vec<String> {
+    Vec::new()
 }
 
 /// The first of `candidates` that is a file.
@@ -157,6 +170,14 @@ fn complaint(name: &str, output: &std::process::Output) -> String {
 }
 
 impl Tools for SystemTools {
+    /// Runs the voice program and mixes what it says.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the speech.
+    fn narrate(&self, _: &str, _: &str, _: &Path, _: &Path) -> Result<(), String> {
+        Err("not yet".into())
+    }
+
     /// Runs `ffmpeg`.
     ///
     /// # Complexity

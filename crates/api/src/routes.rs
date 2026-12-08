@@ -766,6 +766,18 @@ mod tests {
     }
 
     #[test]
+    fn the_ad_can_be_given_a_voice_over() {
+        has(&[
+            "Voice-over",
+            "Energetic",
+            "Friendly",
+            "Serious",
+            "The language follows your words",
+            "ad.voice",
+        ]);
+    }
+
+    #[test]
     fn a_build_is_picked_up_again_and_shared_between_tabs() {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));

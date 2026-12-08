@@ -239,6 +239,9 @@ mod tests {
     }
 
     impl Tools for Fake {
+        fn narrate(&self, _: &str, _: &str, _: &Path, out: &Path) -> Result<(), String> {
+            std::fs::write(out, b"wav").map_err(|e| e.to_string())
+        }
         fn resize(&self, _: &Path, _: u32, out: &Path) -> Result<(), String> {
             std::fs::write(out, b"mp4").map_err(|e| e.to_string())
         }
