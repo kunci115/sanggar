@@ -54,12 +54,61 @@ pub struct Area {
 
 /// The default 15 second ad for `photos` product pictures standing at `anchor`
 /// (fractions of the master), `tall` being the product's height as a share of it.
+/// Without a photo there is no ad.
 ///
 /// # Complexity
 /// O(1).
 pub fn template(photos: usize, anchor: (f32, f32), tall: f32) -> Vec<Shot> {
-    let _ = (photos, anchor, tall);
-    Vec::new()
+    if photos == 0 {
+        return Vec::new();
+    }
+    let (x, base) = anchor;
+    let middle = base - tall / 2.0;
+    let at = |x: f32, y: f32, zoom: f32| Camera { x, y, zoom };
+    let shot = |frames, source, from, to| Shot {
+        frames,
+        source,
+        from,
+        to,
+    };
+    let product = |n: usize| Source::Product(n % photos);
+    let whole = at(0.5, 0.5, 1.0);
+    vec![
+        shot(48, Source::Opening, whole, at(0.5, 0.5, 0.92)),
+        shot(48, product(0), whole, at(x, middle + 0.015, 0.70)),
+        shot(
+            48,
+            product(1),
+            at(x - 0.05, middle, 0.66),
+            at(x + 0.03, middle, 0.64),
+        ),
+        shot(
+            36,
+            product(2),
+            at(x, middle + 0.035, 0.58),
+            at(x, middle - 0.035, 0.58),
+        ),
+        // The label, close up.
+        shot(
+            48,
+            product(0),
+            at(x - 0.02, base - 0.065, 0.42),
+            at(x + 0.02, base - 0.065, 0.39),
+        ),
+        shot(
+            60,
+            product(1),
+            at(x + 0.04, middle, 0.62),
+            at(x - 0.02, middle, 0.56),
+        ),
+        // The closing card pulls back.
+        shot(
+            72,
+            product(0),
+            at(x, middle - 0.025, 0.75),
+            at(x, middle - 0.025, 0.81),
+        ),
+    ]
 }
 
 /// The camera at frame `index` of a shot, easing in and out.
@@ -67,8 +116,18 @@ pub fn template(photos: usize, anchor: (f32, f32), tall: f32) -> Vec<Shot> {
 /// # Complexity
 /// O(1).
 pub fn camera_at(shot: &Shot, index: u32) -> Camera {
-    let _ = index;
-    shot.from
+    let last = shot.frames.saturating_sub(1).max(1);
+    if index >= last {
+        return shot.to;
+    }
+    let t = index as f32 / last as f32;
+    let eased = t * t * (3.0 - 2.0 * t);
+    let between = |a: f32, b: f32| a + (b - a) * eased;
+    Camera {
+        x: between(shot.from.x, shot.to.x),
+        y: between(shot.from.y, shot.to.y),
+        zoom: between(shot.from.zoom, shot.to.zoom),
+    }
 }
 
 /// The pixels a camera sees on a master of `width` by `height`, never outside it.
@@ -76,12 +135,14 @@ pub fn camera_at(shot: &Shot, index: u32) -> Camera {
 /// # Complexity
 /// O(1).
 pub fn view(camera: Camera, width: u32, height: u32) -> Area {
-    let _ = (camera, width, height);
+    let (full_w, full_h) = (width as f32, height as f32);
+    let wide = (full_w * camera.zoom).clamp(1.0, full_w.min(full_h * ASPECT));
+    let high = wide / ASPECT;
     Area {
-        x: 0.0,
-        y: 0.0,
-        width: 0.0,
-        height: 0.0,
+        x: (camera.x * full_w - wide / 2.0).clamp(0.0, (full_w - wide).max(0.0)),
+        y: (camera.y * full_h - high / 2.0).clamp(0.0, (full_h - high).max(0.0)),
+        width: wide,
+        height: high,
     }
 }
 
