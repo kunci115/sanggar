@@ -660,4 +660,18 @@ mod tests {
         let again = json!({"prompt":"c","init_job":clip,"frames":49}).to_string();
         assert_eq!(server.call("POST", "/api/jobs", &again).0, 400);
     }
+
+    #[test]
+    fn the_page_can_animate_a_picture_with_a_steady_camera() {
+        let server = Server::new("page");
+        let page = server.send(&get("/", "127.0.0.1:7000", ""));
+        let html = String::from_utf8(page.body).unwrap();
+        for part in [
+            "Gerakkan",
+            "init_job: moving.id",
+            "completely static camera",
+        ] {
+            assert!(html.contains(part), "{part}");
+        }
+    }
 }
