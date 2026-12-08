@@ -1,7 +1,7 @@
 //! Standing the real product in a scene, and what the camera then sees.
 
-use crate::raster::Picture;
-use crate::storyboard::Camera;
+use crate::raster::{Picture, soften};
+use crate::storyboard::{Area, Camera, view};
 
 /// Size of the picture a scene is composed on.
 pub const MASTER: (u32, u32) = (2160, 3840);
@@ -16,8 +16,84 @@ pub const OUTPUT: (u32, u32) = (1080, 1920);
 /// # Complexity
 /// O(p) for p pixels of the scene and the product.
 pub fn stand(scene: &Picture, cutout: &Picture, anchor: (f32, f32), tall: f32) -> Picture {
-    let _ = (cutout, anchor, tall);
-    Picture::filled(scene.width(), scene.height(), [0; 4])
+    let mut made = scene.clone();
+    // Four scene heights is already far past the frame; more would only cost memory.
+    let height = (tall * scene.height() as f32)
+        .round()
+        .clamp(1.0, 4.0 * scene.height() as f32);
+    let width = (height * cutout.width() as f32 / cutout.height().max(1) as f32)
+        .round()
+        .clamp(1.0, 4.0 * scene.width() as f32);
+    let whole = Area {
+        x: 0.0,
+        y: 0.0,
+        width: cutout.width() as f32,
+        height: cutout.height() as f32,
+    };
+    let mut product = cutout.resample(whole, width as u32, height as u32);
+    product.erode_alpha(2);
+    let left = (anchor.0 * scene.width() as f32 - width / 2.0).round() as i64;
+    let top = (anchor.1 * scene.height() as f32 - height).round() as i64;
+    let foot = foot(&product);
+    // A tight dark line where it touches, then a wider soft one.
+    for (grow, down, strength, soft) in [(0.06, 0.022, 215, 0.006), (0.09, 0.075, 120, 0.022)] {
+        let part = |share: f32| (share * height).round() as usize;
+        let (shade, margin) = shadow(&foot, part(grow), part(down), part(soft), strength);
+        made.over(&shade, left - margin, top - margin);
+    }
+    made.over(&product, left, top);
+    made
+}
+
+/// For each column of the product, its lowest solid row.
+///
+/// # Complexity
+/// O(p) for p pixels.
+fn foot(product: &Picture) -> Vec<Option<usize>> {
+    let width = product.width() as usize;
+    let pixels = product.data().as_chunks::<4>().0;
+    (0..width)
+        .map(|x| {
+            let column = pixels.iter().skip(x).step_by(width.max(1)).enumerate();
+            column
+                .filter(|(_, p)| p[3] > 128)
+                .map(|(y, _)| y)
+                .next_back()
+        })
+        .collect()
+}
+
+/// A dark picture, opaque from `grow` above to `down` below the foot, then softened. It
+/// comes with the margin by which it overhangs the product on the left and the top.
+///
+/// # Complexity
+/// O(p) for p pixels of the shadow.
+fn shadow(
+    foot: &[Option<usize>],
+    grow: usize,
+    down: usize,
+    soft: usize,
+    strength: u8,
+) -> (Picture, i64) {
+    let margin = grow + down + 3 * soft + 2;
+    let width = foot.len() + 2 * margin;
+    let rows = foot.iter().flatten().max().map_or(0, |&low| low) + 2 * margin;
+    let mut plane = vec![0u8; width * rows];
+    for (x, low) in foot.iter().enumerate() {
+        let Some(low) = low else {
+            continue;
+        };
+        let from = (low + margin).saturating_sub(grow);
+        let column = plane.iter_mut().skip(x + margin).step_by(width);
+        for cell in column.skip(from).take(grow + down + 1) {
+            *cell = strength;
+        }
+    }
+    soften(&mut plane, width, soft.max(1));
+    let data = plane.iter().flat_map(|&a| [10, 6, 3, a]).collect();
+    let picture = Picture::new(width as u32, rows as u32, data)
+        .unwrap_or_else(|| Picture::filled(0, 0, [0; 4]));
+    (picture, margin as i64)
 }
 
 /// What `camera` sees of `master`, drawn at `size`.
@@ -25,8 +101,8 @@ pub fn stand(scene: &Picture, cutout: &Picture, anchor: (f32, f32), tall: f32) -
 /// # Complexity
 /// O(p s) for p pixels and s taps of the filter.
 pub fn shot(master: &Picture, camera: Camera, size: (u32, u32)) -> Picture {
-    let _ = (master, camera);
-    Picture::filled(size.0, size.1, [0; 4])
+    let area = view(camera, master.width(), master.height());
+    master.resample(area, size.0, size.1)
 }
 
 #[cfg(test)]
