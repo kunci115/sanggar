@@ -88,24 +88,28 @@ program, then at `<home>/engine/sd-server`. `SANGGAR_HOME` replaces the default 
    which reduced camera shake a lot in testing.
 3. **Make a draft video** from words alone, for quick ideas.
 
-The interface is in Indonesian. Prompts work best in English.
+The first screen asks what you want to make. Each tool leads you one step at a time:
+**Product ad**, **Anime look** (a picture redrawn as anime, then set in motion) and
+**Image & clip** (type a prompt). Prompts work best in English.
 
 ### Product ads
 
-The tab **Iklan produk** turns photos of a real product into a 15 second 1080x1920 video.
-The model only draws the empty scene; **the product is cut out of your photos and never
-redrawn**, so its text and logo stay exact.
+Turns photos of a real product into a 15 second 1080x1920 video. The model only draws the
+empty scene; **the product is cut out of your photos and never redrawn**, so its text and logo
+stay exact.
 
-1. Create a project and add up to 6 photos, front first. Apple Vision cuts the product out.
-2. Drag a box over anything that must not be published (unique codes, PINs). Tick on every
-   photo that it matches the real product and its codes are covered; no video is made before
-   that.
-3. Draw three scenes, choose one, click where the product stands and set its height.
-4. Write the text of each of the 7 shots, then press **Buat video**.
+1. **Photos:** add up to 6, front first. Apple Vision cuts the product out. Drag a box over
+   anything that must not be published (unique codes, PINs), then confirm that the cut-outs
+   match the product; no video is made before that. A removed photo can be brought back.
+2. **Scene:** draw three, choose one, click where the product stands and set its size.
+3. **Words:** give the product name, one true benefit and where to buy. Every caption can be
+   edited by itself.
+4. **Video:** watch and download.
 
-The opening scene can be animated (about 5 minutes more). The music is a simple beat made by
-the program, so it carries no third-party rights. Check that anything else visible in the scene,
-such as a vehicle that resembles a real brand, is acceptable to publish.
+The opening scene is animated while you type (about 5 minutes); choose *Calm* under Motion to
+skip it. The music is a simple beat made by the program, so it carries no third-party rights.
+Check that anything else visible in the scene, such as a vehicle that resembles a real brand,
+is acceptable to publish.
 
 **LoRAs:** put `.safetensors` files (real files, not links) in `<home>/models/loras`. Style
 LoRAs usually need their trigger words in the prompt.
