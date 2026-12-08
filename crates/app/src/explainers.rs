@@ -638,6 +638,34 @@ mod tests {
     }
 
     #[test]
+    fn a_film_never_outlives_the_words_it_was_made_from() {
+        let root = home("stale");
+        let explainers = Explainers::new(&root, Arc::new(Fake::default()), (72, 128));
+        let id = explainers.create("x").unwrap();
+        explainers.save(id, &two_lines()).unwrap();
+        explainers.render(id).unwrap();
+        assert_eq!(finished(&explainers, id), Render::Done);
+        explainers.save(id, &two_lines()).unwrap();
+        assert!(explainers.video(id).is_some(), "nothing changed");
+        let renamed = Explainer {
+            name: "Other name".into(),
+            ..two_lines()
+        };
+        explainers.save(id, &renamed).unwrap();
+        assert!(
+            explainers.video(id).is_some(),
+            "a name is not in the picture"
+        );
+        let rewritten = Explainer {
+            lines: vec!["Changed.".into(), "Pay late.".into()],
+            ..two_lines()
+        };
+        explainers.save(id, &rewritten).unwrap();
+        assert!(explainers.video(id).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_line_can_be_looked_at_before_the_film_is_made() {
         let root = home("look");
         let explainers = Explainers::new(&root, Arc::new(Fake::default()), (72, 128));
