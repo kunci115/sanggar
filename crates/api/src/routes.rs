@@ -774,13 +774,24 @@ mod tests {
             "id=\"finderSay\"",
             "How it works",
             "Why it runs on your Mac",
-            "What does the work",
+            "Technical details: what does the work",
+            "Advanced: change a picture file",
+            "Open Setup to add it",
             "Common questions",
         ]);
         for tool in ["ad", "story", "explain", "anime", "studio"] {
             let card = format!("class=\"tool\" data-open=\"{tool}\"");
             assert_eq!(PAGE.matches(&card).count(), 1, "one card for {tool}");
         }
+    }
+
+    #[test]
+    fn the_page_never_tells_a_marketer_to_run_a_script() {
+        assert!(
+            !PAGE.contains("scripts/tts.sh"),
+            "a terminal command is shown"
+        );
+        has(&[".btn.primary:disabled", "Memory is nearly full"]);
     }
 
     #[test]

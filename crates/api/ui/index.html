@@ -30,6 +30,8 @@ h2{font-size:28px;line-height:1.2;letter-spacing:-.02em;margin:0 0 8px}
 .btn,#form button,#grid button{font:inherit;font-weight:600;min-height:44px;padding:8px 20px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 .btn.primary,#form button.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
 .btn:disabled{opacity:.4;cursor:default}
+.btn.primary:disabled{opacity:1;background:var(--line);border-color:var(--line);color:var(--dim)}
+.found{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .row{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
 .top{align-items:flex-start}
 input,textarea,select{font:inherit;color:inherit;background:var(--card);border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;max-width:100%}
@@ -221,7 +223,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       <button type="button" class="chip" data-have="anime">One picture to restyle</button>
       <button type="button" class="chip" data-have="studio">Only a sentence</button>
     </div>
-    <p class="say" id="finderSay" aria-live="polite">Pick one and we point you to the right tool.</p>
+    <p class="say found" id="finderSay" aria-live="polite">Pick one and we point you to the right tool.</p>
   </div>
 
   <section class="group" aria-labelledby="g1">
@@ -299,7 +301,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   </section>
 
   <section class="about" aria-labelledby="parts">
-    <h2 id="parts">What does the work</h2>
+    <details class="tech"><summary><b id="parts">Technical details: what does the work</b></summary>
     <table class="parts">
       <thead><tr><th>Part</th><th>What it does</th><th>Used by</th></tr></thead>
       <tbody>
@@ -312,7 +314,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
         <tr><td>Cutter</td><td>Cuts a product out of its photo cleanly</td><td>Product ad</td></tr>
       </tbody>
     </table>
-    <p class="meta">Parts are installed once from Setup. A tool says what it still needs before you start.</p>
+    <p class="meta">Parts are installed once from Setup. A tool says what it still needs before you start.</p></details>
   </section>
 
   <section class="about" aria-labelledby="faq">
@@ -375,7 +377,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 
 <section data-screen="ad1" hidden>
   <h2>Add photos of your product</h2>
-  <p class="lead">Three is best: front, angled, side. A plain phone photo is fine. The product is cut out of it.</p>
+  <p class="lead">One photo works; three is best (front, angled, side). A plain phone photo is fine. The product is cut out of it.</p>
   <label class="drop" id="dropzone"><strong>Drop photos here</strong><span class="meta">or click to choose · JPG, PNG, HEIC · up to 6</span><input id="adPhotos" type="file" accept="image/png,image/jpeg,image/heic" multiple></label>
   <div class="row top" id="photoList"></div>
   <label class="confirm" id="confirmRow" hidden><input type="checkbox" id="confirm"><span><b>These match the real product, and any unique codes or PINs are covered.</b><br><span class="meta">Look at each cut-out once: logo, text and colour.</span></span></label>
@@ -424,7 +426,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
           <button type="button" class="chip" data-voice="serious">Serious</button>
         </div>
         <label>Speaker <select id="adSpeaker"><option value="">Match the tone</option><option value="woman">Woman</option><option value="man">Man</option></select></label>
-        <span class="meta" id="noVoice" hidden>The voice program is not installed (run scripts/tts.sh).</span>
+        <span class="meta" id="noVoice" hidden>The voice is not installed yet. Open Setup to add it.</span>
       </div></details>
       <details><summary>Edit every caption</summary><div id="shotList"></div></details>
       <details><summary>Motion</summary><div>
@@ -663,10 +665,11 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <div class="row">
     <label title="Adds rules to a video: towers stay still, vehicles move forward, wind moves leaves"><input id="realism" type="checkbox" checked> Keep it realistic (videos)</label>
   </div>
-  <div class="row">
+  <details class="adv"><summary>Advanced: change a picture file, LoRA, seed</summary><div class="row">
     <label>Change a picture file <input id="file" type="file" accept="image/png,image/jpeg"></label>
     <label id="loraRow" hidden>LoRA <select id="lora"></select> <input id="weight" type="number" step="0.1" min="-2" max="2" value="1" aria-label="LoRA weight" style="width:5em"></label>
-  </div>
+    <label>Seed <input id="seed" type="number" placeholder="random" size="10"></label>
+  </div></details>
   <div class="row">
     <label>Make a
       <select id="kind">
@@ -683,7 +686,6 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
         <option value="768x1344">768 × 1344</option>
       </select>
     </label>
-    <label>Seed <input id="seed" type="number" placeholder="random" size="10"></label>
     <button class="primary" id="make">Make picture</button>
     <span id="estimate" class="dim"></span>
   </div>
@@ -952,7 +954,7 @@ async function status() {
   if (download) said.push(`Downloading ${download.file}:${share(download.have, download.total)}`);
   if (doing) said.push(`${doing}…`);
   $("activity").className = said.length ? "busy" : "";
-  if (free !== null && free < 25) said.push(`Only ${free}% of memory is free. Close other apps to avoid slowness.`);
+  if (free !== null && free < 15) said.push(`Memory is nearly full (${free}% free). Close other apps so the Mac does not slow down.`);
   $("activity").textContent = said.join(" · ");
   $("banner").textContent = "";
 }
@@ -1277,7 +1279,7 @@ document.querySelectorAll("[data-have]").forEach((chip) => {
     const pick = chip.dataset.have;
     document.querySelectorAll("[data-have]").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
     document.querySelectorAll(".tool").forEach((t) => t.classList.toggle("suggest", t.dataset.open === pick));
-    $("finderSay").textContent = WHAT[pick];
+    $("finderSay").replaceChildren(WHAT[pick] + " ", button("Open it", "btn primary", () => document.querySelector(`.tool[data-open="${pick}"]`).click()));
     document.querySelector(`.tool[data-open="${pick}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   };
 });
@@ -2339,7 +2341,7 @@ const story = {
   warn() {
     const over = this.overrun();
     $("sayState").textContent = !this.has.tools.voice && this.data.scenes.some((s) => s.say)
-      ? "The voice is not installed (run scripts/tts.sh), so these lines cannot be spoken."
+      ? "The voice is not installed yet, so these lines cannot be spoken. Open Setup to add it."
       : over > 0.3 ? `The narration runs about ${Math.ceil(over)} s past the end. Shorten some lines.` : "";
   },
   sound() {
@@ -2522,7 +2524,7 @@ const explain = {
   watching: false,
   reset() {
     Object.assign(this, { id: null, shown: 0, has: { video: false, render: null, tools: {} } });
-    this.data = { name: "", template: "weight", language: "id", lines: [], labels: [], signs: [], shots: [], voice: true, tone: "friendly", music: false, hd: false };
+    this.data = { name: "", template: "weight", language: "en", lines: [], labels: [], signs: [], shots: [], voice: true, tone: "friendly", music: false, hd: false };
     this.fill();
   },
   // The example of the chosen language and template; "other" starts empty.
@@ -2799,7 +2801,7 @@ const explain = {
     $("explainMake").disabled = working;
     $("explainMake").textContent = working ? "Making it…" : this.has.video ? "Make the video again" : "Make the video";
     $("explainState").textContent = render?.state === "failed" ? "That did not work: " + render.error
-      : d.voice && !this.has.tools.voice ? "The voice is not installed (run scripts/tts.sh). Untick it to make a silent video with captions."
+      : d.voice && !this.has.tools.voice ? "The voice is not installed yet. Open Setup to add it, or untick it to make a silent video with captions."
       : d.template === "stage" && !this.has.tools.stage ? "3D needs Blender: install it, then run scripts/stage.sh."
       : working && render.done ? `Drawing ${render.done} of ${render.total} frames.`
       : working ? "Recording the voice first." + (d.template === "stage" ? " Then the 3D frames, a few minutes for each minute of video." : " This is the slow part.")
