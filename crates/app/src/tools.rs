@@ -1072,4 +1072,10 @@ mod tests {
         assert!(joined.join(" ").contains("-f mp4"));
         assert_eq!(joined.last().map(String::as_str), Some("o.mp4"));
     }
+
+    #[test]
+    fn the_card_page_sizes_its_letters_by_its_longest_word_so_none_runs_off_the_frame() {
+        let page = include_str!("../../../helpers/html/card.html");
+        assert!(page.contains("byWidth") && page.contains("longest"));
+    }
 }

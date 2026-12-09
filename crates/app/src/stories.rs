@@ -105,8 +105,8 @@ pub fn instructions() -> String {
      picture draws them the same way. Say what each one is by its species and body, such as 'a mouse, a small grey furry \
      animal with round ears'; never write the words person, people or human for an animal, \
      because the painter then draws one; 'scenes' is 6 to 15 items. Each scene has 'text', what \
-     is SEEN in one still picture: one clear subject, a dramatic angle or a close-up of a \
-     face with an extreme expression, the place and what is happening, never a list of \
+     is SEEN in one still picture: one clear subject, a dramatic angle or a close-up of the \
+     main character in an extreme pose or mood (never write the word face), the place and what is happening, never a list of \
      events; 'moves', how the camera or the subject moves (the camera always moves: push in, \
      track sideways, crane up, whip pan); and 'say', what the narrator says as the scene \
      starts: a very short sentence of at most 6 words, because a scene lasts only two seconds and speech runs at about two and a half words a second, in exactly the language the request is \
@@ -969,5 +969,12 @@ mod tests {
         );
         stories.set_reference(id, b"").unwrap();
         assert!(stories.reference(id).is_none());
+    }
+
+    #[test]
+    fn the_agent_is_not_asked_for_faces_which_a_painter_draws_as_human_ones() {
+        let told = instructions();
+        assert!(!told.contains("close-up of a face"), "{told}");
+        assert!(told.contains("never write the word face"), "{told}");
     }
 }

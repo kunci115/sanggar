@@ -8,7 +8,11 @@ html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#101a33;f
 <script>
 const words = __WORDS__;
 const box = document.getElementById('t');
-box.style.fontSize = Math.max(30, Math.min(120, 2700 / Math.max(8, words.join(' ').length)) * innerWidth / 540) + 'px';
+// Big, but never wider than its longest word fits in the frame.
+const longest = Math.max(...words.map((w) => w.length), 4);
+const byLength = 2700 / Math.max(8, words.join(' ').length);
+const byWidth = (innerWidth * 0.84) / (longest * 0.64);
+box.style.fontSize = Math.max(24, Math.min(120 * innerWidth / 540, byLength * innerWidth / 540, byWidth)) + 'px';
 words.forEach(w => { const s = document.createElement('span'); s.textContent = w; box.append(s); });
 const ease = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
 window.seek = t => {
