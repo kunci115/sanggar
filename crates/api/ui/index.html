@@ -2986,8 +2986,8 @@ const publish = {
   // Opens the script in the editor; its close button comes back here.
   edit(explainer) {
     backTo = "publish";
+    explain.reset();
     explain.id = explainer;
-    explain.data = null;
     go("explain1");
   },
   async make(id, part) {

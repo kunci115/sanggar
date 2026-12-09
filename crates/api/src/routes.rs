@@ -1054,6 +1054,17 @@ mod tests {
     }
 
     #[test]
+    fn a_script_opened_from_publish_is_loaded_after_the_editor_is_reset() {
+        let page = include_str!("../ui/index.html");
+        let reset = page.find("explain.reset();\n    explain.id = explainer;");
+        assert!(
+            reset.is_some(),
+            "reset first, or the id is lost and the sample shows"
+        );
+        assert!(page.contains("Back to Publish"));
+    }
+
+    #[test]
     fn the_page_offers_publishing_and_never_posts_unasked() {
         let server = Server::new("publish-page");
         let page = server.send(&get("/", "127.0.0.1:7000", ""));
