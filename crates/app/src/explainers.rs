@@ -40,6 +40,9 @@ pub struct Explainer {
     /// How they are spoken; empty means friendly.
     #[serde(default)]
     pub tone: String,
+    /// For `stage`, a few words over each line's scene.
+    #[serde(default)]
+    pub signs: Vec<String>,
     /// Whether a beat plays under it.
     #[serde(default)]
     pub music: bool,
@@ -259,6 +262,7 @@ fn piece<'a>(one: &'a Explainer, marks: &'a [Vec<(f64, f64)>]) -> Piece<'a> {
         lines: &one.lines,
         labels: &one.labels,
         marks,
+        signs: &one.signs,
     }
 }
 
@@ -491,6 +495,9 @@ mod tests {
         mixed: usize,
         frames: usize,
         bytes: usize,
+        jobs: Vec<String>,
+        corner: Vec<u8>,
+        left: usize,
     }
 
     #[derive(Default, Clone)]
@@ -503,6 +510,7 @@ mod tests {
             let mut seen = self.0.lock().unwrap();
             seen.frames += 1;
             seen.bytes = rgba.len();
+            seen.corner = rgba.get(..4).unwrap_or_default().to_vec();
             Ok(())
         }
         fn finish(self: Box<Self>) -> Result<(), String> {
@@ -547,6 +555,32 @@ mod tests {
             Ok((0..lines.len())
                 .map(|n| (n as f64 * 2.0, n as f64 * 2.0 + 1.5))
                 .collect())
+        }
+        fn stage(
+            &self,
+            job: &str,
+            folder: &Path,
+            frame: &mut dyn FnMut(&Path) -> Result<(), String>,
+        ) -> Result<(), String> {
+            self.0.lock().unwrap().jobs.push(job.to_owned());
+            let asked: serde_json::Value = serde_json::from_str(job).map_err(|e| e.to_string())?;
+            let side = |at: usize| asked["size"][at].as_u64().unwrap() as u32;
+            // A blue picture stands in for the 3D render.
+            let blue = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="{w}" height="{h}" fill="#0000ff"/></svg>"##,
+                w = side(0),
+                h = side(1)
+            );
+            let picture = crate::paint::png(&blue, (side(0), side(1)))?;
+            for n in asked["frames"].as_array().unwrap() {
+                let path = folder.join(format!("{n}.png"));
+                std::fs::write(&path, &picture).map_err(|e| e.to_string())?;
+                frame(&path)?;
+                if path.exists() {
+                    self.0.lock().unwrap().left += 1;
+                }
+            }
+            Ok(())
         }
         fn mix(&self, _: &Path, _: &Path, out: &Path) -> Result<(), String> {
             self.0.lock().unwrap().mixed += 1;
@@ -593,6 +627,70 @@ mod tests {
         explainers.save(id, &two_lines()).unwrap();
         assert_eq!(explainers.get(id).unwrap(), two_lines());
         assert_eq!(explainers.list().unwrap(), vec![(id, "Money".to_owned())]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn on_stage() -> Explainer {
+        Explainer {
+            name: "Gold".into(),
+            template: "stage".into(),
+            lines: vec!["Dig here?".into(), "Not yet.".into()],
+            labels: vec!["walk".into(), "dig".into()],
+            signs: vec!["GOLD".into()],
+            ..Explainer::default()
+        }
+    }
+
+    #[test]
+    fn a_stage_film_lays_the_words_over_rendered_frames() {
+        let root = home("stage");
+        let fake = Fake::default();
+        let explainers = Explainers::new(&root, Arc::new(fake.clone()), (72, 128));
+        let id = explainers.create("Gold").unwrap();
+        explainers.save(id, &on_stage()).unwrap();
+        explainers.render(id).unwrap();
+        assert_eq!(finished(&explainers, id), Render::Done);
+        let seen = fake.0.lock().unwrap();
+        let job: serde_json::Value = serde_json::from_str(seen.jobs.first().unwrap()).unwrap();
+        assert_eq!(job["scenes"][0]["kind"], "walk");
+        assert_eq!(job["scenes"][1]["kind"], "dig");
+        // The second scene begins where the first ends.
+        assert_eq!(job["scenes"][0]["end"], job["scenes"][1]["start"]);
+        assert_eq!(seen.frames, job["frames"].as_array().unwrap().len());
+        assert_eq!(seen.bytes, 72 * 128 * 4);
+        assert_eq!(seen.corner, vec![0, 0, 255, 255]);
+        // Each rendered picture is removed once it is in the film.
+        assert_eq!(seen.left, 0);
+        drop(seen);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_still_of_a_scene_is_rendered_once() {
+        let root = home("still");
+        let fake = Fake::default();
+        let explainers = Explainers::new(&root, Arc::new(fake.clone()), (72, 128));
+        let id = explainers.create("Gold").unwrap();
+        explainers.save(id, &on_stage()).unwrap();
+        assert!(explainers.preview(id, 0).unwrap().starts_with(b"\x89PNG"));
+        assert!(explainers.preview(id, 0).unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(fake.0.lock().unwrap().jobs.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_line_needs_a_scene_that_exists() {
+        let root = home("noscene");
+        let explainers = Explainers::new(&root, Arc::new(Fake::default()), (72, 128));
+        let id = explainers.create("Gold").unwrap();
+        for labels in [vec!["walk"], vec!["walk", "volcano"]] {
+            let asked = Explainer {
+                labels: labels.into_iter().map(str::to_owned).collect(),
+                ..on_stage()
+            };
+            explainers.save(id, &asked).unwrap();
+            assert!(matches!(explainers.render(id), Err(Error::Invalid(_))));
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

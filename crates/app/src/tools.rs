@@ -70,6 +70,19 @@ pub trait Tools: Send + Sync {
     ) -> Result<Vec<(f64, f64)>, String> {
         Err("no voice here".to_owned())
     }
+    /// Renders the 3D frames `job` asks for into `folder`, handing each to `frame` as it
+    /// is ready and removing it afterwards.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn stage(
+        &self,
+        _job: &str,
+        _folder: &Path,
+        _frame: &mut dyn FnMut(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        Err("no 3D here".to_owned())
+    }
     /// Lays `voice` over `music` into `out`, the voice starting [`VOICE_DELAY`] seconds in.
     ///
     /// # Complexity

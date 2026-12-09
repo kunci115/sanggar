@@ -26,7 +26,15 @@ pub struct Piece<'a> {
     /// For each line, when parts of it were heard: the second and the share of its letters
     /// spoken before then. Empty where nothing was heard, and the timing is then estimated.
     pub marks: &'a [Vec<(f64, f64)>],
+    /// For `stage`, a few words shown over each line's scene; may be blank.
+    pub signs: &'a [String],
 }
+
+/// The ready-made 3D scenes of the `stage` template, one of which each line takes.
+pub const SCENES: [&str; 12] = [
+    "walk", "doubt", "reveal", "map", "river", "survey", "scan", "drill", "pump", "model",
+    "balance", "dig",
+];
 
 /// Quiet before the first line, between two lines and after the last, in seconds.
 const LEAD: f64 = 0.2;
@@ -605,6 +613,7 @@ mod tests {
             lines: &lines,
             labels: &labels,
             marks: &[],
+            signs: &[],
         };
         let times = estimate_times(&lines);
         let early = draw(piece, &times, 0.3);
@@ -625,6 +634,7 @@ mod tests {
             lines: &lines,
             labels: &labels,
             marks: &marks,
+            signs: &[],
         };
         let times = vec![(0.2, 4.2), (4.5, 5.5)];
         assert!(draw(piece, &times, 0.3).contains(">alpha beta gamma<"));
@@ -637,6 +647,34 @@ mod tests {
     }
 
     #[test]
+    fn a_stage_takes_one_scene_a_line() {
+        let needs = needs("stage").map(|n| (n.fewest, n.most));
+        assert_eq!(needs, Some((2, 12)));
+        assert!(SCENES.contains(&"walk") && SCENES.contains(&"dig"));
+    }
+
+    #[test]
+    fn a_stage_draws_only_words_over_the_scene() {
+        let lines = words(&["one two.", "three."]);
+        let labels = words(&["walk", "dig"]);
+        let signs = words(&["A <B>", ""]);
+        let piece = Piece {
+            template: "stage",
+            lines: &lines,
+            labels: &labels,
+            marks: &[],
+            signs: &signs,
+        };
+        let times = estimate_times(&lines);
+        let first = draw(piece, &times, 0.5);
+        // No background and no figures: the 3D picture shows through.
+        assert!(!first.contains(r##"fill="#120f0e""##) && !first.contains("<circle"));
+        assert!(first.contains(">one two.<") && first.contains(">A &lt;B&gt;<"));
+        let second = draw(piece, &times, times.get(1).map_or(0.0, |t| t.0 + 0.1));
+        assert!(second.contains(">three.<") && !second.contains("&lt;B"));
+    }
+
+    #[test]
     fn the_picture_is_never_still() {
         let lines = words(&["one?", "two.", "three.", "four.", "five.", "six?"]);
         let labels = words(&["a", "b", "c", "d", "e"]);
@@ -645,6 +683,7 @@ mod tests {
             lines: &lines,
             labels: &labels,
             marks: &[],
+            signs: &[],
         };
         let times = estimate_times(&lines);
         let end = length(&times);
@@ -663,6 +702,7 @@ mod tests {
             lines: &lines,
             labels: &labels,
             marks: &[],
+            signs: &[],
         };
         let times = estimate_times(&lines);
         let picture = draw(piece, &times, 1.5);
@@ -679,6 +719,7 @@ mod tests {
             lines: &lines,
             labels: &labels,
             marks: &[],
+            signs: &[],
         };
         let picture = draw(piece, &estimate_times(&lines), 0.4);
         assert!(!picture.contains("<script>") && !picture.contains("<b>"));
