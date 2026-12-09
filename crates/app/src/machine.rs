@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use sanggar_models::manifest::{self, TIMING, VOICE};
+use sanggar_models::manifest::{self, SHAPE, TIMING, VOICE};
 use serde_json::{Value, json};
 
 use crate::setup::{Host, Writer};
@@ -17,8 +17,21 @@ use crate::tools::{OLLAMA, SystemTools, writer_model};
 /// The version of the voice library the helpers were written against.
 const SPEECH_PACKAGE: &str = "mlx-audio==0.6.10";
 
+/// What the shape program runs on, pinned to the versions it was tried with.
+const SHAPE_PACKAGES: [&str; 9] = [
+    "torch==2.15.0",
+    "numpy==2.2.6",
+    "transformers==4.46.3",
+    "huggingface-hub<1",
+    "omegaconf==2.4.0",
+    "einops==0.8.2",
+    "trimesh==5.2.3",
+    "scikit-image==0.26.0",
+    "pillow==13.0.0",
+];
+
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 6] = [
+const HELPERS: [(&str, &str); 18] = [
     (
         "vision/main.swift",
         include_str!("../../../helpers/vision/main.swift"),
@@ -42,6 +55,54 @@ const HELPERS: [(&str, &str); 6] = [
     (
         "stage/world.py",
         include_str!("../../../helpers/stage/world.py"),
+    ),
+    (
+        "shape/shape.py",
+        include_str!("../../../helpers/shape/shape.py"),
+    ),
+    (
+        "shape/LICENSE-TripoSR",
+        include_str!("../../../helpers/shape/LICENSE-TripoSR"),
+    ),
+    (
+        "shape/tsr/system.py",
+        include_str!("../../../helpers/shape/tsr/system.py"),
+    ),
+    (
+        "shape/tsr/utils.py",
+        include_str!("../../../helpers/shape/tsr/utils.py"),
+    ),
+    (
+        "shape/tsr/models/isosurface.py",
+        include_str!("../../../helpers/shape/tsr/models/isosurface.py"),
+    ),
+    (
+        "shape/tsr/models/nerf_renderer.py",
+        include_str!("../../../helpers/shape/tsr/models/nerf_renderer.py"),
+    ),
+    (
+        "shape/tsr/models/network_utils.py",
+        include_str!("../../../helpers/shape/tsr/models/network_utils.py"),
+    ),
+    (
+        "shape/tsr/models/tokenizers/image.py",
+        include_str!("../../../helpers/shape/tsr/models/tokenizers/image.py"),
+    ),
+    (
+        "shape/tsr/models/tokenizers/triplane.py",
+        include_str!("../../../helpers/shape/tsr/models/tokenizers/triplane.py"),
+    ),
+    (
+        "shape/tsr/models/transformer/attention.py",
+        include_str!("../../../helpers/shape/tsr/models/transformer/attention.py"),
+    ),
+    (
+        "shape/tsr/models/transformer/basic_transformer_block.py",
+        include_str!("../../../helpers/shape/tsr/models/transformer/basic_transformer_block.py"),
+    ),
+    (
+        "shape/tsr/models/transformer/transformer_1d.py",
+        include_str!("../../../helpers/shape/tsr/models/transformer/transformer_1d.py"),
     ),
 ];
 
@@ -105,6 +166,43 @@ impl SystemTools {
     /// O(n) in the length of the path.
     pub fn speech_folder(&self) -> PathBuf {
         self.home.join("runtime/speech")
+    }
+
+    /// Where the shape program's Python environment lives.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the path.
+    pub fn shape_folder(&self) -> PathBuf {
+        self.home.join("runtime/shape")
+    }
+
+    /// Makes a 3D mesh (a PLY file at `out`) of the one thing in `picture`, which must stand
+    /// alone on a plain background.
+    ///
+    /// # Complexity
+    /// O(1) in the picture: the model works on a fixed grid.
+    pub fn shape(&self, picture: &Path, out: &Path) -> Result<(), String> {
+        let runtime = self.shape_folder();
+        let model = self.home.join("models/shape");
+        if !runtime.join(".ready").is_file() || !complete(SHAPE, &model) {
+            return Err("the shape program or its model is not installed (see Setup)".to_owned());
+        }
+        let done = Command::new(runtime.join("bin/python"))
+            .arg(self.home.join("helpers/shape/shape.py"))
+            .arg(&model)
+            .arg(picture)
+            .arg(out)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .output()
+            .map_err(|e| e.to_string())?;
+        let said = String::from_utf8_lossy(&done.stdout);
+        if done.status.success() && out.is_file() {
+            return Ok(());
+        }
+        let why = serde_json::from_str::<Value>(said.lines().last().unwrap_or(""))
+            .ok()
+            .and_then(|v| v.get("error")?.as_str().map(str::to_owned));
+        Err(why.unwrap_or_else(|| "the shape program failed".to_owned()))
     }
 
     /// How the voice program is started, if all it needs is there.
@@ -341,6 +439,37 @@ impl Host for Machine {
         std::fs::write(folder.join(".ready"), SPEECH_PACKAGE).map_err(|e| e.to_string())
     }
 
+    /// Whether the shape program was installed.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn shape_ready(&self) -> bool {
+        self.tools.shape_folder().join(".ready").is_file()
+    }
+
+    /// Installs the shape program's packages into its own environment.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn install_shape(&self, python: &Path, going: &dyn Fn() -> bool) -> Result<(), String> {
+        let folder = self.tools.shape_folder();
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let log = self.tools.home.join("setup.log");
+        step(
+            Command::new(python).args(["-m", "venv"]).arg(&folder),
+            &log,
+            going,
+        )?;
+        step(
+            Command::new(folder.join("bin/python"))
+                .args(["-m", "pip", "install"])
+                .args(SHAPE_PACKAGES),
+            &log,
+            going,
+        )?;
+        std::fs::write(folder.join(".ready"), SHAPE_PACKAGES.join("\n")).map_err(|e| e.to_string())
+    }
+
     /// The voice script brings its own models.
     ///
     /// # Complexity
@@ -467,6 +596,34 @@ mod tests {
         assert!(machine.free(&home.join("not/yet/there")).unwrap() > 0);
         machine.engine.set(home.join("no-engine")).unwrap();
         assert_eq!(machine.program("engine"), None);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn shapes_need_their_program_and_model_and_travel_with_the_studio() {
+        let home = std::env::temp_dir().join(format!("sanggar-shape-{}", std::process::id()));
+        unpack(&home).unwrap();
+        for file in [
+            "shape/shape.py",
+            "shape/tsr/system.py",
+            "shape/LICENSE-TripoSR",
+        ] {
+            assert!(home.join("helpers").join(file).is_file(), "{file}");
+        }
+        let tools = SystemTools {
+            home: home.clone(),
+            ..SystemTools::default()
+        };
+        let said = tools.shape(&home.join("a.png"), &home.join("a.ply"));
+        assert!(said.unwrap_err().contains("Setup"));
+        let machine = Machine {
+            tools,
+            engine: Arc::default(),
+        };
+        assert!(!machine.shape_ready());
+        std::fs::create_dir_all(home.join("runtime/shape")).unwrap();
+        std::fs::write(home.join("runtime/shape/.ready"), "").unwrap();
+        assert!(machine.shape_ready());
         let _ = std::fs::remove_dir_all(home);
     }
 

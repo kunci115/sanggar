@@ -15,6 +15,8 @@ pub const WRITER: &str = "gemma4:12b-it-q4_K_M";
 const WRITER_SIZE: u64 = 8_000_000_000;
 /// About what the voice program takes on disk.
 const SPEECH_SIZE: u64 = 700_000_000;
+/// About what the shape program takes on disk.
+const SHAPE_SIZE: u64 = 800_000_000;
 /// Disk left free beyond what is fetched.
 const SPARE: u64 = 2_000_000_000;
 
@@ -57,6 +59,20 @@ pub trait Host: Send + Sync {
     /// # Complexity
     /// O(b) in the bytes fetched.
     fn install_speech(&self, python: &Path, going: &dyn Fn() -> bool) -> Result<(), String>;
+    /// Whether the shape program is installed.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn shape_ready(&self) -> bool {
+        false
+    }
+    /// Installs the shape program with `python`; `going` returns `false` to stop.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn install_shape(&self, _python: &Path, _going: &dyn Fn() -> bool) -> Result<(), String> {
+        Err("cannot install here".to_owned())
+    }
     /// Whether a part is already provided some other way, such as an install script that
     /// points at models kept elsewhere.
     ///
@@ -167,7 +183,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The names, uses and importance of the parts, in the order they are shown.
-const PARTS: [(&str, &str, &str, bool); 11] = [
+const PARTS: [(&str, &str, &str, bool); 13] = [
     (
         "engine",
         "Picture engine (sd-server)",
@@ -189,6 +205,18 @@ const PARTS: [(&str, &str, &str, bool); 11] = [
         "timing",
         "Word timing model",
         "captions that follow the voice",
+        false,
+    ),
+    (
+        "shape",
+        "Shape program",
+        "3D things made from a picture",
+        false,
+    ),
+    (
+        "shapemodel",
+        "Shape model",
+        "3D things made from a picture",
         false,
     ),
     ("cutter", "Photo cutter", "product ads", false),
@@ -293,6 +321,12 @@ impl Setup {
                 let ready = host.speech_ready();
                 part.installable = !ready && host.program("python").is_some();
                 part.size = if ready { 0 } else { SPEECH_SIZE };
+                (ready, "Install Python first.")
+            }
+            "shape" => {
+                let ready = host.shape_ready();
+                part.installable = !ready && host.program("python").is_some();
+                part.size = if ready { 0 } else { SHAPE_SIZE };
                 (ready, "Install Python first.")
             }
             "writer" => match writer {
@@ -472,6 +506,10 @@ impl Setup {
         if id == "speech" {
             let python = host.program("python").ok_or("Python is not installed")?;
             return host.install_speech(&python, &|| !lock(&self.0.work).stop);
+        }
+        if id == "shape" {
+            let python = host.program("python").ok_or("Python is not installed")?;
+            return host.install_shape(&python, &|| !lock(&self.0.work).stop);
         }
         if id == "writer" {
             return host.pull(WRITER, &mut |have, total| self.note(have, total));

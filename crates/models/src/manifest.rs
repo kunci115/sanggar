@@ -60,6 +60,9 @@ pub const VOICE: &str = include_str!("../manifests/voice.toml");
 /// Speech recognition, which tells when each word is heard.
 pub const TIMING: &str = include_str!("../manifests/timing.toml");
 
+/// The model that turns a picture of a thing into a 3D mesh.
+pub const SHAPE: &str = include_str!("../manifests/shape.toml");
+
 /// Parses and checks a manifest.
 ///
 /// # Complexity
@@ -178,6 +181,7 @@ mod tests {
             WAN_ANIMATE,
             VOICE,
             TIMING,
+            SHAPE,
             ENGINE,
         ] {
             assert!(parse(text).is_ok_and(|m| !m.files.is_empty()));

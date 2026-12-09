@@ -14,7 +14,7 @@ use sanggar_engine::runner::{Backend, Host, run};
 use sanggar_media::file::write_atomically;
 use sanggar_media::metadata::embed;
 use sanggar_models::download::{self, fetch};
-use sanggar_models::manifest::{Manifest, TIMING, VOICE, parse};
+use sanggar_models::manifest::{Manifest, SHAPE, TIMING, VOICE, parse};
 use sanggar_store::queue::{Job, SqliteQueue};
 
 use crate::ads::Ads;
@@ -157,6 +157,7 @@ fn model_files(layout: &Layout, catalog: &Catalog) -> Result<ModelFiles, Error> 
         ("video", moving),
         ("voice", shipped(VOICE)?),
         ("timing", shipped(TIMING)?),
+        ("shapemodel", shipped(SHAPE)?),
     ])
 }
 
