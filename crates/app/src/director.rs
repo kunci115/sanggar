@@ -200,7 +200,7 @@ pub fn instructions(skills: &Path) -> String {
         .collect();
     format!(
         "You write and direct a short vertical 3D explainer. Answer with JSON only, 5 to 7 scenes. \
-         'line' is what the narrator says, in the language of the request, at most 90 characters. \
+         'line' is what the narrator says, at most 90 characters, in exactly the language the request is written in: an English request gets English lines, an Indonesian request Indonesian lines, and never another language. \
          Each scene has a 'place' and 2 or 3 'things', each with an 'action'.\n\n{SKILL}\n{own}\n\
          The things and what each can stand for: {}.",
         things.join("; ")
@@ -352,7 +352,7 @@ pub fn instructions_open(skills: &Path) -> String {
         "Each scene has a 'place' and 'entities': 2 to 5 things the picture needs.",
     );
     format!(
-        "{head}\n\nEach entity has: 'name' (in the language of the request), 'english' (the same \
+        "{head}\n\nEach entity has: 'name' (in the language of the request, never another), 'english' (the same \
          in English, one or two words), 'kind' (object, creature, plant, building, symbol or \
          feature), 'about' (one short sentence on how it looks), 'size_cm' (how long its longest side is in real \
          life, in centimetres: a hammer 30, a camel 220, a boat 600), 'count' (how many), 'role' \
@@ -605,6 +605,17 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn the_agent_is_told_to_write_in_the_language_of_the_request_and_no_other() {
+        let told = instructions(Path::new("/nonexistent"));
+        assert!(
+            told.contains("exactly the language the request is written in"),
+            "{told}"
+        );
+        assert!(told.contains("never another language"), "{told}");
+        assert!(instructions_open(Path::new("/nonexistent")).contains("never another"));
+    }
 
     #[test]
     fn places_cover_water_mountains_snow_space_and_the_deep_as_well_as_towns() {
