@@ -765,6 +765,25 @@ mod tests {
     }
 
     #[test]
+    fn the_home_page_groups_tools_by_goal_and_explains_itself() {
+        has(&[
+            "Sell a product",
+            "Tell a story or explain an idea",
+            "Start from a picture or a sentence",
+            "data-have=\"explain\"",
+            "id=\"finderSay\"",
+            "How it works",
+            "Why it runs on your Mac",
+            "What does the work",
+            "Common questions",
+        ]);
+        for tool in ["ad", "story", "explain", "anime", "studio"] {
+            let card = format!("class=\"tool\" data-open=\"{tool}\"");
+            assert_eq!(PAGE.matches(&card).count(), 1, "one card for {tool}");
+        }
+    }
+
+    #[test]
     fn the_page_can_animate_a_picture_with_a_steady_camera() {
         has(&["Make it move", "Locked-off tripod shot", "frames: 49"]);
     }

@@ -49,6 +49,25 @@ input[type=checkbox],input[type=range]{accent-color:var(--accent);padding:0;bord
 .looks button{flex:none;width:72px;aspect-ratio:9/16;padding:0;border:3px solid transparent;border-radius:8px;overflow:hidden;background:var(--soft);cursor:pointer}
 .looks button[aria-pressed="true"]{border-color:var(--ink)}
 .looks img{width:100%;height:100%;object-fit:cover;display:block}
+.finder{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:0 0 32px;display:grid;gap:12px}
+.finder .chips{display:flex;gap:8px;flex-wrap:wrap}
+.finder .say{margin:0;color:var(--dim);font-size:14px}
+.group{margin-top:36px} .group h2{margin-bottom:4px} .group .why{margin:0 0 16px;color:var(--dim)}
+.group .tools{grid-template-columns:repeat(auto-fit,minmax(260px,420px))}
+.tool.suggest{border-color:var(--accent);box-shadow:0 0 0 3px var(--soft)}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:13px;margin-top:4px}
+.facts i{font-style:normal;color:var(--dim)} .facts i:nth-child(even){color:var(--ink)}
+.about{margin-top:56px;border-top:1px solid var(--line);padding-top:32px}
+.steps3{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;counter-reset:s}
+.steps3 li{counter-increment:s;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:6px}
+.steps3 li::before{content:counter(s);width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-size:13px;font-weight:700}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.grid3 div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:6px;align-content:start}
+.grid3 span,.steps3 span{color:var(--dim);font-size:14px}
+table.parts{width:100%;border-collapse:collapse;font-size:14px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+table.parts th,table.parts td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+table.parts th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+@media (max-width:640px){table.parts thead{display:none}table.parts td{display:block;border:0;padding:4px 14px}table.parts tr{display:block;border-bottom:1px solid var(--line);padding:8px 0}}
 .work{margin-top:48px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px}
 .work-card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
@@ -190,34 +209,120 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 
 <section data-screen="home">
   <h1>What do you want to make?</h1>
-  <p class="lead">Videos and pictures, made on this Mac. Nothing is uploaded anywhere. Pick one and you are guided step by step.</p>
+  <p class="lead">Videos and pictures, made on this Mac. Nothing is uploaded anywhere. Start from what you have and Sanggar guides you step by step.</p>
   <p class="note" id="setupHint" hidden></p>
-  <div class="tools">
-    <button type="button" class="tool" data-open="ad">
-      <img src="/art/ad.jpg" alt="A green bicycle against a yellow wall" width="640" height="368">
-      <span class="txt"><em>Sell</em><b>Product ad</b><span>Photos of your product become a 15-second video ad. The product is never redrawn.</span><span class="meta">3 photos · about 10 minutes</span></span>
-    </button>
-    <button type="button" class="tool" data-open="anime">
-      <img src="/art/anime.jpg" alt="A city street, half photo and half anime" width="640" height="368">
-      <span class="txt"><em>Restyle</em><b>Anime look</b><span>Turn a picture into anime art, then make it move.</span><span class="meta">1 picture · about 7 minutes</span></span>
-    </button>
-    <button type="button" class="tool" data-open="story">
-      <img src="/art/story.jpg" alt="An anime city road seen from a motorcycle" width="640" height="368">
-      <span class="txt"><em>Tell a story</em><b>Story video</b><span>Write the scenes, one line each, and get a film with a narrator. Anime or realistic.</span><span class="meta">Up to 15 scenes · about 3 minutes each</span></span>
-    </button>
-    <button type="button" class="tool" data-open="explain">
-      <img src="/art/explain.jpg" alt="A cartoon figure carrying three labelled boxes on its head" width="640" height="368">
-      <span class="txt"><em>Explain</em><b>Explainer</b><span>Write a few lines in any language and get an animated short with captions and a voice.</span><span class="meta">2 to 8 lines · a few minutes</span></span>
-    </button>
-    <button type="button" class="tool" data-open="studio">
-      <img src="/art/clip.jpg" alt="A boat on a calm lake" width="640" height="368">
-      <span class="txt"><em>Single pieces</em><b>Image &amp; clip</b><span>Type what you want, for one picture or a short clip.</span><span class="meta">1 sentence · 2 to 5 minutes</span></span>
-    </button>
+
+  <div class="finder" role="group" aria-labelledby="finderTitle">
+    <b id="finderTitle">Not sure where to start? What do you have?</b>
+    <div class="chips">
+      <button type="button" class="chip" data-have="ad">Photos of a product I sell</button>
+      <button type="button" class="chip" data-have="story">A story, one scene at a time</button>
+      <button type="button" class="chip" data-have="explain">A topic to explain, with a voice</button>
+      <button type="button" class="chip" data-have="anime">One picture to restyle</button>
+      <button type="button" class="chip" data-have="studio">Only a sentence</button>
+    </div>
+    <p class="say" id="finderSay" aria-live="polite">Pick one and we point you to the right tool.</p>
   </div>
+
+  <section class="group" aria-labelledby="g1">
+    <h2 id="g1">Sell a product</h2>
+    <p class="why">For shop owners and marketers who have photos and want a short ad.</p>
+    <div class="tools">
+      <button type="button" class="tool" data-open="ad">
+        <img src="/art/ad.jpg" alt="A green bicycle against a yellow wall" width="640" height="368">
+        <span class="txt"><em>Sell</em><b>Product ad</b><span>Photos of your product become a 15-second video ad. The product is never redrawn, so it stays true to the real thing.</span>
+          <span class="facts"><i>You give</i><i>3 photos of the product</i><i>You get</i><i>A vertical 15-second ad with captions and a beat</i></span>
+          <span class="meta">About 10 minutes</span></span>
+      </button>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="g2">
+    <h2 id="g2">Tell a story or explain an idea</h2>
+    <p class="why">Both give a finished vertical film with a voice. The difference is who draws the scenes.</p>
+    <div class="tools">
+      <button type="button" class="tool" data-open="story">
+        <img src="/art/story.jpg" alt="An anime city road seen from a motorcycle" width="640" height="368">
+        <span class="txt"><em>You direct</em><b>Story video</b><span>You write the scenes, one line each. Every scene is painted, then set in motion, in a look you choose: anime film, TV anime, 90s anime, ink cartoon or realistic.</span>
+          <span class="facts"><i>You give</i><i>Up to 15 scene lines</i><i>You get</i><i>A painted, moving film with a narrator</i></span>
+          <span class="meta">About 3 minutes per scene</span></span>
+      </button>
+      <button type="button" class="tool" data-open="explain">
+        <img src="/art/explain.jpg" alt="A cartoon figure carrying three labelled boxes on its head" width="640" height="368">
+        <span class="txt"><em>Sanggar directs</em><b>Explainer</b><span>Give a topic in any language. An agent writes the lines, builds the 3D things the video needs, and records the voice with captions.</span>
+          <span class="facts"><i>You give</i><i>A topic, or 2 to 8 lines</i><i>You get</i><i>A 3D animated short with captions and a voice</i></span>
+          <span class="meta">A few minutes</span></span>
+      </button>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="g3">
+    <h2 id="g3">Start from a picture or a sentence</h2>
+    <p class="why">Quick pieces. Good for trying a look before you commit to a whole film.</p>
+    <div class="tools">
+      <button type="button" class="tool" data-open="anime">
+        <img src="/art/anime.jpg" alt="A city street, half photo and half anime" width="640" height="368">
+        <span class="txt"><em>Restyle</em><b>Anime look</b><span>Turn a picture into anime art, then make it move with a steady camera.</span>
+          <span class="facts"><i>You give</i><i>1 picture</i><i>You get</i><i>An anime picture and a short clip</i></span>
+          <span class="meta">About 7 minutes</span></span>
+      </button>
+      <button type="button" class="tool" data-open="studio">
+        <img src="/art/clip.jpg" alt="A boat on a calm lake" width="640" height="368">
+        <span class="txt"><em>Single pieces</em><b>Image &amp; clip</b><span>Type what you want and get one picture or a short clip. No steps, no project.</span>
+          <span class="facts"><i>You give</i><i>1 sentence</i><i>You get</i><i>One picture or one short clip</i></span>
+          <span class="meta">2 to 5 minutes</span></span>
+      </button>
+    </div>
+  </section>
+
   <div class="work" id="work" hidden>
     <h2>Your work</h2>
     <div class="cards" id="workList"></div>
   </div>
+
+  <section class="about" aria-labelledby="how">
+    <h2 id="how">How it works</h2>
+    <ol class="steps3">
+      <li><b>Choose</b><span>Pick a tool above. Each one asks only for what it needs: photos, scene lines or a topic.</span></li>
+      <li><b>Check the preview</b><span>You see the pictures before the slow part starts, and can redo any of them.</span></li>
+      <li><b>Make and download</b><span>The Mac renders the video. You watch it here, then download the MP4.</span></li>
+    </ol>
+  </section>
+
+  <section class="about" aria-labelledby="local">
+    <h2 id="local">Why it runs on your Mac</h2>
+    <div class="grid3">
+      <div><b>Private</b><span>Photos, words and films stay on this computer. Nothing is sent to a cloud service to make them.</span></div>
+      <div><b>One big model at a time</b><span>Sanggar loads a single large model, uses it, then frees the memory, so a 16 GB Mac is enough. Other apps may feel slower while it works.</span></div>
+      <div><b>You approve what leaves</b><span>Nothing is published to YouTube unless you watch the film and approve it first.</span></div>
+    </div>
+  </section>
+
+  <section class="about" aria-labelledby="parts">
+    <h2 id="parts">What does the work</h2>
+    <table class="parts">
+      <thead><tr><th>Part</th><th>What it does</th><th>Used by</th></tr></thead>
+      <tbody>
+        <tr><td>Picture model</td><td>Paints pictures and scenes from words</td><td>Story video, Anime look, Image &amp; clip, Explainer objects</td></tr>
+        <tr><td>Video model</td><td>Sets a still picture in motion</td><td>Story video, Anime look, Image &amp; clip</td></tr>
+        <tr><td>3D stage</td><td>Renders 3D scenes with a camera, light and shadows</td><td>Explainer</td></tr>
+        <tr><td>3D shaper</td><td>Turns a painted object into a 3D shape</td><td>Explainer</td></tr>
+        <tr><td>Writer</td><td>Writes the lines and decides what each scene needs</td><td>Explainer</td></tr>
+        <tr><td>Voice</td><td>Reads the lines aloud and times the captions</td><td>Story video, Explainer, Product ad</td></tr>
+        <tr><td>Cutter</td><td>Cuts a product out of its photo cleanly</td><td>Product ad</td></tr>
+      </tbody>
+    </table>
+    <p class="meta">Parts are installed once from Setup. A tool says what it still needs before you start.</p>
+  </section>
+
+  <section class="about" aria-labelledby="faq">
+    <h2 id="faq">Common questions</h2>
+    <details><summary>How long does a film take?</summary><p>Each card shows a typical time. The first run is slower because parts are loaded for the first time. Objects the Explainer has already made are reused, so later films are faster.</p></details>
+    <details><summary>Something says it is not installed</summary><p>Open Setup, install the part it names, then come back. The note at the top of this page lists everything missing.</p></details>
+    <details><summary>Can I write in my own language?</summary><p>The Explainer and the Story video accept any language for the lines. The buttons and labels here are in English.</p></details>
+    <details><summary>Can I change something after it is made?</summary><p>Yes. Open it from Your work, change the words or pictures, and make it again. The earlier film is kept until the new one finishes.</p></details>
+    <details><summary>Why is my Mac slow while it works?</summary><p>The models use most of the memory. Close other heavy apps and leave the Mac plugged in. Sanggar keeps drawing even if you leave the page.</p></details>
+  </section>
 </section>
 
 <section data-screen="setup" hidden>
@@ -1159,6 +1264,23 @@ function footer() {
     explain.footer(act);
   }
 }
+
+const WHAT = {
+  ad: "Product ad: your photos become a 15-second ad. Needs 3 photos.",
+  story: "Story video: you write the scenes, each one is painted and set in motion.",
+  explain: "Explainer: give a topic, Sanggar writes it, builds the 3D things and adds a voice.",
+  anime: "Anime look: restyle one picture, then make it move.",
+  studio: "Image & clip: type one sentence and get a picture or a short clip.",
+};
+document.querySelectorAll("[data-have]").forEach((chip) => {
+  chip.onclick = () => {
+    const pick = chip.dataset.have;
+    document.querySelectorAll("[data-have]").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+    document.querySelectorAll(".tool").forEach((t) => t.classList.toggle("suggest", t.dataset.open === pick));
+    $("finderSay").textContent = WHAT[pick];
+    document.querySelector(`.tool[data-open="${pick}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+});
 
 $("home").onclick = () => go("home");
 $("close").onclick = () => go(backTo || "home");
