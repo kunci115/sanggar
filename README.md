@@ -16,6 +16,17 @@ Prompts, pictures and results stay on your machine. No account, no cloud, no per
 **More:** [hardware and quality tiers](docs/HARDWARE.md) · [contributing](CONTRIBUTING.md) ·
 [what is built and checked](checkpoints/README.md) · [architecture](docs/ARCHITECTURE.md)
 
+## Quick start
+
+```sh
+git clone https://github.com/kunci115/sanggar.git && cd sanggar
+cargo build --release && brew install ffmpeg
+target/release/sanggar serve --open
+```
+
+Then open **Setup** in the page: it fetches the picture engine and shows what else is missing.
+Details and options are under [Install](#install).
+
 ## Proof of concept: a 27 s motorcycle vlog
 
 Made entirely on an Apple M5 with 16 GB: no cloud, no stock footage, no filmed footage.
@@ -52,6 +63,7 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 
 ## Contents
 
+- [Quick start](#quick-start)
 - [Proof of concept](#proof-of-concept-a-27-s-motorcycle-vlog)
 - [Features](#features)
 - [Requirements](#requirements)
@@ -87,6 +99,8 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 | Anime look | redraw a picture as anime, then set it in motion |
 | Story video | up to 15 scenes, one line each, become a narrated anime or realistic film |
 | Explainer | a few lines in your language become an animated short with captions and a voice, drawn from code |
+| Agent | write only a topic; a local model writes the lines and picks 3D scenes ([Ollama](https://ollama.com)) |
+| Setup | one screen lists what is missing, fetches it with a button and shows what is loading |
 | Download | video as 720p or 1080p (enlarged) MP4, optionally smoothed to 48 fps |
 | Local API and MCP | script it, or let an assistant drive it |
 | Model downloads | on first use, resumable, checked against SHA-256 |
@@ -102,8 +116,10 @@ Lip sync, free editing of a timeline and user accounts are **not** there.
 | `sd-server` from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), tested at `da1c031` | all generation | its releases, or build it |
 | `ffmpeg` | product ads, explainers and MP4 downloads | `brew install ffmpeg` |
 | macOS 14+ and the Swift compiler | product cut-out | `xcode-select --install` |
-| Python 3.10+ and 4.8 GB of models | voice-over only | Setup in the page |
-| Disk | models: 6.7 GB for images, 15.3 GB for images and video | downloaded on first use |
+| Python 3.10+ and 4.8 GB of models | voice-over only (optional) | Setup in the page |
+| [Ollama](https://ollama.com) and a writing model, about 8 GB | the topic-box agent (optional) | install Ollama; Setup fetches the model |
+| [Blender](https://www.blender.org) | 3D explainer scenes (optional) | install it in `/Applications` |
+| Disk | models: 6.7 GB for images, 15.3 GB for images and video; plus 4.8 GB for voice and 8 GB for the writing model if used | downloaded on first use |
 
 ## Install
 
@@ -130,6 +146,10 @@ model when you press the button. Blender and Ollama you install yourself. Nothin
 before you ask, downloads are checked and continue after a break, and a full disk is reported
 before starting. `scripts/tts.sh` and `scripts/stage.sh` remain for using models or programs kept
 elsewhere.
+
+> **Not yet tried end to end:** the real download of the voice program (from PyPI), the voice and
+> timing models and the writing model through **Setup**. The engine download and the photo cutter
+> build were run for real; the others are covered by tests only.
 
 One large model uses the memory at a time (picture engine, voice, writing agent or 3D); the engine
 is released when another needs the room, and the bar under the header says what is being loaded.
@@ -163,8 +183,9 @@ program, then at `<home>/engine/sd-server`. `SANGGAR_HOME` replaces the default 
 3. **Make a draft video** from words alone, for quick ideas.
 
 The first screen asks what you want to make. Each tool leads you one step at a time:
-**Product ad**, **Anime look** (a picture redrawn as anime, then set in motion) and
-**Image & clip** (type a prompt). Prompts work best in English.
+**Product ad**, **Anime look** (a picture redrawn as anime, then set in motion),
+**Story video**, **Explainer** and **Image & clip** (type a prompt). **Setup** in the header lists
+what is installed and what is not. Prompts work best in English.
 
 ### Story video
 
@@ -195,11 +216,12 @@ minutes. The voice, if ticked, is the only slow part.
 | --- | --- | --- |
 | The weight | 6 | three things pile up on a figure, it lets them go and walks on |
 | Big number | 2 to 8 | one large number; a ring fills to it when written like `70%` |
+| 3D scenes | any | each line in a ready-made 3D scene drawn with Blender (below) |
 
 - Write in any language. The words are laid out with the fonts of your Mac; Japanese and
   Arabic were checked by eye. The voice model lists 30 languages; Indonesian, English and
   Japanese have been run, and Japanese was not listened to.
-- With a Whisper model installed beside the voice (third argument of `scripts/tts.sh`) all lines
+- With the Whisper timing model installed (from **Setup**) all lines
   are spoken in one take and captions follow the words as they are heard; without it the lines
   are spoken one by one and timing inside a line is estimated.
 - The speaker can be a woman or a man, in a friendly, energetic or serious tone.
@@ -214,11 +236,12 @@ minutes. The voice, if ticked, is the only slow part.
 For f frames of p pixels the work is O(f p), shared among up to 6 threads; only the frames
 being painted are held in memory.
 
-**3D scenes.** A third template renders each line in a ready-made 3D scene with Blender:
+**3D scenes.** This template renders each line in a ready-made 3D scene with Blender:
 someone walking, ground cut open, a river, sample rows, a scanning plane, a drilling rig, a pump
 jack, a block model, a balance, a pit. The scenes hold no words; captions and an optional sign are
 drawn over them by the studio, so any language works. Install
-[Blender](https://www.blender.org), then run `scripts/stage.sh`. Expect a few minutes of
+[Blender](https://www.blender.org) (**Setup** shows whether it is found; `scripts/stage.sh` is
+only for a Blender kept elsewhere). Expect a few minutes of
 rendering for each minute of video (Apple M5, 720p).
 
 ### Product ads
@@ -368,8 +391,8 @@ This builds `Sanggar.app` with the engine inside, using Tauri (installed on firs
 folder must hold `sd-server`, `libstable-diffusion.dylib` and the two license texts that come
 with them. The bundle is unsigned.
 
-The bundle does not carry the photo cutter yet. For product ads in the desktop window, run
-`scripts/vision.sh "$HOME/Library/Application Support/Sanggar/engine"` once.
+The bundle does not carry the photo cutter. For product ads in the desktop window, press
+**Build it** in **Setup** once.
 
 ## Architecture
 
@@ -394,112 +417,15 @@ the queue with it.
 | `sanggar-models` | manifests, resumable verified downloads |
 | `sanggar-media` | atomic writes, PNG and WAV, settings stored inside PNGs |
 | `sanggar-ad` | ad storyboard, compositing, camera moves, music (no I/O) |
-| `sanggar-app` | one instance per folder, background worker, cancel, resume |
+| `sanggar-app` | one instance per folder, background worker, cancel, resume; `room` (one large model at a time), `setup` (what is missing, installers), `machine` (finds tools, unpacks helpers), `director` (the agent's rules) |
 | `sanggar-api` | local HTTP, the web page, MCP |
 | `sanggar-cli` | `serve`, `mcp`, headless generation |
 
 ## How each feature works
 
-| Feature | AI models used | Done by ordinary code |
-| --- | --- | --- |
-| Image, edit, enlarge | Z-Image Turbo | queue, estimates, settings inside the PNG |
-| Draft video | Wan 2.1 1.3B | prompt rules |
-| Animate a picture | Wan 2.2 TI2V 5B | prompt rules, still-camera words |
-| Anime look | Z-Image Turbo, then Wan 2.2 | resizing the photo, choosing the prompt |
-| Product ad | Z-Image Turbo and Wan 2.2 for the **empty scene**; Apple Vision to cut out; VoxCPM2 to speak | placing the product, camera, captions, music, encoding |
-| Story video | Z-Image Turbo for the pictures, Wan 2.2 for the motion, VoxCPM2 to speak | prompts, guard rails, queueing, cross-fades, sound |
-| MP4 download | none | ffmpeg |
-
-### The life of a job
-
-Every picture and clip goes the same way. The page or an assistant sends a request; it is
-checked, stored in SQLite and picked up by one worker, which starts the engine holding the
-right model (releasing the others), polls its progress and writes the result to disk. A job
-that was running when the program died is queued again.
-
-```mermaid
-flowchart LR
-  A["Page or MCP"] -->|"local HTTP"| B["Check request"] --> C["SQLite queue"] --> D["Worker"]
-  D --> E["Router: one engine at a time"] --> F["sd-server"] --> G["PNG or WebM on disk"]
-```
-
-### Product ad
-
-The rule behind it: **a model never draws the product.** Models draw an empty place; your own
-photo is pasted into it.
-
-```mermaid
-flowchart TD
-  P["Your product photos"] --> V["Apple Vision cuts the product out"]
-  V --> H["Hide marked areas, remove dust, you confirm"]
-  S["Z-Image draws 3 empty scenes"] --> C["You choose one and where the product stands"]
-  C --> M["Wan 2.2 moves the empty scene (optional)"]
-  H --> K["Compose: product on the scene with a contact shadow"]
-  C --> K
-  K --> R["7 shots of virtual camera moves, 360 frames at 24 fps"]
-  M --> R
-  T["Captions drawn by the page"] --> R
-  R --> F["ffmpeg: 1080x1920 MP4"]
-  N["Beat made by code, plus voice if written"] --> F
-```
-
-- **Cut-out:** a small Swift program (`helpers/vision`) picks the object covering most of the
-  middle of the photo. Its pixels are never recoloured afterwards.
-- **Shots** (`crates/ad/src/storyboard.rs`): the moving scene first, then six moves over the
-  composed picture, including a close-up of the label and a closing pull-back. The "camera" is
-  a crop that glides over a 2160x3840 master, so the product cannot warp. It is also why the
-  product never turns: each side shown is one of your photos.
-- **Captions:** drawn in the browser as transparent PNGs, so preview and video match.
-- **Sound:** a beat generated by code. With a voice-over, the speech starts after half a second
-  and the music ducks under it. The recording is reused until the words or style change.
-- **Rendering** runs on its own thread and pipes raw frames to ffmpeg (about 6 s for 15 s of
-  video on the M5; drawing the scene and moving it take minutes).
-
-### Anime look
-
-```mermaid
-flowchart LR
-  A["Your picture"] --> B["Resized in the browser"] --> C["Z-Image repaints it"]
-  C --> D["Anime picture"] -->|"Make it move"| E["Wan 2.2 animates it, 49 frames"] --> F["WebM, or MP4 download"]
-```
-
-This is image-to-image: the model starts from your picture instead of from noise, with an anime
-style prompt plus your optional description. *Keep details* uses strength 0.65 and *More drawn*
-0.8; the higher it is, the more is invented, and small things can change or vanish. Motion is
-added afterwards with a calm, still-camera prompt.
-
-It works on **pictures**. Turning an existing video into anime is only an experiment so far
-(see the [checkpoint](checkpoints/2026-12-08-guided-studio.md)).
-
-### Story video
-
-```mermaid
-flowchart LR
-    W[Scenes as text] --> A[First picture]
-    A -->|image to image| S[One picture per scene]
-    S -->|you approve| C[One 2 s clip per scene]
-    C --> J[ffmpeg: cross-fade and join]
-    N[Narration lines] --> V[VoxCPM2: one voice, placed by scene] --> J
-```
-
-The project is a file, `stories/<id>/story.json`, holding the words and the job numbers.
-Pictures and clips are ordinary jobs in the queue. A change makes only what it touches again:
-new words redraw that scene, a new movement remakes its clip, and a new look redraws all.
-
-### Image & clip
-
-A prompt box over the job queue. With a start picture and a strength it edits; *Enlarge 2x*
-repaints at twice the size with low strength (0.35); *Make it move* sends the picture to Wan
-2.2. Video prompts get the real-world rules (`crates/core/src/realism.rs`): plain sentences
-chosen by the words in your prompt, in English or Indonesian. There is no physics engine behind
-them.
-
-### Downloads
-
-ffmpeg scales the short side to 720 or 1080 with a light sharpening and, if asked, invents
-in-between frames from the motion for 48 fps. The result is kept, so the second download is
-instant; these copies are capped at 500 MB, oldest removed first. Your pictures and clips are
-never removed. Scaling adds no real detail.
+Which models each feature uses, what ordinary code does, and the flow of a job, an ad, an anime
+look and a story: see [docs/FEATURES.md](docs/FEATURES.md). One rule runs through all of them:
+**a model never draws your product**, and **one large model uses the memory at a time**.
 
 ## Development
 
@@ -521,8 +447,9 @@ Tests need neither a model nor the engine.
 
 | Symptom | Try |
 | --- | --- |
-| `sd-server not found` | pass `--engine`, or set `SANGGAR_ENGINE` |
-| Ads say the cutter is missing | run `scripts/vision.sh` |
+| The engine is missing | open **Setup** and press its button; or pass `--engine`, or set `SANGGAR_ENGINE` |
+| Ads say the cutter is missing | press **Build it** in **Setup** (needs `xcode-select --install`); `scripts/vision.sh` also works |
+| Setup says a tool is missing | the page lists each one with what to do; the bar under the header shows what is loading |
 | A job fails | read `engine.log` in the data folder |
 | Jobs are slow or the machine swaps | close other applications; use a smaller size |
 | A second studio will not start | one runs per data folder; stop the other one |
@@ -533,7 +460,8 @@ Tests need neither a model nor the engine.
 - Video is a draft: motion can be too small, or smear when the subject moves far.
 - Text and logos inside a generated video are redrawn and come out wrong. If a product must
   stay exact, composite the real picture over the video instead.
-- Product ads have one fixed 7-shot layout. Cutting was tried on one product (a metal can).
+- Product ads have one fixed 7-shot layout. Cutting was tried on a metal can and a bicycle; on the
+  bicycle the background stayed between the spokes. Solid products work best.
 - Video playback of an ad was not tried in the desktop window.
 - Progress of a video's decoding is not shown.
 - Masks work through the API; the page cannot paint them.
@@ -548,10 +476,13 @@ Tests need neither a model nor the engine.
 | LoRA, editing, upscaling, API, MCP | done |
 | Video | draft quality, in the application |
 | Voice-over for ads | in the application, Mac only |
+| Explainer from a topic (local agent) | done, drafts need reading before use |
+| Setup installs what is missing | engine and cutter tested; the rest not yet |
+| `.app` for people without Rust | not started (the Tauri bundle exists but is not the tested path) |
 | Linux and Windows with NVIDIA | not started; see [HARDWARE.md](docs/HARDWARE.md) |
 | Remote engines | to be decided |
 
-Being considered: a local language model that drafts the storyboard and its text.
+Being considered: the same agent for the product-ad storyboard.
 
 ## Contributing
 
