@@ -233,6 +233,12 @@ def sky_and_sun():
     sun.rotation_euler = (math.radians(42), math.radians(-28), 0)
     link(sun)
 
+def sky_tone(strength=0.75, sun=3.4, tint=(1.0, 0.93, 0.82)):
+    """How bright the sky and the sun are: the default is a clear day; storms and nights dim both."""
+    bpy.context.scene.world.node_tree.nodes["Background"].inputs[1].default_value = strength
+    light = bpy.data.objects["sun"].data
+    light.energy, light.color = sun, tint
+
 def cloud(at):
     x, y, z = at
     parts = [ball(r, (x + dx, y, z + dz), (246, 248, 252), glow=0.12)

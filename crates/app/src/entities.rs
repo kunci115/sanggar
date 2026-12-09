@@ -325,6 +325,55 @@ pub fn detect(text: &str) -> Vec<&'static str> {
     found
 }
 
+/// The weather and water a text speaks of, which the 3D program draws as part of the scene:
+/// `flood` (water rising), `rain`, `storm` (dark sky) and `night`. Each at most once, in a fixed
+/// order.
+///
+/// # Complexity
+/// O(w k) for w words in the text and k keywords.
+pub fn weather(text: &str) -> Vec<&'static str> {
+    const KINDS: [(&str, &str); 4] = [
+        (
+            "flood",
+            "banjir air bah tenggelam menenggelamkan flood deluge drown drowned",
+        ),
+        ("rain", "hujan rain gerimis downpour"),
+        ("storm", "badai petir mendung storm thunder gelap tempest"),
+        ("night", "malam night bintang stars"),
+    ];
+    let said = tokens(text);
+    KINDS
+        .iter()
+        .filter(|(_, words)| {
+            words
+                .split_whitespace()
+                .any(|w| said.iter().any(|s| s == w))
+        })
+        .map(|(kind, _)| *kind)
+        .collect()
+}
+
+/// Whether a text speaks of many people rather than one.
+///
+/// # Complexity
+/// O(w) for w words in the text.
+pub fn crowd(text: &str) -> bool {
+    tokens(text).iter().any(|w| {
+        [
+            "kaum",
+            "warga",
+            "penduduk",
+            "kerumunan",
+            "orang-orang",
+            "pengikut",
+            "crowd",
+            "people",
+            "followers",
+        ]
+        .contains(&w.as_str())
+    })
+}
+
 /// Where `entity` ends up. `built` names the thing already built for an entity, if any.
 ///
 /// # Complexity
@@ -570,6 +619,15 @@ mod tests {
         );
         assert!(detect("Sesuatu yang tidak ada").is_empty());
         assert!(detect("").is_empty());
+    }
+
+    #[test]
+    fn a_text_speaks_of_water_weather_and_crowds() {
+        assert_eq!(weather("Air bah menenggelamkan semuanya."), ["flood"]);
+        assert_eq!(weather("Hujan deras dan langit gelap."), ["rain", "storm"]);
+        assert_eq!(weather("Malam tiba, hujan reda"), ["rain", "night"]);
+        assert!(weather("Ia bekerja dengan setia.").is_empty());
+        assert!(crowd("Nuh berdakwah kepada kaum itu") && !crowd("Nuh berdakwah"));
     }
 
     #[test]

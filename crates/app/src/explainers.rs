@@ -489,7 +489,8 @@ fn scene_of(one: &Explainer, line: usize) -> Result<Value, Error> {
                 .iter()
                 .filter(|p| !is_built(&p.thing) || one.recipes.contains_key(&p.thing))
                 .collect();
-            json!({ "kind": kind, "place": shot.place, "things": things, "custom": custom })
+            json!({ "kind": kind, "place": shot.place, "things": things, "custom": custom,
+                "weather": shot.weather })
         })
         .ok_or_else(|| Error::Invalid("every line needs a scene".to_owned()))
 }
@@ -801,6 +802,9 @@ fn check(one: &Explainer) -> Result<(), Error> {
     let crowded = |shot: &Shot| {
         let long = |text: &String| text.len() > 24;
         shot.things.len() > 3
+            || shot.weather.len() > 4
+            || shot.weather.iter().any(|w| w.len() > 12)
+            || shot.things.iter().any(|p| p.count > 12)
             || long(&shot.place)
             || shot
                 .things

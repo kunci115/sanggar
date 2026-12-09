@@ -577,7 +577,47 @@ def acting(action, k, t):
     return off, size, turn, lean
 
 
-def person_at(x, y, size, action, begin):
+def make_weather(kinds):
+    """Water and weather for a scene: returns a function of (t, d) that moves them, and the height
+    things float at. `flood` is water rising; `rain` falls; `storm` and `night` dim the sky."""
+    streaks = []
+    water = None
+    if "flood" in kinds:
+        water = box((90, 70, 2.0), (0, 8, -1.0), (52, 112, 170), bevel=0, rough=0.1, glow=0.08)
+    if "rain" in kinds or "storm" in kinds:
+        rng = random.Random(7)
+        streaks = [(tube(0.014, 0.75, (rng.uniform(-6, 6), rng.uniform(-4, 12), 5.0), (196, 214, 238), glow=0.25), rng.random() * 8.0)
+                   for _ in range(90)]
+
+    def level(t, d):
+        return 0.04 + 1.5 * ease(t / d) if water else 0.0
+
+    def move(t, d):
+        if "night" in kinds:
+            parts.sky_tone(0.20, 0.55, (0.66, 0.76, 1.0))
+        elif "storm" in kinds:
+            parts.sky_tone(0.24, 1.0, (0.78, 0.84, 0.98))
+        elif "rain" in kinds:
+            parts.sky_tone(0.45, 1.8, (0.9, 0.93, 1.0))
+        if water:
+            water.location.z = -1.0 + level(t, d)
+        for streak, phase in streaks:
+            streak.location.z = 8.5 - (t * 9.0 + phase) % 8.5
+            streak.rotation_euler.y = 0.12
+
+    return move, level
+
+
+def crowd_spots(x, size, count):
+    """Where each of `count` copies of a thing stands round its spot: (x, y, size)."""
+    n = max(1, min(int(count or 1), 5))
+    if n == 1:
+        return [(x, 0.0, size)]
+    gap = 0.46 * size
+    return [(x + (i - (n - 1) / 2) * gap, (0.35 if i % 2 else -0.15), size * 0.8) for i in range(n)]
+
+
+def person_at(x, y, size, action, begin, rise=None):
     man = Man((0.0, 0.0, 0.0), hat=None)
     man.root.location, man.root.scale = (x, y, 0.0), (size * 1.2,) * 3
 
@@ -589,7 +629,7 @@ def person_at(x, y, size, action, begin):
             man.walk(ends, t, speed=max(1.6, 4.5 / (d * 0.75)), t0=begin * d)
             return
         off, grown, turn, lean = acting(action, late / (d * 0.55), t)
-        man.root.location = Vector((x, y, 0.012 * breathe)) + off
+        man.root.location = Vector((x, y, 0.012 * breathe + (rise(t, d) if rise else 0.0))) + off
         man.root.scale = (size * 1.2 * max(grown, 0.001),) * 3
         man.root.rotation_euler = (0, lean, turn)
         if action == "shake":
@@ -645,14 +685,14 @@ def built(recipe):
     return made or [ball(0.5, (0, 0, 0.5), GREY)]
 
 
-def thing_at(name, x, y, z, size, action, begin, order, custom=None):
+def thing_at(name, x, y, z, size, action, begin, order, custom=None, rise=None):
     root = group(THINGS[name]() if name in THINGS else built((custom or {}).get(name, {})), (0.0, 0.0, 0.0))
 
     def move(t, d):
         k = (t - begin * d) / (d * (0.35 if action in ("appear", "fall") else 0.6))
         off, grown, turn, lean = acting(action, k, t)
         float_ = 0.05 * math.sin(t * 2.6 + order * 2)
-        root.location = Vector((x, y, z + float_ + 0.05)) + off
+        root.location = Vector((x, y, z + float_ + 0.05 + (rise(t, d) if rise else 0.0))) + off
         root.scale = (size * max(grown, 0.001),) * 3
         root.rotation_euler = (0, lean, turn + 0.16 * math.sin(t * 1.4 + order))
 
@@ -668,6 +708,8 @@ def compose(spec):
     # People stand on the ground, so they take the first spots.
     listed.sort(key=lambda t: t["thing"] != "person")
     moves = []
+    weather_move, rise = make_weather(spec.get("weather") or [])
+    moves.append(weather_move)
     for order, (one, (x, y, z, size)) in enumerate(zip(listed, SPOTS[len(listed)])):
         action = one.get("action") if one.get("action") in ACTIONS else "appear"
         # Only people and vehicles travel; anything else would just leave the picture.
@@ -677,10 +719,11 @@ def compose(spec):
         if one["thing"] == "person" and action == "appear":
             action = "walk_in"
         begin = 0.0 if order == 0 else 0.12 * order
-        if one["thing"] == "person":
-            moves.append(person_at(x, y, size, action, begin))
-        else:
-            moves.append(thing_at(one["thing"], x, y, z, size, action, begin, order, custom))
+        for cx, cy, csize in crowd_spots(x, size, one.get("count")):
+            if one["thing"] == "person":
+                moves.append(person_at(cx, y + cy, csize, action, begin, rise))
+            else:
+                moves.append(thing_at(one["thing"], cx, y + cy, z, csize, action, begin, order, custom, rise))
 
     def move(t, d):
         for act in moves:

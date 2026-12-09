@@ -16,7 +16,7 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).parent))
-from parts import cloud, into, link, sky_and_sun
+from parts import cloud, into, link, sky_and_sun, sky_tone
 from scenes import SCENES
 from world import compose
 
@@ -74,6 +74,7 @@ def main() -> None:
                 other.hide_render = other.hide_viewport = other is not collection
             shown = collection
         since, length = max(t - cut["start"], 0.0), max(cut["end"] - cut["start"], 0.1)
+        sky_tone()  # a scene that wants another sky sets it in its own move
         move(since, length)
         for one, home in clouds:
             one.location.x = home + since * 0.45

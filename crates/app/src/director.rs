@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::entities::{
-    DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, detect, resolve,
-    wanted,
+    DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, crowd, detect,
+    resolve, wanted, weather,
 };
 use crate::recipes::{Recipes, is_built};
 
@@ -99,7 +99,13 @@ pub struct Prop {
     pub thing: String,
     /// A name from [`ACTIONS`].
     pub action: String,
+    /// How many of it stand there, up to [`CROWD`]; 0 and 1 mean one.
+    #[serde(default)]
+    pub count: u32,
 }
+
+/// Most copies of a thing drawn in one place.
+pub const CROWD: u32 = 5;
 
 /// A scene put together from parts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +116,9 @@ pub struct Shot {
     /// One to three things, the most important first.
     #[serde(default)]
     pub things: Vec<Prop>,
+    /// Water and weather the 3D program draws: `flood`, `rain`, `storm`, `night`.
+    #[serde(default)]
+    pub weather: Vec<String>,
 }
 
 impl Shot {
@@ -291,12 +300,17 @@ pub fn read(answer: &str) -> Result<Draft, String> {
             things.push(Prop {
                 thing: "question".to_owned(),
                 action: "appear".to_owned(),
+                count: 1,
             });
         }
         let place = next_place(text("place"), &draft.shots);
         draft.lines.push(line);
         draft.signs.push(tidy(text("sign"), 24));
-        draft.shots.push(Shot { place, things });
+        draft.shots.push(Shot {
+            place,
+            things,
+            ..Shot::default()
+        });
     }
     if draft.lines.len() < 2 {
         return Err("the agent wrote too little; try describing the topic again".to_owned());
@@ -329,7 +343,11 @@ pub fn instructions_open(skills: &Path) -> String {
          (lead for what the line is about, support, or background) and 'action'. Name what the \
          line truly needs, even when it is not on the list below: a thing that is not on the list \
          is shown as a written label, and a wrong picture is worse than a label. Never use a \
-         person to stand for a prophet, an angel or a holy figure.{rest}\n\
+         person to stand for a prophet, an angel or a holy figure. Show what the line says \
+         literally, never as a metaphor: no light bulb for an order, no coin for a reward. \
+         Water, rain, storm and night are drawn by the studio when the line says them, so \
+         write the words in the line. Use a count above 1 for a crowd. A person speaks with \
+         'still'; do not use 'shake' for a person.{rest}\n\
          Things the 3D program already has, which are used when a name fits: {}.",
         have.join(", ")
     )
@@ -448,9 +466,16 @@ pub fn read_open(
                 Resolution::Label(_) => continue,
             };
             if things.len() < DRAWN_NOW && things.iter().all(|p| p.thing != name) {
+                // A person speaks; hands on the head is worry, which a story rarely means.
+                let action = if name == "person" && one.entity.action == "shake" {
+                    "still".to_owned()
+                } else {
+                    one.entity.action.clone()
+                };
                 things.push(Prop {
                     thing: name,
-                    action: one.entity.action.clone(),
+                    action,
+                    count: one.entity.count.clamp(1, CROWD),
                 });
             }
         }
@@ -460,6 +485,11 @@ pub fn read_open(
                 things.push(Prop {
                     thing: asset.to_owned(),
                     action: "appear".to_owned(),
+                    count: if asset == "person" && crowd(&line) {
+                        CROWD
+                    } else {
+                        1
+                    },
                 });
             }
         }
@@ -467,6 +497,7 @@ pub fn read_open(
             things.push(Prop {
                 thing: "question".to_owned(),
                 action: "appear".to_owned(),
+                count: 1,
             });
         }
         // What cannot be drawn is written over the scene: the label is the honest picture.
@@ -475,10 +506,27 @@ pub fn read_open(
             Resolution::Asset(_) | Resolution::Custom(_) => None,
         });
         let sign = tidy(label.unwrap_or_else(|| text("sign")), 24);
-        let place = next_place(text("place"), &draft.shots);
-        draft.lines.push(line);
+        // A story stays where it is; only the closed form rotates places to avoid a stuck look.
+        let place = PLACES
+            .iter()
+            .find(|p| **p == text("place"))
+            .map_or("park", |p| *p)
+            .to_owned();
+        let names = resolved
+            .iter()
+            .map(|r| format!("{} {}", r.entity.name, r.entity.english))
+            .collect::<Vec<_>>()
+            .join(" ");
+        draft.lines.push(line.clone());
         draft.signs.push(sign);
-        draft.shots.push(Shot { place, things });
+        draft.shots.push(Shot {
+            place,
+            things,
+            weather: weather(&format!("{line} {names}"))
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+        });
         all.push(resolved);
     }
     if draft.lines.len() < 2 {
@@ -614,6 +662,47 @@ mod tests {
         );
         assert_eq!(cut.wanted.len(), 1, "only what scene 1 wanted");
         assert_eq!(cut.wanted.first().map(|w| w.scenes.clone()), Some(vec![1]));
+    }
+
+    #[test]
+    fn a_story_scene_gets_its_weather_its_crowd_and_a_speaking_person() {
+        let entity = |name: &str, english: &str, count: u32, action: &str| {
+            json!({ "name": name, "english": english, "kind": "creature", "about": "",
+                "count": count, "role": "lead", "action": action })
+        };
+        let scene = |line: &str, entities: Value| json!({ "line": line, "sign": "s", "place": "desert", "entities": entities });
+        let answer = json!({ "scenes": [
+            scene("Air bah menenggelamkan semuanya.", json!([entity("kapal", "ship", 1, "grow")])),
+            scene("Nuh berdakwah kepada kaum itu.", json!([entity("kaum", "people", 40, "shake")])),
+            scene("Hujan turun di padang pasir.", json!([entity("orang", "man", 1, "shake")])),
+            scene("Sore hari.", json!([entity("pohon", "tree", 1, "appear")])),
+        ] });
+        let draft = read_open(&answer.to_string(), &Policy::standard(), &|_| None).unwrap();
+        assert_eq!(draft.shots[0].weather, ["flood"]);
+        let crowd = &draft.shots[1].things[0];
+        assert_eq!(
+            (crowd.thing.as_str(), crowd.count, crowd.action.as_str()),
+            ("person", CROWD, "still")
+        );
+        assert_eq!(draft.shots[2].weather, ["rain"]);
+        assert!(draft.shots[3].weather.is_empty());
+        let places: Vec<&str> = draft.shots.iter().map(|s| s.place.as_str()).collect();
+        assert_eq!(places, ["desert"; 4], "a story stays where it is");
+        assert!(draft.shots.iter().all(Shot::drawable));
+    }
+
+    #[test]
+    fn every_weather_the_words_name_is_one_the_3d_program_draws() {
+        let world = include_str!("../../../helpers/stage/world.py");
+        for kind in ["flood", "rain", "storm", "night"] {
+            assert!(
+                world.contains(&format!("\"{kind}\" in kinds")),
+                "{kind} is drawn"
+            );
+        }
+        let said = weather("banjir hujan badai malam");
+        assert_eq!(said, ["flood", "rain", "storm", "night"]);
+        assert!(world.contains("def crowd_spots") && world.contains("\"count\""));
     }
 
     #[test]
