@@ -1089,4 +1089,15 @@ mod tests {
             "outside links must not see the page"
         );
     }
+
+    #[test]
+    fn the_page_restarts_on_a_new_key_and_explains_an_old_one() {
+        let server = Server::new("old-key");
+        let page = server.send(&get("/", "127.0.0.1:7000", ""));
+        let html = String::from_utf8_lossy(&page.body).into_owned();
+        assert!(html.contains("hashchange"));
+        assert!(html.contains("out of date, because Sanggar was restarted"));
+        let wrong = server.send(&get("/api/jobs", "127.0.0.1:7000", "Bearer old"));
+        assert_eq!(wrong.status, 401);
+    }
 }

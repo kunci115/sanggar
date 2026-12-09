@@ -598,9 +598,13 @@ async function api(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const value = await response.json();
+  if (response.status === 401) throw new Error("This page's key is out of date, because Sanggar was restarted. Open the new link it printed, or press reload after pasting it.");
   if (!response.ok) throw new Error(value.error || response.status);
   return value;
 }
+
+// A new link with a new key in the same tab starts the page over, so it never keeps the old key.
+addEventListener("hashchange", () => location.reload());
 
 // What an edit starts from: {init_job} or {init_image}, else null.
 let source = null;
