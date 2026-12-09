@@ -313,6 +313,14 @@ impl Host for Machine {
         std::fs::write(folder.join(".ready"), SPEECH_PACKAGE).map_err(|e| e.to_string())
     }
 
+    /// The voice script brings its own models.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn provided(&self, id: &str) -> bool {
+        matches!(id, "voice" | "timing") && self.tools.voice.is_some()
+    }
+
     /// Asks `df` about the nearest folder that exists.
     ///
     /// # Complexity
@@ -357,5 +365,17 @@ mod tests {
         machine.engine.set(home.join("no-engine")).unwrap();
         assert_eq!(machine.program("engine"), None);
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_voice_installed_by_script_needs_no_models_of_the_studios_own() {
+        let mut machine = Machine {
+            tools: SystemTools::default(),
+            engine: Arc::default(),
+        };
+        assert!(!machine.provided("voice"));
+        machine.tools.voice = Some(PathBuf::from("/somewhere/sanggar-tts"));
+        assert!(machine.provided("voice") && machine.provided("timing"));
+        assert!(!machine.provided("pictures"));
     }
 }

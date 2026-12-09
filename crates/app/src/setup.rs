@@ -57,6 +57,14 @@ pub trait Host: Send + Sync {
     /// # Complexity
     /// O(b) in the bytes fetched.
     fn install_speech(&self, python: &Path, going: &dyn Fn() -> bool) -> Result<(), String>;
+    /// Whether a part is already provided some other way, such as an install script that
+    /// points at models kept elsewhere.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn provided(&self, _id: &str) -> bool {
+        false
+    }
     /// Bytes free on the disk holding `folder`, if it can be told.
     ///
     /// # Complexity
@@ -224,6 +232,10 @@ impl Setup {
     /// O(f) in the number of its files.
     fn judge(&self, part: &mut Part, writer: &Writer) {
         let host = &self.0.host;
+        if host.provided(part.id) {
+            part.ready = true;
+            return;
+        }
         if let Some(files) = self.0.files.iter().find(|f| f.id == part.id) {
             part.size = files
                 .sets
@@ -463,6 +475,9 @@ mod tests {
         fn speech_ready(&self) -> bool {
             false
         }
+        fn provided(&self, id: &str) -> bool {
+            id == "timing"
+        }
         fn install_speech(&self, _: &Path, _: &dyn Fn() -> bool) -> Result<(), String> {
             Err("pip said no".to_owned())
         }
@@ -512,6 +527,7 @@ mod tests {
         let model = part(&setup, "voice");
         assert!(model.installable && model.size == 7);
         assert!(setup.install("blender").is_err());
+        assert!(part(&setup, "timing").ready, "provided elsewhere");
         assert!(setup.install("nothing").is_err());
 
         setup.install("writer").unwrap();
