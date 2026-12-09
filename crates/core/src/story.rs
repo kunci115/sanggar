@@ -22,7 +22,7 @@ pub const LOOKS: [(&str, &str); 5] = [
         "Flat 2D cartoon animation frame, thick bold black brush-ink outlines of varying weight, \
          short ink hatching on faces, solid flat colour fills with no pencil or crayon texture, \
          caricature characters with huge heads, large noses and extreme expressions, round pink \
-         blush on the cheeks, salmon-pink skin, deep cobalt-blue shadows against warm pink and \
+         blush on the cheeks, deep cobalt-blue shadows against warm pink and \
          orange light, one strong colour key, dramatic camera angle, painted background, fine \
          film grain, not a photograph",
     ),
@@ -163,6 +163,12 @@ mod tests {
         let made = picture_prompt("film", " a rider's handlebars ", "a bridge.", false);
         assert!(made.starts_with("Hand-painted anime movie art"), "{made}");
         assert!(made.ends_with("a rider's handlebars. a bridge."), "{made}");
+    }
+
+    #[test]
+    fn the_ink_look_does_not_ask_for_skin_so_animal_casts_stay_animals() {
+        let ink = picture_prompt("ink", "a mouse and a lion", "a jungle", false);
+        assert!(!ink.contains("skin"), "{ink}");
     }
 
     #[test]

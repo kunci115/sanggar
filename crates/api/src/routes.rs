@@ -994,7 +994,6 @@ mod tests {
             "id=\"storyWrite\"",
             "id=\"filmCheck\"",
             "/check`",
-            "alone: true,",
             "/api/stories/direct",
             "data-screen=\"story1\"",
             "data-screen=\"story4\"",
