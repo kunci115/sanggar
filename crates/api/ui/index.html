@@ -2514,6 +2514,7 @@ const explain = {
         d.signs ||= [];
         while (d.signs.length < n) d.signs.push("");
         d.signs[n] = sign.value;
+        this.handSigns.add(n);
       };
       row.append(scene, sign);
       if (d.lines.length > 2) {
@@ -2585,6 +2586,7 @@ const explain = {
     return row;
   },
 
+  handSigns: new Set(),
   // When a line is changed, its picture follows the words: every thing the line mentions.
   async follow(n) {
     const d = this.data;
@@ -2597,6 +2599,8 @@ const explain = {
       while (d.shots.length <= n) d.shots.push({ place: "park", things: [] });
       const old = d.shots[n];
       d.labels[n] = "compose";
+      // A sign the agent wrote for the old words would now say something else.
+      if (d.signs?.[n] && !this.handSigns.has(n)) d.signs[n] = "";
       d.shots[n] = { place: old.place || "park", things: things.map((thing) => ({ thing, action: old.things?.find((p) => p.thing === thing)?.action || "appear" })) };
       $("nextState").textContent = `Line ${n + 1}: the picture follows the words (${things.join(", ")}). Change it below if it is wrong.`;
       this.form();

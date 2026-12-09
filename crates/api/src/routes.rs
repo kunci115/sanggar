@@ -1075,6 +1075,14 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_written_for_old_words_is_not_left_on_new_ones() {
+        let page = include_str!("../ui/index.html");
+        let follow = page.find("async follow(n)").expect("follow");
+        let after = page.get(follow..).expect("rest");
+        assert!(after.contains("this.handSigns.has(n)") && after.contains("d.signs[n] = \"\""));
+    }
+
+    #[test]
     fn the_page_offers_publishing_and_never_posts_unasked() {
         let server = Server::new("publish-page");
         let page = server.send(&get("/", "127.0.0.1:7000", ""));
