@@ -1015,6 +1015,8 @@ mod tests {
         has(&[
             "data-open=\"story\"",
             "id=\"storyWrite\"",
+            "id=\"storyPicture\"",
+            "/reference`",
             "function shortName(text, most)",
             "aria-current",
             "so your own lines are never replaced",

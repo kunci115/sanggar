@@ -19,6 +19,10 @@ use crate::routes::{Outgoing, parameter, refusal, reply, sent};
 /// How far a scene leaves the first picture when nothing is said, in percent.
 const USUAL_CHANGE: u8 = 88;
 
+/// How far the first picture leaves a picture the person gave: enough to take on the look, not
+/// so much that the subject and the layout are lost.
+const REFERENCE_CHANGE: u8 = 72;
+
 /// Answers a request under `/api/stories`.
 ///
 /// # Complexity
@@ -76,6 +80,10 @@ fn one(
                 .map_err(|e| Error::Invalid(format!("not a film: {e}")))?;
             stories.save(id, &story)?;
             describe(studio, id)
+        }
+        ("POST", ["reference"]) => {
+            stories.set_reference(id, body)?;
+            Ok(reply(200, &json!({ "reference": !body.is_empty() })))
         }
         ("POST", ["anchor"]) => anchor(studio, id),
         ("POST", ["stills"]) => stills(studio, id, redo),
@@ -192,6 +200,7 @@ fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
         200,
         &json!({
             "id": id,
+            "reference": stories.reference(id).is_some(),
             "story": serde_json::to_value(story).map_err(|e| Error::Storage(e.to_string()))?,
             "jobs": jobs,
             "render": progress(stories.rendering(id)),
@@ -287,7 +296,13 @@ fn anchor(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
         let _ = studio.cancel(JobId::new(job));
     }
     let prompt = picture_prompt(&story.look, &story.always, &first.text, story.alone);
-    let job = queue(studio, prompt, size(&story, story.hd), 1, None)?;
+    // A picture the person gave is redrawn in the look, rather than starting from nothing.
+    let init = stories.reference(id).map(|path| Init {
+        image: path.display().to_string(),
+        mask: None,
+        strength: REFERENCE_CHANGE,
+    });
+    let job = queue(studio, prompt, size(&story, story.hd), 1, init)?;
     stories.record(id, |story| {
         story.anchor = Some(job);
         for scene in &mut story.scenes {
@@ -567,6 +582,19 @@ mod tests {
         // At 80 a later scene came out as a copy of the first; at 90 it followed its text and
         // kept the same characters.
         assert!((85..=92).contains(&USUAL_CHANGE), "{USUAL_CHANGE}");
+    }
+
+    #[test]
+    fn a_given_picture_keeps_more_of_itself_than_a_later_scene_keeps_of_the_first() {
+        assert!((..USUAL_CHANGE).contains(&REFERENCE_CHANGE));
+        assert!((60..=80).contains(&REFERENCE_CHANGE), "{REFERENCE_CHANGE}");
+    }
+
+    #[test]
+    fn a_starting_picture_must_be_a_picture() {
+        let bench = Bench::new("reference");
+        bench.started();
+        assert_eq!(bench.call("POST", "1/reference", &json!("text")).0, 400);
     }
 
     #[test]

@@ -368,6 +368,44 @@ impl Stories {
         path.is_file().then_some(path)
     }
 
+    /// The picture the film starts from, when the person gave one.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn reference(&self, id: u32) -> Option<PathBuf> {
+        ["png", "jpg"]
+            .iter()
+            .map(|kind| self.folder(id).join(format!("reference.{kind}")))
+            .find(|path| path.is_file())
+    }
+
+    /// Keeps a picture the film's first scene is drawn from; empty bytes take it away.
+    ///
+    /// # Complexity
+    /// O(s) in the size of the picture.
+    pub fn set_reference(&self, id: u32, bytes: &[u8]) -> Result<(), Error> {
+        self.get(id)?;
+        for kind in ["png", "jpg"] {
+            let _ = std::fs::remove_file(self.folder(id).join(format!("reference.{kind}")));
+        }
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        if bytes.len() > MOST_REFERENCE {
+            return Err(Error::Invalid("the picture is larger than 8 MB".to_owned()));
+        }
+        let kind = if bytes.starts_with(b"\x89PNG") {
+            "png"
+        } else if bytes.starts_with(b"\xff\xd8\xff") {
+            "jpg"
+        } else {
+            return Err(Error::Invalid(
+                "a starting picture must be a PNG or JPEG".to_owned(),
+            ));
+        };
+        write_atomically(&self.folder(id).join(format!("reference.{kind}")), bytes).map_err(storage)
+    }
+
     /// Looks over a finished film and lists what is worth mending.
     ///
     /// # Complexity
@@ -502,6 +540,9 @@ fn add_card(tools: &dyn Tools, story: &Story, film: &Path) -> Result<(), String>
     let _ = std::fs::remove_file(&carded);
     Ok(())
 }
+
+/// The most bytes of a starting picture.
+pub const MOST_REFERENCE: usize = 8 * 1024 * 1024;
 
 /// The most characters an end card carries.
 pub const MOST_CARD: usize = 80;
@@ -901,5 +942,32 @@ mod tests {
         let told = instructions();
         assert!(told.contains("at most 6 words"), "{told}");
         assert!(!told.contains("at most 12 words"), "{told}");
+    }
+
+    #[test]
+    fn a_starting_picture_is_kept_checked_and_taken_away_again() {
+        let (stories, _) = stories("reference");
+        let id = stories.create("ride").unwrap();
+        assert!(stories.reference(id).is_none());
+        assert!(stories.set_reference(id, b"not a picture").is_err());
+        stories.set_reference(id, b"\x89PNG....").unwrap();
+        assert!(
+            stories
+                .reference(id)
+                .is_some_and(|p| p.ends_with("reference.png"))
+        );
+        stories.set_reference(id, b"\xff\xd8\xff....").unwrap();
+        assert!(
+            stories
+                .reference(id)
+                .is_some_and(|p| p.ends_with("reference.jpg"))
+        );
+        assert!(
+            stories
+                .set_reference(id, &vec![0x89; MOST_REFERENCE + 1])
+                .is_err()
+        );
+        stories.set_reference(id, b"").unwrap();
+        assert!(stories.reference(id).is_none());
     }
 }

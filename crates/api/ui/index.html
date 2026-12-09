@@ -533,6 +533,10 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       <div class="row"><button type="button" class="btn" id="storyWrite">Let the agent write the scenes</button><span class="meta" id="storyWriting"></span></div>
       <p class="meta">It fills the scenes box below, and only when that box is empty, so your own lines are never replaced.</p>
     </div>
+    <p class="field"><label for="storyPicture">Start from your own picture <small>optional</small></label>
+      <input id="storyPicture" type="file" accept="image/png,image/jpeg">
+      <span class="meta" id="storyPictureState">The first scene is redrawn from it in the look you chose, and the others follow. PNG or JPEG, up to 8 MB.</span>
+      <button type="button" class="btn" id="storyPictureClear" hidden>Use no picture</button></p>
     <p class="field"><label for="scenesText">Scenes, one per line <small id="sceneCount"></small></label>
       <textarea id="scenesText" placeholder="A wide city avenue at golden hour&#10;A footbridge crossing over the road ahead&#10;Night, a street with bright shop signs"></textarea></p>
     <p class="field"><label for="always">In every shot (keeps your subject the same)</label><input id="always" maxlength="300" placeholder="First-person view from a rider, black handlebars and brown gloves in front"></p>
@@ -2385,6 +2389,8 @@ const story = {
     $("storySpeaker").value = d.speaker || "";
     $("storyMusic").checked = d.music;
     $("storyCard").value = d.card || "";
+    $("storyPictureClear").hidden = !this.has.reference;
+    if (this.has.reference && !$("storyPicture").files.length) $("storyPictureState").textContent = "Your own picture is kept. Draw the first picture again for it to take effect.";
     const render = this.has.render;
     const working = render?.state === "working";
     $("join").disabled = working;
@@ -2522,6 +2528,26 @@ function shortName(text, most) {
   const cut = flat.slice(0, most);
   return cut.slice(0, Math.max(cut.lastIndexOf(" "), most / 2)).replace(/[,;:\s]+$/, "") + "…";
 }
+
+// A picture of the person's own: the first scene is drawn from it instead of from nothing.
+async function sendPicture(file) {
+  await story.keep();
+  const response = await fetch(`/api/stories/${story.id}/reference`, {
+    method: "POST", headers: { Authorization: "Bearer " + token }, body: file || new Blob([]),
+  });
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error || response.status);
+  story.picture = Boolean(file);
+  $("storyPictureState").textContent = file
+    ? `Using ${file.name}. Draw the first picture again for it to take effect.`
+    : "The first scene is redrawn from it in the look you chose, and the others follow. PNG or JPEG, up to 8 MB.";
+  $("storyPictureClear").hidden = !file;
+}
+$("storyPicture").onchange = () => {
+  const file = $("storyPicture").files[0];
+  if (file) sendPicture(file).catch(tell);
+};
+$("storyPictureClear").onclick = () => { $("storyPicture").value = ""; sendPicture(null).catch(tell); };
 
 $("storyWrite").onclick = async () => {
   if (story.data.scenes.length) {
