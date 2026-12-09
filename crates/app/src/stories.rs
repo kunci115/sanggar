@@ -99,7 +99,9 @@ pub fn instructions() -> String {
     "You write a short vertical animated film that tells a true or invented story, one \
      painted picture per scene, about two seconds each. Answer with JSON only: 'always' is one \
      sentence describing the recurring characters (age, hair, clothes, one trait) so every \
-     picture draws them the same way; 'scenes' is 6 to 15 items. Each scene has 'text', what \
+     picture draws them the same way. Say plainly what each one is: an animal is written as \
+     'a mouse (an animal, not a person)', and when the story has no humans add 'no humans in \
+     any picture'; 'scenes' is 6 to 15 items. Each scene has 'text', what \
      is SEEN in one still picture: one clear subject, a dramatic angle or a close-up of a \
      face with an extreme expression, the place and what is happening, never a list of \
      events; 'moves', how the camera or the subject moves (the camera always moves: push in, \
@@ -805,6 +807,14 @@ mod tests {
         assert!(draft.scenes[0].say.chars().count() <= MOST_SPOKEN);
         assert!(read_draft("{\"scenes\": []}").is_err());
         assert!(read_draft("not json").is_err());
+        assert!(instructions().contains("not a person"));
         assert!(instructions().contains("exactly the language the request is written in"));
+    }
+
+    #[test]
+    fn the_agent_is_told_to_write_an_animal_as_an_animal_and_to_keep_humans_out() {
+        let told = instructions();
+        assert!(told.contains("an animal, not a person"), "{told}");
+        assert!(told.contains("no humans in any picture"), "{told}");
     }
 }
