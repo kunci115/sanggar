@@ -54,7 +54,7 @@ def main() -> None:
         random.seed(key)
         move, look = compose(cut) if cut["kind"] == "compose" else SCENES[cut["kind"]](0.0)
         # A sky has no place indoors or in the model's dark room.
-        indoors = cut["kind"] == "model" or cut.get("place") in ("room", "office", "night", "studio")
+        indoors = cut["kind"] == "model" or cut.get("place") in ("room", "office", "night", "studio", "space", "underwater")
         clouds = [] if indoors else [(cloud((x, y, z)), x) for x, y, z in ((-3.2, 16, 6.8), (2.6, 20, 9.0), (0.4, 24, 5.2))]
         sets[key] = (collection, move, look, clouds)
         into(None)

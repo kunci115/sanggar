@@ -540,7 +540,66 @@ def studio():
         box((0.05, 0.05, 20), (i * 1.2, 6.8, 8), (92, 108, 158), bevel=0)
 
 
-PLACES = {"park": park, "city": city, "room": room, "office": office, "night": night, "desert": desert, "studio": studio}
+def sea():
+    terrain(0.0, lambda x, y: 0.16 * math.sin(x * 0.9 + y * 0.7), (44, 108, 170))
+    for x, y, r in ((-6.0, 17.0, 1.6), (5.5, 20.0, 2.2)):
+        tube(r, 1.2, (x, y, 0.4), (96, 120, 84), top=0.3)
+
+
+def beach():
+    terrain(0.0, lambda x, y: max(0.0, 0.5 - (y + 9) * 0.03) + 0.05 * math.sin(x * 0.5), (236, 214, 160))
+    box((34, 17, 0.1), (0, 17.5, 0.08), (56, 134, 190), bevel=0)
+    for x, y in ((-3.6, 5.0), (3.8, 6.5)):
+        rod((x, y, 0.0), (x + 0.3, y, 2.6), 0.14, BROWN)
+        for dx in (-0.9, 0.0, 0.9):
+            rod((x + 0.3, y, 2.6), (x + 0.3 + dx, y, 2.2), 0.1, (60, 150, 84))
+
+
+def forest():
+    terrain(0.0, lambda x, y: 0.15 * math.sin(x * 0.4 + y * 0.3), (84, 140, 76))
+    random.seed(11)
+    for _ in range(22):
+        x, y = random.uniform(-7.5, 7.5), random.uniform(4.0, 20.0)
+        if abs(x) > 1.4 or y > 8:
+            parts.tree((x, y, 0.0), random.uniform(0.9, 1.5))
+
+
+def mountain():
+    terrain(0.0, lambda x, y: max(0.0, (y - 6) / 8) * 0.6, (110, 142, 96))
+    for x, y, h in ((-5.5, 15.0, 7.0), (0.5, 19.0, 9.5), (6.0, 16.0, 6.5)):
+        tube(h * 0.55, h, (x, y, h / 2), (120, 118, 124), top=0.02)
+        tube(h * 0.22, h * 0.34, (x, y, h * 0.83), WHITE, top=0.02)
+
+
+def snow():
+    terrain(0.0, lambda x, y: 0.2 * math.sin(x * 0.35) + max(0.0, (y - 8) / 10) * 0.8, (236, 241, 247))
+    for x, y in ((-4.2, 8.0), (3.4, 10.0), (-1.4, 13.0), (5.2, 6.0), (1.6, 16.0)):
+        tube(0.12, 0.8, (x, y, 0.4), BROWN)
+        tube(0.75, 2.0, (x, y, 1.8), (40, 98, 64), top=0.02)
+        tube(0.5, 0.6, (x, y, 2.4), WHITE, top=0.02)
+
+
+def space():
+    far_wall((8, 10, 28), (14, 18, 40))
+    random.seed(5)
+    for _ in range(90):
+        ball(random.uniform(0.02, 0.07), (random.uniform(-9, 9), 6.7, random.uniform(0.8, 10)), WHITE, glow=1.6)
+    ball(2.3, (3.2, 6.4, 6.0), (196, 118, 84), rough=0.9)
+    disc(3.4, 0.05, (3.2, 6.3, 6.0), (222, 190, 150))
+
+
+def underwater():
+    far_wall((22, 96, 132), (214, 190, 140))
+    random.seed(8)
+    for _ in range(26):
+        ball(random.uniform(0.05, 0.16), (random.uniform(-7, 7), random.uniform(3, 6.6), random.uniform(0.6, 9)), (190, 232, 244), glow=0.3)
+    for x in (-5.0, -3.2, 3.6, 5.4):
+        for i in range(3):
+            rod((x + i * 0.25, 5.5, 0.0), (x + i * 0.25 + 0.2 * math.sin(i), 5.5, 1.6 + i * 0.4), 0.07, (46, 150, 90))
+
+
+PLACES = {"park": park, "city": city, "room": room, "office": office, "night": night, "desert": desert, "studio": studio,
+          "sea": sea, "beach": beach, "forest": forest, "mountain": mountain, "snow": snow, "space": space, "underwater": underwater}
 VEHICLES = {"car", "motorbike", "truck", "bus", "plane", "ship"}
 ACTIONS = ["still", "walk_in", "walk_out", "appear", "grow", "shrink", "fall", "rise", "shake", "spin", "bounce", "sink"]
 

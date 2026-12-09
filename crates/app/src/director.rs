@@ -19,8 +19,21 @@ const SKILL: &str = include_str!("../../../helpers/director/SKILL.md");
 const OWN_SKILLS: usize = 6000;
 
 /// Where a scene can be set (`PLACES` in helpers/stage/world.py).
-pub const PLACES: [&str; 7] = [
-    "park", "city", "room", "office", "night", "desert", "studio",
+pub const PLACES: [&str; 14] = [
+    "park",
+    "city",
+    "room",
+    "office",
+    "night",
+    "desert",
+    "studio",
+    "sea",
+    "beach",
+    "forest",
+    "mountain",
+    "snow",
+    "space",
+    "underwater",
 ];
 
 /// What a thing can do. People and vehicles can also travel, which the 3D program decides.
@@ -592,6 +605,23 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn places_cover_water_mountains_snow_space_and_the_deep_as_well_as_towns() {
+        for place in [
+            "sea",
+            "beach",
+            "forest",
+            "mountain",
+            "snow",
+            "space",
+            "underwater",
+        ] {
+            assert!(PLACES.contains(&place), "{place} is not offered");
+        }
+        let unique: std::collections::BTreeSet<_> = PLACES.iter().collect();
+        assert_eq!(unique.len(), PLACES.len(), "a place is listed twice");
+    }
 
     #[test]
     fn the_lists_are_those_the_3d_program_knows() {
