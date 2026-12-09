@@ -61,16 +61,28 @@ Details and options are under [Install](#install).
 Also in the box: [product ads](#product-ads) from your own photos, [explainers](#explainer) drawn from
 code in any language, and a [local HTTP API and MCP server](#http-api) so scripts and assistants can drive it.
 
-## Proof of concept: a 27 s motorcycle vlog
+## Example: one ride, drawn two ways
 
-Made entirely on an Apple M5 with 16 GB: no cloud, no stock footage, no filmed footage.
+**The input** was 15 lines of text, one per scene, written by hand. The first four:
 
-| Realistic | Anime |
+> 1. Late afternoon, pulling out of a building ramp onto a wide empty avenue.
+> 2. Late afternoon golden light, a wide avenue lined with glass towers.
+> 3. Golden hour, very tall towers rising close on both sides of the road.
+> 4. Golden hour, a pedestrian footbridge crossing over the road ahead.
+
+and so on through sunset, a red light, a bus overtaken, a flyover, and night at a coffee stall,
+plus one sentence kept in every picture ("first-person view from a motorcycle rider, black handlebars").
+
+**The output** is a 27 second vertical film (480x832) with an Indonesian voice-over. The same 15 lines
+were run twice, only the *look* changed. Nothing was filmed and no stock footage was used.
+
+| Look: realistic | Look: anime |
 | --- | --- |
 | ![Realistic ride through a city](docs/media/ride-realistic.gif) | ![The same story drawn as anime](docs/media/ride-anime.gif) |
 | [Watch with sound](docs/media/ride-realistic.mp4) | [Watch with sound](docs/media/ride-anime.mp4) |
 
-The previews above are silent highlights; the MP4 files have the voice-over (Indonesian).
+The GIFs are silent highlights; the MP4 links have the voice. Both were made on one Apple M5 with
+16 GB, in about 40 minutes of generation each, plus the scenes that had to be redone.
 
 | Step | Model | Time each |
 | --- | --- | --- |
@@ -79,13 +91,12 @@ The previews above are silent highlights; the MP4 files have the voice-over (Ind
 | Narration, 7 lines in one cloned voice | VoxCPM2 8-bit | 10 to 35 s a line |
 | Joined with short cross-fades | ffmpeg | seconds |
 
-About 40 minutes of generation for each version, plus the scenes that had to be redone.
+**What was automatic, what was not**
 
-**What it took, and where it falls short**
-
-- These two were driven by a script against the [HTTP API](#http-api). The web page has since gained
-  [Story video](#story-video), which follows the same steps; it has been tried with 3 scenes,
-  not yet 15.
+- Automatic: drawing, motion, voice, joining. **Not automatic here:** the 15 lines and the voice lines
+  were written by a person, and this pair was driven by a script against the [HTTP API](#http-api).
+  The newer **Story** page can also have the agent write the scenes from one sentence; it is
+  [newer and has fewer hours behind it](#limits).
 - Every scene starts from one anchor picture, which keeps the motorcycle consistent. It still
   changes a little between shots.
 - Models invent things: a bus drawn facing the camera seemed to reverse, and an extra rider
@@ -99,7 +110,7 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 
 - [Quick start](#quick-start)
 - [What one sentence becomes](#what-one-sentence-becomes)
-- [Proof of concept](#proof-of-concept-a-27-s-motorcycle-vlog)
+- [Example: one ride, drawn two ways](#example-one-ride-drawn-two-ways)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Install](#install)
@@ -228,7 +239,7 @@ what is installed and what is not. Prompts work best in English.
 
 ### Story video
 
-Turns a list of scenes into a film like the [proof of concept](#proof-of-concept-a-27-s-motorcycle-vlog).
+Turns a list of scenes into a film like the [example above](#example-one-ride-drawn-two-ways).
 Each line is one scene of about two seconds.
 
 1. **Story:** write up to 15 scenes, or give the agent a story idea and let it write them
