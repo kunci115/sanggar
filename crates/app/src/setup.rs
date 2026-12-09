@@ -591,7 +591,9 @@ mod tests {
     fn settled(setup: &Setup, id: &str) -> Part {
         for _ in 0..500 {
             let found = part(setup, id);
-            if found.progress.is_none() && !found.queued {
+            // Just after `install` the part may not be queued yet, so wait for an outcome.
+            let ended = found.ready || found.error.is_some();
+            if found.progress.is_none() && !found.queued && ended {
                 return found;
             }
             std::thread::sleep(Duration::from_millis(10));

@@ -1096,7 +1096,11 @@ mod tests {
         let page = server.send(&get("/", "127.0.0.1:7000", ""));
         let html = String::from_utf8_lossy(&page.body).into_owned();
         assert!(html.contains("hashchange"));
-        assert!(html.contains("out of date, because Sanggar was restarted"));
+        assert!(
+            html.contains("localStorage"),
+            "the key is kept for the plain address"
+        );
+        assert!(html.contains("does not have the right key"));
         let wrong = server.send(&get("/api/jobs", "127.0.0.1:7000", "Bearer old"));
         assert_eq!(wrong.status, 401);
     }

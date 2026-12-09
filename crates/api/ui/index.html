@@ -587,7 +587,17 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 
 <script>
 "use strict";
-const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+// The key comes in the link once, is kept for this address only, and is then taken out of the
+// address bar, so the plain address works from then on.
+const token = (() => {
+  const given = new URLSearchParams(location.hash.slice(1)).get("token");
+  if (given) {
+    try { localStorage.setItem("sanggar-key", given); } catch (_) { /* private window: the link is needed each time */ }
+    history.replaceState(null, "", location.pathname + location.search);
+    return given;
+  }
+  try { return localStorage.getItem("sanggar-key") || ""; } catch (_) { return ""; }
+})();
 const $ = (id) => document.getElementById(id);
 const cards = new Map();
 
@@ -598,13 +608,13 @@ async function api(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const value = await response.json();
-  if (response.status === 401) throw new Error("This page's key is out of date, because Sanggar was restarted. Open the new link it printed, or press reload after pasting it.");
+  if (response.status === 401) throw new Error("This page does not have the right key. Open the link that `sanggar serve` printed once; after that the plain address works.");
   if (!response.ok) throw new Error(value.error || response.status);
   return value;
 }
 
 // A new link with a new key in the same tab starts the page over, so it never keeps the old key.
-addEventListener("hashchange", () => location.reload());
+addEventListener("hashchange", () => { if (location.hash.includes("token=")) location.reload(); });
 
 // What an edit starts from: {init_job} or {init_image}, else null.
 let source = null;

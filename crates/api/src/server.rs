@@ -40,7 +40,10 @@ pub fn listen(studio: Arc<Studio>, port: u16, access: &Path) -> Result<Listening
         .to_ip()
         .ok_or("not listening on an IP address")?
         .port();
-    let token = secret()?;
+    let token = match kept_token(access) {
+        Some(token) => token,
+        None => secret()?,
+    };
     write_private(access, &json!({ "port": port, "token": token }).to_string())?;
     let server = Arc::new(server);
     let guard = Arc::new(Guard {
@@ -224,6 +227,18 @@ fn from_file(path: &Path, range: &str) -> std::io::Result<Response<Box<dyn Read 
     )
 }
 
+/// The key an earlier run left in `access`, if it is a well-formed one. Keeping it means a
+/// page opened once keeps working after the studio restarts.
+///
+/// # Complexity
+/// O(n) in the size of the file.
+fn kept_token(access: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(access).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let token = value.get("token")?.as_str()?;
+    (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| token.to_owned())
+}
+
 /// 32 random bytes as hexadecimal.
 ///
 /// # Complexity
@@ -336,7 +351,9 @@ mod tests {
     use sanggar_engine::runner::{Backend, BackendError, Request};
     use sanggar_models::manifest::Manifest;
 
-    use super::{Arc, HttpRemote, Span, Studio, Value, json, listen, slow, span};
+    use super::{
+        Arc, HttpRemote, Span, Studio, Value, json, kept_token, listen, slow, span, write_private,
+    };
 
     #[test]
     fn one_range_of_bytes_is_understood() {
@@ -425,6 +442,26 @@ mod tests {
             .call("POST", "/api/jobs", &huge)
             .unwrap_or((413, Value::Null));
         assert_eq!(status, 413);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_key_survives_a_restart_but_a_damaged_file_gets_a_new_one() {
+        let dir = std::env::temp_dir().join(format!("sanggar-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let access = dir.join("api.json");
+        assert_eq!(kept_token(&access), None);
+        write_private(
+            &access,
+            &json!({"port": 1, "token": "ab".repeat(32)}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(kept_token(&access), Some("ab".repeat(32)));
+        for bad in ["not json", r#"{"token":"short"}"#, r#"{"token":"zz"}"#] {
+            write_private(&access, bad).unwrap();
+            assert_eq!(kept_token(&access), None, "{bad}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
