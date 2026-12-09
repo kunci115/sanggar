@@ -16,8 +16,10 @@ use crate::ads::{Error, Render, SPEAKERS, STYLES, manner};
 use crate::director::{
     Draft, Shot, instructions, instructions_open, read, read_open, schema, schema_open,
 };
-use crate::entities::Policy;
+use crate::entities::{Entity, Policy, Wanted};
 use crate::paint::{Ruler, over, over_png, pixels, png};
+use crate::recipes;
+use crate::recipes::{Library, NEW_PER_DRAFT, Recipes, is_built, name_for};
 use crate::tools::{Encoder, Tools, VOICE_DELAY, read_marks, read_times};
 
 /// Frames in a second of film.
@@ -55,6 +57,10 @@ pub struct Explainer {
     /// For `stage` lines whose label is `compose`, what is seen; by line.
     #[serde(default)]
     pub shots: Vec<Shot>,
+    /// Things built from shapes that the shots use, by name; kept with the film so it can be
+    /// drawn again whatever happens to the library.
+    #[serde(default)]
+    pub recipes: Recipes,
     /// Whether a beat plays under it.
     #[serde(default)]
     pub music: bool,
@@ -227,13 +233,26 @@ impl Explainers {
             let _ = std::fs::write(&policy_file, Policy::standard_text());
         }
         let policy = Policy::load(&policy_file);
+        let library = Library::new(home.join("assets"));
+        let built = |e: &Entity| name_for(&e.english, &e.name).filter(|n| library.get(n).is_some());
         let _held = lock(&self.thinking);
         let open = self
             .tools
             .write(&instructions_open(&skills), topic, &schema_open())
             .map_err(Error::Tool)?;
         // A model that cannot follow the open form is asked again with the closed list.
-        if let Ok(draft) = read_open(&open, &policy) {
+        if let Ok(mut draft) = read_open(&open, &policy, &built) {
+            // Things nothing stands for are built from shapes, a few at a time.
+            let mut made = 0;
+            for want in draft.wanted.iter().take(NEW_PER_DRAFT) {
+                made += usize::from(self.build(&library, want));
+            }
+            if made > 0
+                && let Ok(better) = read_open(&open, &policy, &built)
+            {
+                draft = better;
+            }
+            draft.recipes = shots_recipes(&draft.shots, &library);
             return Ok(draft);
         }
         let answer = self
@@ -241,6 +260,49 @@ impl Explainers {
             .write(&instructions(&skills), topic, &schema())
             .map_err(Error::Tool)?;
         read(&answer).map_err(Error::Tool)
+    }
+
+    /// The built things `line` mentions by name, with their recipes, from what earlier films
+    /// kept. No agent is asked.
+    ///
+    /// # Complexity
+    /// O(f p) for f kept things of p parts.
+    pub fn built_in(&self, line: &str) -> Recipes {
+        let home = self.root.parent().unwrap_or(&self.root);
+        let library = Library::new(home.join("assets"));
+        library
+            .mentioned(line)
+            .into_iter()
+            .filter_map(|name| Some((name.clone(), library.get(&name)?)))
+            .collect()
+    }
+
+    /// Has the agent build `want` from shapes and keeps it. Whether it did.
+    ///
+    /// # Complexity
+    /// O(n) in the size of the answer; the model dominates.
+    fn build(&self, library: &Library, want: &Wanted) -> bool {
+        if !matches!(
+            want.kind.as_str(),
+            "object" | "creature" | "plant" | "building"
+        ) {
+            return false;
+        }
+        let Some(name) = name_for(&want.english, &want.name) else {
+            return false;
+        };
+        if library.get(&name).is_some() {
+            return true;
+        }
+        let about = format!(
+            "Model: {} ({}). How it looks: {}",
+            want.name, want.english, want.about
+        );
+        self.tools
+            .write(&recipes::instructions(), &about, &recipes::schema())
+            .ok()
+            .and_then(|answer| recipes::read(&answer, &want.name, &want.english).ok())
+            .is_some_and(|recipe| library.put(&name, &recipe).is_ok())
     }
 
     /// A PNG of how the film looks while line `line` is shown.
@@ -404,6 +466,7 @@ fn job(scenes: &[Value], frames: &[u32], size: (u32, u32)) -> String {
 /// # Complexity
 /// O(t) for t things.
 fn scene_of(one: &Explainer, line: usize) -> Result<Value, Error> {
+    let custom: Value = json!(one.recipes);
     let kind = one.labels.get(line).map_or("", String::as_str);
     if SCENES.contains(&kind) {
         return Ok(json!({ "kind": kind }));
@@ -411,7 +474,14 @@ fn scene_of(one: &Explainer, line: usize) -> Result<Value, Error> {
     one.shots
         .get(line)
         .filter(|shot| kind == "compose" && shot.drawable())
-        .map(|shot| json!({ "kind": kind, "place": shot.place, "things": shot.things }))
+        .map(|shot| {
+            let things: Vec<_> = shot
+                .things
+                .iter()
+                .filter(|p| !is_built(&p.thing) || one.recipes.contains_key(&p.thing))
+                .collect();
+            json!({ "kind": kind, "place": shot.place, "things": things, "custom": custom })
+        })
         .ok_or_else(|| Error::Invalid("every line needs a scene".to_owned()))
 }
 
@@ -710,6 +780,12 @@ fn check(one: &Explainer) -> Result<(), Error> {
     } else {
         needs.labels
     };
+    let sane = |(name, recipe): (&String, &recipes::Recipe)| {
+        is_built(name) && recipe.clone().cleaned() == *recipe && !recipe.parts.is_empty()
+    };
+    if one.recipes.len() > 16 || !one.recipes.iter().all(sane) {
+        return refuse("a built thing needs a plain name and parts inside the limits");
+    }
     if one.signs.len() > needs.most || one.signs.iter().any(|s| s.chars().count() > 24) {
         return refuse("a line's sign is limited to 24 characters");
     }
@@ -784,6 +860,19 @@ fn storage(error: std::io::Error) -> Error {
 /// O(1).
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The recipes of the built things the shots use.
+///
+/// # Complexity
+/// O(t) for t things, plus reading each recipe once.
+fn shots_recipes(shots: &[Shot], library: &Library) -> Recipes {
+    shots
+        .iter()
+        .flat_map(|s| &s.things)
+        .filter(|p| is_built(&p.thing))
+        .filter_map(|p| Some((p.thing.clone(), library.get(&p.thing)?)))
+        .collect()
 }
 
 /// The most earlier lines a continuation is told about.
@@ -989,6 +1078,22 @@ mod tests {
         fn write(&self, skill: &str, topic: &str, _: &Value) -> Result<String, String> {
             let told = (skill.to_owned(), topic.to_owned());
             self.0.lock().unwrap().told.push(told);
+            if skill.contains("simple 3D model") {
+                return Ok(r#"{"parts":[
+                    {"shape":"cylinder","size":[6,6,90],"at":[0,0,45],"colour":[146,104,66],"tilt":0},
+                    {"shape":"box","size":[40,12,14],"at":[0,0,97],"colour":[120,120,130],"tilt":0}]}"#
+                    .to_owned());
+            }
+            if topic.contains("PALUTEST") {
+                let one = |line: &str, name: &str, english: &str| {
+                    json!({ "line": line, "sign": "Kerja", "place": "desert", "entities": [
+                        { "name": name, "english": english, "kind": "object", "about": "a tool",
+                          "count": 1, "role": "lead", "action": "bounce" }] })
+                };
+                return Ok(json!({ "scenes": [one("Nuh memukul.", "palu", "hammer"),
+                    one("Lalu lagi.", "palu", "hammer")] })
+                .to_string());
+            }
             Ok(r#"{"scenes":[
                 {"line":"Gaji habis?","sign":"Gaji","place":"room","things":[{"thing":"wallet","action":"shrink"}]},
                 {"line":"Catat dulu.","sign":"Catat","place":"office","things":[{"thing":"book","action":"appear"}]}]}"#
@@ -1103,6 +1208,110 @@ mod tests {
             explainers.save(id, &asked).unwrap();
             assert!(matches!(explainers.render(id), Err(Error::Invalid(_))));
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_thing_the_catalog_lacks_is_built_once_kept_and_sent_to_the_3d_program() {
+        let root = home("built");
+        let fake = Fake::default();
+        let explainers =
+            Explainers::new(&root.join("explainers"), Arc::new(fake.clone()), (72, 128));
+        let draft = explainers.direct("PALUTEST hammer story").unwrap();
+        let first = draft.shots.first().unwrap();
+        assert_eq!(
+            first.things.first().map(|p| p.thing.as_str()),
+            Some("c_hammer")
+        );
+        assert!(
+            draft.recipes.contains_key("c_hammer"),
+            "its recipe travels with the draft"
+        );
+        assert!(draft.wanted.is_empty(), "nothing is left as words");
+        assert_eq!(
+            draft.signs.first().map(String::as_str),
+            Some("Kerja"),
+            "the sign is the agent's, not a label"
+        );
+        assert!(
+            root.join("assets/c_hammer.json").exists(),
+            "kept for the next film"
+        );
+        let models = fake
+            .0
+            .lock()
+            .unwrap()
+            .told
+            .iter()
+            .filter(|(s, _)| s.contains("simple 3D model"))
+            .count();
+        assert_eq!(models, 1, "one model for a thing that two scenes use");
+        explainers.direct("PALUTEST again").unwrap();
+        let models = fake
+            .0
+            .lock()
+            .unwrap()
+            .told
+            .iter()
+            .filter(|(s, _)| s.contains("simple 3D model"))
+            .count();
+        assert_eq!(models, 1, "the library answers the second time");
+        // The scene sent to Blender carries the recipe, and drops a built name it has none for.
+        let id = explainers.create("Palu").unwrap();
+        let mut film = Explainer {
+            template: "stage".into(),
+            lines: draft.lines.clone(),
+            signs: draft.signs.clone(),
+            shots: draft.shots.clone(),
+            labels: draft.lines.iter().map(|_| "compose".to_owned()).collect(),
+            recipes: draft.recipes.clone(),
+            ..Explainer::default()
+        };
+        let scene = scene_of(&film, 0).unwrap();
+        assert!(
+            scene["custom"]["c_hammer"]["parts"]
+                .as_array()
+                .is_some_and(|p| p.len() == 2)
+        );
+        assert_eq!(scene["things"][0]["thing"], "c_hammer");
+        film.recipes.clear();
+        let bare = scene_of(&film, 0).unwrap();
+        assert_eq!(
+            bare["things"].as_array().map(Vec::len),
+            Some(0),
+            "no recipe, no thing"
+        );
+        let _ = id;
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_film_with_an_unsafe_recipe_is_refused_and_kept_things_are_found_by_word() {
+        let root = home("unsafe");
+        let explainers = Explainers::new(
+            &root.join("explainers"),
+            Arc::new(Fake::default()),
+            (72, 128),
+        );
+        explainers.direct("PALUTEST x").unwrap();
+        let found = explainers.built_in("Nuh memukul dengan palu.");
+        assert_eq!(found.keys().collect::<Vec<_>>(), ["c_hammer"]);
+        assert!(explainers.built_in("Nuh menanam pohon.").is_empty());
+        let id = explainers.create("Palu").unwrap();
+        let mut film = on_stage();
+        film.recipes = found.clone();
+        assert!(explainers.save(id, &film).is_ok());
+        let mut wild = found.clone();
+        if let Some(r) = wild.get_mut("c_hammer") {
+            r.parts[0].size = [9000, 1, 1];
+        }
+        film.recipes = wild;
+        assert!(matches!(explainers.save(id, &film), Err(Error::Invalid(_))));
+        film.recipes = Recipes::from([("hammer".to_owned(), found["c_hammer"].clone())]);
+        assert!(
+            matches!(explainers.save(id, &film), Err(Error::Invalid(_))),
+            "a name must be `c_…`"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

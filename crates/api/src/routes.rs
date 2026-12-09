@@ -1083,6 +1083,19 @@ mod tests {
     }
 
     #[test]
+    fn the_page_carries_built_things_from_the_agent_to_the_film() {
+        let page = include_str!("../ui/index.html");
+        assert!(
+            page.matches("d.recipes").count() >= 4,
+            "draft, next line, follow and the list"
+        );
+        assert!(
+            page.contains("(built)"),
+            "a built thing can be told from a catalog one"
+        );
+    }
+
+    #[test]
     fn the_page_offers_publishing_and_never_posts_unasked() {
         let server = Server::new("publish-page");
         let page = server.send(&get("/", "127.0.0.1:7000", ""));

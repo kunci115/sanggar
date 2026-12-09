@@ -603,8 +603,35 @@ def person_at(x, y, size, action, begin):
     return move
 
 
-def thing_at(name, x, y, z, size, action, begin, order):
-    root = group(THINGS[name](), (0.0, 0.0, 0.0))
+def built(recipe):
+    """Parts for a thing the agent described as data: shapes, centimetres and colours. Each part is
+    bounded by the studio before it gets here; one that is still wrong is left out."""
+    made = []
+    for p in recipe.get("parts", [])[:24]:
+        try:
+            wide, deep, high = (max(float(v), 1.0) / 100 for v in p["size"])
+            at = tuple(float(v) / 100 for v in p["at"])
+            colour = tuple(max(0, min(255, int(c))) for c in p["colour"])
+            shape = p["shape"]
+            if shape == "box":
+                o = box((wide, deep, high), at, colour)
+            elif shape == "cylinder":
+                o = tube(wide / 2, high, at, colour)
+            elif shape == "cone":
+                o = tube(wide / 2, high, at, colour, top=0.01)
+            elif shape == "ball":
+                o = ball(wide / 2, at, colour)
+            else:
+                continue
+            o.rotation_euler.y = math.radians(max(-90.0, min(90.0, float(p.get("tilt", 0)))))
+            made.append(o)
+        except (KeyError, TypeError, ValueError):
+            continue
+    return made or [ball(0.5, (0, 0, 0.5), GREY)]
+
+
+def thing_at(name, x, y, z, size, action, begin, order, custom=None):
+    root = group(THINGS[name]() if name in THINGS else built((custom or {}).get(name, {})), (0.0, 0.0, 0.0))
 
     def move(t, d):
         k = (t - begin * d) / (d * (0.35 if action in ("appear", "fall") else 0.6))
@@ -620,7 +647,8 @@ def thing_at(name, x, y, z, size, action, begin, order):
 def compose(spec):
     """Builds the scene `spec` names; returns how it moves and how it is looked at."""
     PLACES.get(spec.get("place"), park)()
-    listed = [t for t in spec.get("things", []) if t.get("thing") == "person" or t.get("thing") in THINGS][:3]
+    custom = spec.get("custom") or {}
+    listed = [t for t in spec.get("things", []) if t.get("thing") == "person" or t.get("thing") in THINGS or t.get("thing") in custom][:3]
     listed = listed or [{"thing": "question", "action": "appear"}]
     # People stand on the ground, so they take the first spots.
     listed.sort(key=lambda t: t["thing"] != "person")
@@ -637,7 +665,7 @@ def compose(spec):
         if one["thing"] == "person":
             moves.append(person_at(x, y, size, action, begin))
         else:
-            moves.append(thing_at(one["thing"], x, y, z, size, action, begin, order))
+            moves.append(thing_at(one["thing"], x, y, z, size, action, begin, order, custom))
 
     def move(t, d):
         for act in moves:

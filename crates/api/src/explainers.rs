@@ -21,7 +21,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("GET", ["vocabulary"]) => Ok(vocabulary()),
         ("POST", ["direct"]) => direct(studio, body),
         ("POST", ["next"]) => next(studio, body),
-        ("POST", ["scene"]) => scene(body),
+        ("POST", ["scene"]) => scene(studio, body),
         (_, [id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, id, rest, query, body),
             Err(_) => Err(Error::Missing),
@@ -160,14 +160,19 @@ fn next(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
 ///
 /// # Complexity
 /// O(w a) for w words in the line and a aliases.
-fn scene(body: &[u8]) -> Result<Outgoing, Error> {
+fn scene(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
     let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let line = asked
         .get("line")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::Invalid("`line` must be a string".to_owned()))?;
-    let things: Vec<&str> = detect(line).into_iter().take(3).collect();
-    Ok(reply(200, &json!({ "things": things })))
+    let built = studio.explainers().built_in(line);
+    let things: Vec<&str> = detect(line)
+        .into_iter()
+        .chain(built.keys().map(String::as_str))
+        .take(3)
+        .collect();
+    Ok(reply(200, &json!({ "things": things, "recipes": built })))
 }
 
 /// A project, how its film stands and what this machine can do.

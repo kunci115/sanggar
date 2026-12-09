@@ -11,6 +11,7 @@ use crate::entities::{
     DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, detect, resolve,
     wanted,
 };
+use crate::recipes::{Recipes, is_built};
 
 /// How to write and picture a short video, built in.
 const SKILL: &str = include_str!("../../../helpers/director/SKILL.md");
@@ -129,9 +130,9 @@ impl Shot {
 /// Whether the 3D program can make this thing.
 ///
 /// # Complexity
-/// O(1): the list is fixed.
+/// O(1): the list is fixed, and a built name is checked by its length.
 fn known(thing: &str) -> bool {
-    THINGS.iter().any(|(name, _)| *name == thing)
+    THINGS.iter().any(|(name, _)| *name == thing) || is_built(thing)
 }
 
 /// What the agent wrote, ready to be edited: one line, sign and shot a scene.
@@ -143,8 +144,10 @@ pub struct Draft {
     pub signs: Vec<String>,
     /// What is seen.
     pub shots: Vec<Shot>,
-    /// Things the story asked for that the 3D program cannot make yet; they appear as words.
+    /// Things the story asked for that nothing could stand for; they appear as words.
     pub wanted: Vec<Wanted>,
+    /// What was built from shapes for the scenes, by name.
+    pub recipes: Recipes,
 }
 
 /// What the agent is told: its task, the skills and the things it may use. The person's own
@@ -226,6 +229,13 @@ impl Draft {
             want.scenes.retain(|n| *n <= count);
         }
         self.wanted.retain(|want| !want.scenes.is_empty());
+        let used: Vec<&String> = self
+            .shots
+            .iter()
+            .flat_map(|s| &s.things)
+            .map(|p| &p.thing)
+            .collect();
+        self.recipes.retain(|name, _| used.contains(&name));
         self
     }
 }
@@ -386,7 +396,11 @@ fn entity_in(value: &Value) -> Option<Entity> {
 ///
 /// # Complexity
 /// O(n a) in the size of the answer and the alias list.
-pub fn read_open(answer: &str, policy: &Policy) -> Result<Draft, String> {
+pub fn read_open(
+    answer: &str,
+    policy: &Policy,
+    built: &dyn Fn(&Entity) -> Option<String>,
+) -> Result<Draft, String> {
     let found: Value =
         serde_json::from_str(answer).map_err(|_| "the agent did not answer with JSON")?;
     let scenes: Vec<&Value> = found
@@ -418,7 +432,7 @@ pub fn read_open(answer: &str, policy: &Policy) -> Result<Draft, String> {
         let resolved: Vec<Resolved> = kept
             .into_iter()
             .map(|entity| {
-                let (resolution, why) = resolve(&entity, policy);
+                let (resolution, why) = resolve(&entity, policy, built);
                 Resolved {
                     entity,
                     resolution,
@@ -428,12 +442,14 @@ pub fn read_open(answer: &str, policy: &Policy) -> Result<Draft, String> {
             .collect();
         let mut things: Vec<Prop> = Vec::new();
         for one in &resolved {
-            if let Resolution::Asset(name) = &one.resolution
-                && things.len() < DRAWN_NOW
-                && things.iter().all(|p| p.thing != *name)
-            {
+            let name = match &one.resolution {
+                Resolution::Asset(name) => (*name).to_owned(),
+                Resolution::Custom(name) => name.clone(),
+                Resolution::Label(_) => continue,
+            };
+            if things.len() < DRAWN_NOW && things.iter().all(|p| p.thing != name) {
                 things.push(Prop {
-                    thing: (*name).to_owned(),
+                    thing: name,
                     action: one.entity.action.clone(),
                 });
             }
@@ -456,7 +472,7 @@ pub fn read_open(answer: &str, policy: &Policy) -> Result<Draft, String> {
         // What cannot be drawn is written over the scene: the label is the honest picture.
         let label = resolved.iter().find_map(|r| match &r.resolution {
             Resolution::Label(words) => Some(words.as_str()),
-            Resolution::Asset(_) => None,
+            Resolution::Asset(_) | Resolution::Custom(_) => None,
         });
         let sign = tidy(label.unwrap_or_else(|| text("sign")), 24);
         let place = next_place(text("place"), &draft.shots);
@@ -537,7 +553,7 @@ mod tests {
             { "line": "Air naik.", "sign": "Air", "place": "desert",
               "entities": [entity("unta", "camel", "lead")] },
         ] });
-        let draft = read_open(&answer.to_string(), &Policy::standard()).unwrap();
+        let draft = read_open(&answer.to_string(), &Policy::standard(), &|_| None).unwrap();
         let things = |n: usize| -> Vec<&str> {
             draft.shots[n]
                 .things
@@ -568,13 +584,13 @@ mod tests {
             { "line": "A", "sign": "a", "place": "room", "things": [{"thing":"money","action":"appear"}] },
             { "line": "B", "sign": "b", "place": "room", "things": [] }] });
         assert_eq!(
-            read_open(&closed.to_string(), &Policy::standard())
+            read_open(&closed.to_string(), &Policy::standard(), &|_| None)
                 .unwrap()
                 .lines
                 .len(),
             2
         );
-        assert!(read_open("nope", &Policy::standard()).is_err());
+        assert!(read_open("nope", &Policy::standard(), &|_| None).is_err());
     }
 
     #[test]
@@ -589,7 +605,7 @@ mod tests {
         };
         let answer =
             json!({ "scenes": [scene("A", "unta"), scene("B", "keledai"), scene("C", "unta")] });
-        let draft = read_open(&answer.to_string(), &Policy::standard()).unwrap();
+        let draft = read_open(&answer.to_string(), &Policy::standard(), &|_| None).unwrap();
         assert_eq!(draft.wanted.len(), 2);
         let cut = draft.first(1);
         assert_eq!(

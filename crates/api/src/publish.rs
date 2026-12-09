@@ -319,6 +319,7 @@ fn make(studio: &Studio, id: u32, body: &[u8]) -> Result<Outgoing, Error> {
     one.lines = written.lines;
     one.signs = written.signs;
     one.shots = written.shots;
+    one.recipes = written.recipes;
     one.voice = true;
     one.music = true;
     one.language = "other".to_owned();

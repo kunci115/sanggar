@@ -73,6 +73,8 @@ pub struct Entity {
 pub enum Resolution {
     /// An asset the 3D program has.
     Asset(&'static str),
+    /// A thing the agent built from shapes earlier, by its name.
+    Custom(String),
     /// Words drawn over the scene instead.
     Label(String),
 }
@@ -82,6 +84,8 @@ pub enum Resolution {
 pub enum Why {
     /// The catalog has it.
     Matched,
+    /// A thing built from shapes stands for it.
+    Made,
     /// The policy says it is not drawn as itself.
     Sacred,
     /// Nothing the 3D program has fits; a later stage can make it.
@@ -104,6 +108,8 @@ pub struct Resolved {
 pub struct Wanted {
     /// Its name.
     pub name: String,
+    /// Its name in English, if the agent gave one.
+    pub english: String,
     /// Its kind.
     pub kind: String,
     /// How it should look.
@@ -191,7 +197,7 @@ impl Policy {
 ///
 /// # Complexity
 /// O(n).
-fn tokens(text: &str) -> Vec<String> {
+pub(crate) fn tokens(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
@@ -319,11 +325,15 @@ pub fn detect(text: &str) -> Vec<&'static str> {
     found
 }
 
-/// Where `entity` ends up.
+/// Where `entity` ends up. `built` names the thing already built for an entity, if any.
 ///
 /// # Complexity
-/// O(a t) as for [`matching`], plus the policy check.
-pub fn resolve(entity: &Entity, policy: &Policy) -> (Resolution, Why) {
+/// O(a t) as for [`matching`], plus the policy check and one call of `built`.
+pub fn resolve(
+    entity: &Entity,
+    policy: &Policy,
+    built: &dyn Fn(&Entity) -> Option<String>,
+) -> (Resolution, Why) {
     let label = || Resolution::Label(entity.name.trim().to_owned());
     if policy.holds(&entity.name) || policy.holds(&entity.english) {
         return (label(), Why::Sacred);
@@ -332,7 +342,10 @@ pub fn resolve(entity: &Entity, policy: &Policy) -> (Resolution, Why) {
         Some(asset) if THINGS.iter().any(|(name, _)| *name == asset) => {
             (Resolution::Asset(asset), Why::Matched)
         }
-        _ => (label(), Why::Unknown),
+        _ => match built(entity) {
+            Some(name) => (Resolution::Custom(name), Why::Made),
+            None => (label(), Why::Unknown),
+        },
     }
 }
 
@@ -366,6 +379,7 @@ pub fn wanted(scenes: &[Vec<Resolved>]) -> Vec<Wanted> {
             let key = one.entity.name.to_lowercase();
             let entry = found.entry(key).or_insert_with(|| Wanted {
                 name: one.entity.name.clone(),
+                english: one.entity.english.clone(),
                 kind: one.entity.kind.clone(),
                 about: one.entity.about.clone(),
                 scenes: Vec::new(),
@@ -409,7 +423,7 @@ mod tests {
     #[test]
     fn names_in_either_language_find_their_asset() {
         let policy = Policy::standard();
-        let found = |n: &str, e: &str| resolve(&entity(n, e, Role::Lead), &policy);
+        let found = |n: &str, e: &str| resolve(&entity(n, e, Role::Lead), &policy, &|_| None);
         assert_eq!(
             found("bahtera", ""),
             (Resolution::Asset("ship"), Why::Matched)
@@ -431,7 +445,8 @@ mod tests {
     #[test]
     fn what_the_3d_program_cannot_make_becomes_a_label_and_is_wanted() {
         let policy = Policy::standard();
-        let (resolution, why) = resolve(&entity("unta", "camel", Role::Support), &policy);
+        let (resolution, why) =
+            resolve(&entity("unta", "camel", Role::Support), &policy, &|_| None);
         assert_eq!(
             (resolution, why),
             (Resolution::Label("unta".into()), Why::Unknown)
@@ -454,6 +469,26 @@ mod tests {
     }
 
     #[test]
+    fn a_thing_built_earlier_stands_for_what_the_catalog_lacks_but_never_beats_it() {
+        let policy = Policy::standard();
+        let built = |e: &Entity| (e.name == "palu").then(|| "c_hammer".to_owned());
+        let (resolution, why) = resolve(&entity("palu", "hammer", Role::Lead), &policy, &built);
+        assert_eq!(
+            (resolution, why),
+            (Resolution::Custom("c_hammer".into()), Why::Made)
+        );
+        let ship = |_: &Entity| Some("c_ship_model".to_owned());
+        assert_eq!(
+            resolve(&entity("kapal", "ship", Role::Lead), &policy, &ship).1,
+            Why::Matched
+        );
+        assert_eq!(
+            resolve(&entity("Nabi", "", Role::Lead), &policy, &ship).1,
+            Why::Sacred
+        );
+    }
+
+    #[test]
     fn holy_figures_are_never_drawn_as_a_person_or_thing() {
         let policy = Policy::standard();
         for (name, english) in [
@@ -462,13 +497,13 @@ mod tests {
             ("malaikat", "angel"),
             ("sosok", "Moses"),
         ] {
-            let (resolution, why) = resolve(&entity(name, english, Role::Lead), &policy);
+            let (resolution, why) = resolve(&entity(name, english, Role::Lead), &policy, &|_| None);
             assert_eq!(why, Why::Sacred, "{name}");
             assert!(matches!(resolution, Resolution::Label(_)), "{name}");
         }
         // A word that only contains a listed word is not that word.
         assert_eq!(
-            resolve(&entity("bisa", "", Role::Lead), &policy).1,
+            resolve(&entity("bisa", "", Role::Lead), &policy, &|_| None).1,
             Why::Unknown
         );
     }

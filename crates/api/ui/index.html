@@ -2570,7 +2570,8 @@ const explain = {
       row.append(select);
     };
     choose("Place", VOCABULARY.places.map((key) => [key, `in the ${key}`]), shot.place, (value) => (shot.place = value));
-    const things = VOCABULARY.things.map(([key]) => [key, readable(key)]);
+    const things = VOCABULARY.things.map(([key]) => [key, readable(key)])
+      .concat(Object.keys(d.recipes || {}).map((key) => [key, `${readable(key.slice(2))} (built)`]));
     for (let slot = 0; slot < Math.min(shot.things.length + 1, 3); slot++) {
       const prop = shot.things[slot];
       const none = [["", slot ? "+ add a thing" : "choose a thing"]];
@@ -2593,8 +2594,9 @@ const explain = {
     const line = (d.lines[n] || "").trim();
     if (!line) return;
     try {
-      const { things } = await api("POST", "/api/explainers/scene", { line });
+      const { things, recipes } = await api("POST", "/api/explainers/scene", { line });
       if (!things.length || (d.lines[n] || "").trim() !== line) return;
+      d.recipes = { ...(d.recipes || {}), ...(recipes || {}) };
       d.shots ||= [];
       while (d.shots.length <= n) d.shots.push({ place: "park", things: [] });
       const old = d.shots[n];
@@ -2623,6 +2625,7 @@ const explain = {
     $("agentState").textContent = "The agent is writing. About half a minute.";
     try {
       const draft = await api("POST", "/api/explainers/direct", { topic });
+      d.recipes = draft.recipes || {};
       d.lines = draft.lines;
       d.signs = draft.signs;
       d.shots = draft.shots;
@@ -2795,6 +2798,7 @@ $("addAgentLine").onclick = async () => {
   $("nextState").textContent = "The agent is reading what you have. About half a minute.";
   try {
     const more = await api("POST", "/api/explainers/next", { lines: d.lines, count: 1, topic: $("agentTopic").value.trim() });
+    d.recipes = { ...(d.recipes || {}), ...(more.recipes || {}) };
     if (d.template === "stage") {
       d.signs ||= [];
       while (d.signs.length < d.lines.length) d.signs.push("");
