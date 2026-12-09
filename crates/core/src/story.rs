@@ -21,8 +21,7 @@ pub const LOOKS: [(&str, &str); 5] = [
         "ink",
         "Flat 2D cartoon animation frame, thick bold black brush-ink outlines of varying weight, \
          short ink hatching, solid flat colour fills with no pencil or crayon texture, \
-         caricature characters with huge heads, large noses and extreme expressions, round pink \
-         blush on the cheeks, deep cobalt-blue shadows against warm pink and \
+         exaggerated cartoon proportions and extreme expressions, deep cobalt-blue shadows against warm pink and \
          orange light, one strong colour key, dramatic camera angle, painted background, fine \
          film grain, not a photograph",
     ),
@@ -178,6 +177,17 @@ mod tests {
             !made.contains("people") && !made.contains("faces"),
             "{made}"
         );
+    }
+
+    #[test]
+    fn the_ink_look_names_no_human_features_so_it_suits_animals_as_well() {
+        // Tried: "huge heads, large noses, pink blush" made a painter put giant girls into a
+        // story of a mouse-deer and crocodiles; without them the same scene had only animals.
+        let ink = picture_prompt("ink", "", "a kancil by a river", false);
+        for human in ["heads", "noses", "blush", "skin", "faces"] {
+            assert!(!ink.contains(human), "{human}: {ink}");
+        }
+        assert!(ink.contains("brush-ink outlines"));
     }
 
     #[test]
