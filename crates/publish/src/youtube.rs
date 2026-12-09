@@ -306,8 +306,15 @@ mod tests {
         (format!("http://127.0.0.1:{port}"), seen)
     }
 
+    /// A film file of its own, so tests running together never rewrite each other's.
     fn film() -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("sanggar-yt-{}.mp4", std::process::id()));
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "sanggar-yt-{}-{}.mp4",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
         std::fs::write(&path, vec![7u8; 5000]).expect("write");
         path
     }

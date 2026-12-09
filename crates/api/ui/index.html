@@ -2849,8 +2849,8 @@ const publish = {
       for (const [text, label, url] of [
         ["Make a project (any name).", "Create project", "https://console.cloud.google.com/projectcreate"],
         ["Turn on the YouTube Data API v3 in that project.", "Open the API page", "https://console.cloud.google.com/apis/library/youtube.googleapis.com"],
-        ["Set up the consent screen: choose External, fill the name and your email, then add your own Google account under Audience as a test user.", "Open consent screen", "https://console.cloud.google.com/auth/overview"],
-        ["Create a client: choose Desktop app as the type, then press Download JSON.", "Create client", "https://console.cloud.google.com/auth/clients/create"],
+        ["Set up the consent screen (Google calls it Google Auth Platform): press Get started, give any app name and your email, choose External. Then open Audience in its left menu and add your own Google account under Test users.", "Open consent screen", "https://console.cloud.google.com/auth/overview"],
+        ["Create a client: choose Desktop app, keep the name, leave the AI-agent box unticked and press Create. There is no redirect address to fill in: Sanggar handles that itself. Then press Download JSON.", "Create client", "https://console.cloud.google.com/auth/clients/create"],
       ]) {
         const li = element("li");
         li.append(element("span", text), link(label, url));
