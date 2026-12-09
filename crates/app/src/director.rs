@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::entities::{
-    DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, resolve, wanted,
+    DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, detect, resolve,
+    wanted,
 };
 
 /// How to write and picture a short video, built in.
@@ -437,6 +438,15 @@ pub fn read_open(answer: &str, policy: &Policy) -> Result<Draft, String> {
                 });
             }
         }
+        // What the line itself mentions is shown too, even when the agent left it out.
+        for asset in detect(&line) {
+            if things.len() < DRAWN_NOW && things.iter().all(|p| p.thing != asset) {
+                things.push(Prop {
+                    thing: asset.to_owned(),
+                    action: "appear".to_owned(),
+                });
+            }
+        }
         if things.is_empty() {
             things.push(Prop {
                 thing: "question".to_owned(),
@@ -541,7 +551,11 @@ mod tests {
             "the lead first, the camel is not an asset"
         );
         assert_eq!(things(1), ["ship"], "no person stands for a prophet");
-        assert_eq!(things(2), ["question"]);
+        assert_eq!(
+            things(2),
+            ["water_drop", "arrow_up"],
+            "the line says water rises"
+        );
         // A word is written over a scene whose subject cannot be drawn.
         assert_eq!(draft.signs[0], "unta");
         assert_eq!(draft.signs[1], "Nabi Nuh");

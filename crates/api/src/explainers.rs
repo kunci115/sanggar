@@ -2,6 +2,7 @@
 
 use sanggar_app::ads::Error;
 use sanggar_app::director::{ACTIONS, PLACES, THINGS};
+use sanggar_app::entities::detect;
 use sanggar_app::explainers::Explainer;
 use sanggar_app::studio::Studio;
 use serde_json::{Value, json};
@@ -20,6 +21,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("GET", ["vocabulary"]) => Ok(vocabulary()),
         ("POST", ["direct"]) => direct(studio, body),
         ("POST", ["next"]) => next(studio, body),
+        ("POST", ["scene"]) => scene(body),
         (_, [id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, id, rest, query, body),
             Err(_) => Err(Error::Missing),
@@ -148,8 +150,24 @@ fn next(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
         .and_then(Value::as_u64)
         .and_then(|n| usize::try_from(n).ok())
         .unwrap_or(1);
-    let draft = studio.explainers().next_lines(&lines, count)?;
+    let topic = asked.get("topic").and_then(Value::as_str).unwrap_or("");
+    let draft = studio.explainers().next_lines(&lines, count, topic)?;
     Ok(reply(200, &json!(draft)))
+}
+
+/// What a line of words shows: every thing it mentions that the 3D program has, at most three.
+/// No agent is asked, so this is quick enough to run as the person types.
+///
+/// # Complexity
+/// O(w a) for w words in the line and a aliases.
+fn scene(body: &[u8]) -> Result<Outgoing, Error> {
+    let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let line = asked
+        .get("line")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Invalid("`line` must be a string".to_owned()))?;
+    let things: Vec<&str> = detect(line).into_iter().take(3).collect();
+    Ok(reply(200, &json!({ "things": things })))
 }
 
 /// A project, how its film stands and what this machine can do.
@@ -313,6 +331,16 @@ mod tests {
             bench.call("POST", "/direct", &json!({ "topic": "x" })).0,
             400
         );
+        let (status, shown) = bench.call(
+            "POST",
+            "/scene",
+            &json!({ "line": "Nuh membangun kapal, lalu hujan." }),
+        );
+        assert_eq!(
+            (status, shown["things"].clone()),
+            (200, json!(["ship", "rain"]))
+        );
+        assert_eq!(bench.call("POST", "/scene", &json!({})).0, 400);
         assert_eq!(bench.call("POST", "/next", &json!({})).0, 400);
         assert_eq!(bench.call("POST", "/next", &json!({ "lines": [] })).0, 400);
         assert_eq!(

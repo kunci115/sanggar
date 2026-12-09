@@ -2474,7 +2474,7 @@ const explain = {
       document.querySelectorAll(`[data-${key}]`).forEach((node) =>
         node.setAttribute("aria-pressed", String(node.dataset[key] === d[key])));
     }
-    const field = (label, value, max, write) => {
+    const field = (label, value, max, write, after) => {
       const row = element("p", undefined, "field");
       const name = element("label", label);
       const input = element("input");
@@ -2483,6 +2483,7 @@ const explain = {
       input.dir = "auto";
       input.setAttribute("aria-label", label);
       input.oninput = () => { write(input.value); footer(); };
+      if (after) input.onchange = () => after();
       row.append(name, input);
       return row;
     };
@@ -2525,7 +2526,7 @@ const explain = {
       return row;
     };
     $("explainLines").replaceChildren(...d.lines.flatMap((line, n) => {
-      const words = field(`${n + 1}. ${shape.lines[n] || "What is said"}`, line, 120, (value) => (d.lines[n] = value));
+      const words = field(`${n + 1}. ${shape.lines[n] || "What is said"}`, line, 120, (value) => (d.lines[n] = value), d.template === "stage" ? () => this.follow(n) : null);
       if (d.template !== "stage") return [words];
       return d.labels[n] === "compose" ? [words, beat(n), this.parts(n)] : [words, beat(n)];
     }));
@@ -2582,6 +2583,27 @@ const explain = {
       }
     }
     return row;
+  },
+
+  // When a line is changed, its picture follows the words: every thing the line mentions.
+  async follow(n) {
+    const d = this.data;
+    const line = (d.lines[n] || "").trim();
+    if (!line) return;
+    try {
+      const { things } = await api("POST", "/api/explainers/scene", { line });
+      if (!things.length || (d.lines[n] || "").trim() !== line) return;
+      d.shots ||= [];
+      while (d.shots.length <= n) d.shots.push({ place: "park", things: [] });
+      const old = d.shots[n];
+      d.labels[n] = "compose";
+      d.shots[n] = { place: old.place || "park", things: things.map((thing) => ({ thing, action: old.things?.find((p) => p.thing === thing)?.action || "appear" })) };
+      $("nextState").textContent = `Line ${n + 1}: the picture follows the words (${things.join(", ")}). Change it below if it is wrong.`;
+      this.form();
+      footer();
+    } catch (error) {
+      tell(error);
+    }
   },
 
   // The agent drafts the lines, signs and scenes; the person changes what they like.
@@ -2768,7 +2790,7 @@ $("addAgentLine").onclick = async () => {
   $("addAgentLine").disabled = true;
   $("nextState").textContent = "The agent is reading what you have. About half a minute.";
   try {
-    const more = await api("POST", "/api/explainers/next", { lines: d.lines, count: 1 });
+    const more = await api("POST", "/api/explainers/next", { lines: d.lines, count: 1, topic: $("agentTopic").value.trim() });
     if (d.template === "stage") {
       d.signs ||= [];
       while (d.signs.length < d.lines.length) d.signs.push("");

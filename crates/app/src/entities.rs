@@ -295,6 +295,30 @@ fn matching(entity: &Entity) -> Option<&'static str> {
     })
 }
 
+/// The assets a line of text mentions, in the order they are mentioned, each once. Endings
+/// such as Indonesian `-nya`, `-lah` and `-kah` are ignored.
+///
+/// # Complexity
+/// O(w a) for w words in the text and the alias list of a assets.
+pub fn detect(text: &str) -> Vec<&'static str> {
+    let mut found: Vec<&'static str> = Vec::new();
+    for word in tokens(text) {
+        let bare = ["nya", "lah", "kah"]
+            .iter()
+            .find_map(|end| word.strip_suffix(end).filter(|w| w.len() > 2))
+            .unwrap_or(&word);
+        let hit = ALIASES
+            .iter()
+            .find(|(_, names)| names.split_whitespace().any(|n| n == word || n == bare));
+        if let Some((id, _)) = hit
+            && !found.contains(id)
+        {
+            found.push(id);
+        }
+    }
+    found
+}
+
 /// Where `entity` ends up.
 ///
 /// # Complexity
@@ -492,6 +516,25 @@ mod tests {
                 .map(|e| e.name.chars().count()),
             Some(NAME)
         );
+    }
+
+    #[test]
+    fn a_line_of_text_shows_everything_it_mentions_in_order() {
+        assert_eq!(
+            detect("Nuh membangun kapal raksasa, lalu hujan deras di atas pohon."),
+            ["ship", "rain", "tree"]
+        );
+        assert_eq!(
+            detect("Kapalnya besar. Kapal itu kuat!"),
+            ["ship"],
+            "once, with -nya cut"
+        );
+        assert_eq!(
+            detect("Uang habis, gaji tipis, tabungan kosong"),
+            ["money", "piggy_bank"]
+        );
+        assert!(detect("Sesuatu yang tidak ada").is_empty());
+        assert!(detect("").is_empty());
     }
 
     #[test]

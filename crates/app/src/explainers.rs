@@ -197,11 +197,11 @@ impl Explainers {
     ///
     /// # Complexity
     /// O(l + s + n) for l lines so far; the model dominates.
-    pub fn next_lines(&self, lines: &[String], count: usize) -> Result<Draft, Error> {
+    pub fn next_lines(&self, lines: &[String], count: usize, topic: &str) -> Result<Draft, Error> {
         if !(1..=3).contains(&count) {
             return Err(Error::Invalid("ask for 1 to 3 lines".to_owned()));
         }
-        let brief = continuation(lines, count)
+        let brief = continuation(lines, count, topic)
             .ok_or_else(|| Error::Invalid("write at least one line first".to_owned()))?;
         Ok(self.write_for(&brief)?.first(count))
     }
@@ -794,7 +794,7 @@ const SO_FAR: usize = 20;
 ///
 /// # Complexity
 /// O(l) for l lines.
-fn continuation(lines: &[String], count: usize) -> Option<String> {
+fn continuation(lines: &[String], count: usize, topic: &str) -> Option<String> {
     let said: Vec<&str> = lines
         .iter()
         .map(|l| l.trim())
@@ -816,8 +816,17 @@ fn continuation(lines: &[String], count: usize) -> Option<String> {
     if shown.is_empty() {
         return None;
     }
+    let about: String = topic.split_whitespace().collect::<Vec<_>>().join(" ");
+    let about = if about.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "The video is about: {}\n",
+            about.chars().take(300).collect::<String>()
+        )
+    };
     Some(format!(
-        "Continue this short video. Here are its lines so far, in order:\n{}\n\nWrite the {count} \
+        "Continue this short video. {about}Here are its lines so far, in order:\n{}\n\nWrite the {count} \
          next scene(s) that follow straight on from the last line, in the same language, tone and \
          story. Do not repeat or summarise what is already said. Write only new scenes.",
         shown.join("\n")
@@ -842,16 +851,21 @@ mod tests {
             .iter()
             .map(|s| (*s).to_owned())
             .collect();
-        let told = continuation(&lines, 2).unwrap();
+        let told = continuation(&lines, 2, "  Nabi   Nuh ").unwrap();
         assert!(
             told.contains("1. Satu.\n2. Dua.\n3. xxx"),
             "blank lines skipped, in order"
         );
         assert!(told.contains("Write the 2 next"));
+        assert!(
+            told.contains("The video is about: Nabi Nuh\n"),
+            "the topic is kept, tidied"
+        );
+        assert!(!continuation(&lines, 1, "").unwrap().contains("is about"));
         assert!(!told.contains(&"x".repeat(121)), "a long line is cut");
-        assert!(continuation(&["  ".to_owned()], 1).is_none());
+        assert!(continuation(&["  ".to_owned()], 1, "").is_none());
         let many: Vec<String> = (1..=30).map(|n| format!("line {n}.")).collect();
-        let told = continuation(&many, 1).unwrap();
+        let told = continuation(&many, 1, "").unwrap();
         assert!(told.contains("11. line 11.") && !told.contains("10. line 10."));
         assert!(
             told.chars().count() < 3000,
@@ -865,15 +879,15 @@ mod tests {
         let explainers = Explainers::new(&root, Arc::new(Fake::default()), (72, 128));
         let said = ["Halo.".to_owned()];
         assert!(matches!(
-            explainers.next_lines(&said, 0),
+            explainers.next_lines(&said, 0, ""),
             Err(Error::Invalid(_))
         ));
         assert!(matches!(
-            explainers.next_lines(&said, 4),
+            explainers.next_lines(&said, 4, ""),
             Err(Error::Invalid(_))
         ));
         assert!(matches!(
-            explainers.next_lines(&[], 1),
+            explainers.next_lines(&[], 1, ""),
             Err(Error::Invalid(_))
         ));
     }
