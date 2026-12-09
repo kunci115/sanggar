@@ -17,11 +17,13 @@ use crate::tools::{OLLAMA, SystemTools, writer_model};
 /// The version of the voice library the helpers were written against.
 const SPEECH_PACKAGE: &str = "mlx-audio==0.6.10";
 
-/// What the shape program runs on, pinned to the versions it was tried with.
+/// What the shape program runs on, within the versions it was tried with. Only ready-made
+/// packages are taken: compiling one (as happens on a Python too new for an old pin) fails
+/// slowly and obscurely.
 const SHAPE_PACKAGES: [&str; 9] = [
     "torch==2.15.0",
-    "numpy==2.2.6",
-    "transformers==4.46.3",
+    "numpy>=2.2,<2.5",
+    "transformers>=4.50,<4.58",
     "huggingface-hub<1",
     "omegaconf==2.4.0",
     "einops==0.8.2",
@@ -462,7 +464,7 @@ impl Host for Machine {
         )?;
         step(
             Command::new(folder.join("bin/python"))
-                .args(["-m", "pip", "install"])
+                .args(["-m", "pip", "install", "--only-binary=:all:"])
                 .args(SHAPE_PACKAGES),
             &log,
             going,
@@ -625,6 +627,17 @@ mod tests {
         std::fs::write(home.join("runtime/shape/.ready"), "").unwrap();
         assert!(machine.shape_ready());
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_shape_program_takes_only_ready_made_packages() {
+        let text = include_str!("machine.rs");
+        assert!(text.contains("\"--only-binary=:all:\""));
+        assert!(SHAPE_PACKAGES.iter().any(|p| p.starts_with("torch==")));
+        assert!(
+            SHAPE_PACKAGES.iter().all(|p| p.contains(['=', '<', '>'])),
+            "every one is bounded"
+        );
     }
 
     #[test]

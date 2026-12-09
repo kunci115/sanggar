@@ -16,7 +16,7 @@ const WRITER_SIZE: u64 = 8_000_000_000;
 /// About what the voice program takes on disk.
 const SPEECH_SIZE: u64 = 700_000_000;
 /// About what the shape program takes on disk.
-const SHAPE_SIZE: u64 = 800_000_000;
+const SHAPE_SIZE: u64 = 1_100_000_000;
 /// Disk left free beyond what is fetched.
 const SPARE: u64 = 2_000_000_000;
 
