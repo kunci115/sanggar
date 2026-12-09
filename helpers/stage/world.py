@@ -668,9 +668,9 @@ def drawn_length(size_cm):
 def meshed(file, size_cm=0):
     """A mesh made from a picture (a PLY kept by the studio), stood upright on the ground and
     scaled to a common size. Anything unreadable gives None and the thing is drawn another way."""
+    path = os.path.join(os.environ.get("SANGGAR_ASSETS", ""), file or "")
     if not re.fullmatch(r"c_[a-z0-9_]{1,21}\.ply", file or ""):
         return None
-    path = os.path.join(os.environ.get("SANGGAR_ASSETS", ""), file)
     if not os.path.isfile(path):
         return None
     try:

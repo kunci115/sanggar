@@ -248,12 +248,16 @@ impl SystemTools {
     /// # Complexity
     /// O(1).
     pub fn stage_command(&self) -> Option<Command> {
+        // Where the shaped things are kept, for a wrapper script as much as for Blender itself.
+        let assets = self.home.join("assets");
         if let Some(wrapper) = &self.stage {
-            return Some(Command::new(wrapper));
+            let mut command = Command::new(wrapper);
+            command.env("SANGGAR_ASSETS", assets);
+            return Some(command);
         }
         let mut command = Command::new(self.blender()?);
         command
-            .env("SANGGAR_ASSETS", self.home.join("assets"))
+            .env("SANGGAR_ASSETS", assets)
             .args(["-b", "--factory-startup", "--python-exit-code", "1", "-P"])
             .arg(self.home.join("helpers/stage/stage.py"))
             .arg("--");
@@ -637,6 +641,24 @@ mod tests {
         std::fs::write(home.join("runtime/shape/.ready"), "").unwrap();
         assert!(machine.shape_ready());
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_3d_program_is_told_where_shaped_things_are_kept_wrapper_or_not() {
+        let home = PathBuf::from("/studio");
+        let seen = |tools: &SystemTools| {
+            let command = tools.stage_command().unwrap();
+            command
+                .get_envs()
+                .find(|(key, _)| *key == "SANGGAR_ASSETS")
+                .and_then(|(_, value)| value.map(PathBuf::from))
+        };
+        let wrapped = SystemTools {
+            home: home.clone(),
+            stage: Some(PathBuf::from("/bin/sanggar-stage")),
+            ..SystemTools::default()
+        };
+        assert_eq!(seen(&wrapped), Some(home.join("assets")));
     }
 
     #[test]
