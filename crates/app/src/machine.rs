@@ -233,6 +233,7 @@ impl Host for Machine {
                 None => Some(PathBuf::new()),
             },
             "ffmpeg" => self.tools.ffmpeg_path(),
+            "cutter" => self.tools.vision.clone(),
             "blender" => self.tools.blender().or_else(|| self.tools.stage.clone()),
             "python" => python().or_else(|| self.tools.voice.clone()),
             _ => None,

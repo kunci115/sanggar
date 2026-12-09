@@ -981,4 +981,17 @@ mod tests {
             assert!(page.contains(wanted), "{wanted}");
         }
     }
+
+    #[test]
+    fn what_is_missing_is_said_on_every_screen_that_needs_it() {
+        let page = include_str!("../ui/index.html");
+        for wanted in [
+            "id=\"needs\"",
+            "Not installed yet:",
+            "Needs setup:",
+            "\"cutter\"",
+        ] {
+            assert!(page.contains(wanted), "{wanted}");
+        }
+    }
 }

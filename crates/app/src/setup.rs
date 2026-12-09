@@ -138,7 +138,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The names, uses and importance of the parts, in the order they are shown.
-const PARTS: [(&str, &str, &str, bool); 10] = [
+const PARTS: [(&str, &str, &str, bool); 11] = [
     (
         "engine",
         "Picture engine (sd-server)",
@@ -162,6 +162,7 @@ const PARTS: [(&str, &str, &str, bool); 10] = [
         "captions that follow the voice",
         false,
     ),
+    ("cutter", "Photo cutter", "product ads", false),
     ("blender", "Blender", "3D explainers", false),
     (
         "writer",
@@ -274,6 +275,9 @@ impl Setup {
                     }
                     "ffmpeg" => "Run: brew install ffmpeg",
                     "python" => "Run: brew install python",
+                    "cutter" => {
+                        "Run scripts/vision.sh in the Sanggar source folder (needs: xcode-select --install), then restart Sanggar."
+                    }
                     "blender" => "Install Blender in Applications from https://www.blender.org",
                     _ => "",
                 },
@@ -521,6 +525,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sanggar-setup-{}", std::process::id()));
         let setup = Setup::new(voice(&dir, 7), Box::new(Fake::default()), Arc::default());
         assert!(part(&setup, "engine").ready);
+        assert!(part(&setup, "cutter").ready);
         let blender = part(&setup, "blender");
         assert!(!blender.ready && !blender.installable);
         assert!(blender.how.contains("blender.org"));

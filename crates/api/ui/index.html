@@ -139,6 +139,9 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 .parts{display:flex;gap:8px;flex-wrap:wrap;margin:-10px 0 20px;padding-left:12px;border-left:3px solid var(--line)}
 .parts select{flex:1 1 130px;font-size:13px}
 #openSetup{margin-left:auto}
+#openSetup b{display:inline-block;min-width:20px;margin-left:6px;padding:0 6px;border-radius:10px;background:var(--accent);color:#fff;font-size:12px;line-height:20px;text-decoration:none}
+.tool .lacks{display:block;margin-top:6px;font-size:13px;color:var(--accent)}
+#needs{margin-bottom:16px}
 #openSetup+#close{margin-left:0}
 #activity{margin:0;padding:8px 32px;background:var(--soft);border-bottom:1px solid var(--line);font-size:14px}
 #activity:empty{display:none}
@@ -167,6 +170,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 
 <main>
 <p id="problem" role="alert"></p>
+<div class="note" id="needs" role="status" hidden></div>
 
 <section data-screen="home">
   <h1>What do you want to make?</h1>
@@ -889,15 +893,50 @@ const stepOf = (name) => Number(name.slice(flowOf(name).length)) || 0;
 const gigabytes = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`);
 let parts = [], partsTimer, partsDrawn = "";
 
-async function loadParts() {
-  ({ parts } = await api("GET", "/api/setup"));
+// What each tool cannot work without, and what only makes it better.
+const VOICE_PARTS = ["python", "speech", "voice", "timing"];
+const NEEDS = {
+  ad: [["engine", "pictures", "ffmpeg", "cutter"], ["video", ...VOICE_PARTS]],
+  anime: [["engine", "pictures"], ["video"]],
+  story: [["engine", "pictures", "video", "ffmpeg"], VOICE_PARTS],
+  explain: [["ffmpeg"], [...VOICE_PARTS, "blender", "writer"]],
+  studio: [["engine", "pictures"], ["video"]],
+};
+
+const named = (list) => list.map((p) => (p.size ? `${p.name} (${gigabytes(p.size)})` : p.name)).join(", ");
+
+// Says what is not installed wherever the person is, not only on the Setup page.
+function tellMissing() {
   const missing = parts.filter((p) => !p.ready);
+  const lacking = (ids) => missing.filter((p) => ids.includes(p.id));
+  $("openSetup").replaceChildren("Setup");
+  if (missing.length) $("openSetup").append(element("b", String(missing.length)));
+  $("openSetup").setAttribute("aria-label", missing.length ? `Setup, ${missing.length} not installed` : "Setup");
   $("setupHint").hidden = !missing.length;
   if (missing.length) {
-    const open = button("Open Setup", "link", () => openSetup());
-    $("setupHint").replaceChildren(`Not ready yet: ${[...new Set(missing.map((p) => p.for_what))].join(", ")}. `, open);
+    $("setupHint").replaceChildren(`Not installed yet: ${named(missing)}. `, button("Open Setup", "link", openSetup));
   }
-  return missing;
+  for (const card of document.querySelectorAll(".tool[data-open]")) {
+    const [must] = NEEDS[card.dataset.open] || [[]];
+    card.querySelector(".lacks")?.remove();
+    const gone = lacking(must);
+    if (gone.length) card.querySelector(".txt").append(element("span", `Needs setup: ${gone.map((p) => p.name).join(", ")}`, "lacks"));
+  }
+  const here = flowOf(screen);
+  const [must, may] = NEEDS[here] || [[], []];
+  const gone = lacking(must), weaker = lacking(may);
+  $("needs").hidden = !gone.length && !weaker.length;
+  if ($("needs").hidden) return;
+  const lines = [];
+  if (gone.length) lines.push(element("div", `This will not work yet. Missing: ${named(gone)}.`));
+  if (weaker.length) lines.push(element("div", `Not available without: ${weaker.map((p) => `${p.name} (${p.for_what})`).join(", ")}.`));
+  $("needs").replaceChildren(...lines, button("Open Setup", "link", openSetup));
+}
+
+async function loadParts() {
+  ({ parts } = await api("GET", "/api/setup"));
+  tellMissing();
+  return parts.filter((p) => !p.ready);
 }
 
 function drawParts() {
@@ -976,6 +1015,9 @@ function show(name, stay) {
     }));
   }
   footer();
+  tellMissing();
+  // Something may have been installed since we last looked.
+  if (name !== "setup") loadParts().catch(() => {});
   // Where we are survives a reload.
   sessionStorage.setItem("where", JSON.stringify({ screen: name, adId, storyId: story.id, explainId: explain.id, anime: anime.saved() }));
   if (!stay) scrollTo(0, 0);
