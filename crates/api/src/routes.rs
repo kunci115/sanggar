@@ -1046,4 +1046,22 @@ mod tests {
         assert_eq!(server.call("GET", "/api/publish/nothing", "").0, 404);
         assert_eq!(server.call("GET", "/api/publish/research?q=", "").0, 400);
     }
+
+    #[test]
+    fn the_page_offers_publishing_and_never_posts_unasked() {
+        let server = Server::new("publish-page");
+        let page = server.send(&get("/", "127.0.0.1:7000", ""));
+        let html = String::from_utf8_lossy(&page.body).into_owned();
+        for marker in [
+            "data-screen=\"publish\"",
+            "id=\"openPublish\"",
+            "Sign in with Google",
+            "Needs your approval",
+        ] {
+            assert!(html.contains(marker), "{marker}");
+        }
+        // Nothing is queued by merely opening the studio.
+        let (_, shown) = server.call("GET", "/api/publish", "");
+        assert_eq!(shown["posts"], json!([]));
+    }
 }

@@ -240,7 +240,7 @@ fn write(studio: &Studio, id: u32, body: &[u8]) -> Result<Outgoing, Error> {
         .publisher()
         .brief(id, part, &research::facts(&references))
         .map_err(mapped)?;
-    let draft = studio.explainers().direct(&brief)?;
+    let draft = studio.explainers().continue_story(&brief)?;
     Ok(reply(
         200,
         &json!({ "draft": draft, "references": references, "brief": brief }),
@@ -344,5 +344,5 @@ fn write_part(
         .publisher()
         .brief(id, part, &research::facts(&references))
         .map_err(mapped)?;
-    studio.explainers().direct(&brief)
+    studio.explainers().continue_story(&brief)
 }

@@ -143,6 +143,16 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 .tool .lacks{display:block;margin-top:6px;font-size:13px;color:var(--accent)}
 #needs{margin-bottom:16px}
 #openSetup+#close{margin-left:0}
+.part a{color:var(--accent);font-weight:600}
+#openPublish{margin-left:auto}
+#openPublish+#openSetup{margin-left:0}
+.pubgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:12px}
+.pubgrid label{display:block;font-weight:600;font-size:13px;margin-bottom:4px}
+.pubgrid input,.pubgrid select,.pubgrid textarea{width:100%}
+.badge{display:inline-block;padding:1px 8px;border-radius:10px;background:var(--soft);font-size:12px;font-weight:600}
+.badge.bad{background:#b91c1c22;color:#b91c1c}
+.badge.good{background:#1f7a4d22;color:var(--ok)}
+#screenPublish h3{margin:32px 0 8px;font-size:20px}
 #activity{margin:0;padding:8px 32px;background:var(--soft);border-bottom:1px solid var(--line);font-size:14px}
 #activity:empty{display:none}
 #activity.busy::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:8px;animation:pulse 1.2s ease-in-out infinite}
@@ -163,6 +173,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 <header>
   <button type="button" class="logo" id="home"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c2410c"/><path d="M22 10.5c-2-2.4-9-3-11 .4-2.2 3.800 2.600 5 5.400 5.600 3.400.800 6 2.200 4.200 5.200-2 3.200-8.400 2.800-10.800.2" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="24.500" cy="22.500" r="2.200" fill="#ffd9a8"/></svg>Sanggar</button>
   <nav id="steps" aria-label="Steps" hidden></nav>
+  <button type="button" class="link" id="openPublish">Publish</button>
   <button type="button" class="link" id="openSetup">Setup</button>
   <button type="button" class="link" id="close" hidden>Save &amp; close</button>
 </header>
@@ -209,6 +220,47 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <p class="lead">Everything runs on this Mac. Nothing is downloaded until you press a button, and a download that breaks off continues where it stopped.</p>
   <div id="partList"></div>
   <p><button type="button" class="btn" id="checkAgain">Check again</button></p>
+</section>
+
+<section data-screen="publish" id="screenPublish" hidden>
+  <h2>Post to YouTube Shorts</h2>
+  <p class="lead">Films leave this Mac only for your own channel, only at the time you set, and only after you have approved them. Nothing is posted by itself.</p>
+  <div id="pubAccount"></div>
+
+  <h3>Schedule a finished film</h3>
+  <p class="meta">Pick an explainer you have made. It goes up as a private video and turns public at the time chosen.</p>
+  <div class="pubgrid">
+    <div><label for="pubFilm">Film</label><select id="pubFilm"></select></div>
+    <div><label for="pubTitle">Title <span class="meta" id="pubTitleLeft"></span></label><input id="pubTitle" maxlength="100"></div>
+    <div><label for="pubWhen">Public at</label><input id="pubWhen" type="datetime-local"></div>
+  </div>
+  <div class="pubgrid"><div><label for="pubDesc">Description (#Shorts is added)</label><textarea id="pubDesc" rows="2" maxlength="1500"></textarea></div></div>
+  <p><button type="button" class="btn primary" id="pubAdd">Add to schedule</button> <span class="meta" id="pubAddSay"></span></p>
+
+  <h3>A story in parts</h3>
+  <p class="meta">The agent writes one part at a time and is told what happened before, so the parts follow each other. Each film waits here for you to watch and approve it.</p>
+  <div class="pubgrid">
+    <div><label for="serTitle">Series name</label><input id="serTitle" maxlength="100"></div>
+    <div><label for="serEvery">Hours between parts</label><input id="serEvery" type="number" min="1" value="24"></div>
+    <div><label for="serFirst">First part public at</label><input id="serFirst" type="datetime-local"></div>
+  </div>
+  <div class="pubgrid">
+    <div><label for="serPremise">Who and where, and what it is about</label><textarea id="serPremise" rows="3" maxlength="800"></textarea></div>
+    <div><label for="serParts">Titles of the parts, one per line (up to 12)</label><textarea id="serParts" rows="3"></textarea></div>
+  </div>
+  <p><button type="button" class="btn" id="serAdd">Create series</button> <span class="meta" id="serSay"></span></p>
+
+  <div class="pubgrid">
+    <div><label for="refQuery">Look up facts first (optional)</label><input id="refQuery" maxlength="200" placeholder="for example: gold mining"></div>
+    <div><label for="refLang">Wikipedia language</label><select id="refLang"><option value="en">English</option><option value="id">Indonesian</option></select></div>
+  </div>
+  <p class="meta">Only these words are sent to Wikipedia, and only when you press the button or write a part. The facts and their sources are given to the agent, which still can be wrong: watch every film.</p>
+  <p><button type="button" class="btn" id="refGo">Look up</button></p>
+  <div id="refList"></div>
+  <div id="serList"></div>
+
+  <h3>Queue</h3>
+  <div id="pubQueue"></div>
 </section>
 
 <section data-screen="ad1" hidden>
@@ -1004,6 +1056,7 @@ function show(name, stay) {
   $("steps").hidden = !flow;
   $("close").hidden = name === "home";
   $("openSetup").hidden = name === "setup" || !!flow;
+  $("openPublish").hidden = name === "publish" || !!flow;
   $("close").textContent = flow ? "Save & close" : "Back to start";
   if (flow) {
     $("steps").replaceChildren(...flow.map((label, index) => {
@@ -1036,6 +1089,7 @@ async function go(name) {
   try {
     if (name === "home") await home();
     else if (name === "studio") show(name);
+    else if (name === "publish") await publish.open();
     else if (name.startsWith("anime")) await anime.go(name);
     else if (name.startsWith("story")) await story.go(stepOf(name));
     else if (name.startsWith("explain")) await explain.go(stepOf(name));
@@ -1056,7 +1110,7 @@ function footer() {
     next.disabled = !!why;
     say(why || "");
   };
-  bar.hidden = ["home", "setup", "studio", "ad4", "anime1", "anime3", "story4", "explain2"].includes(screen);
+  bar.hidden = ["home", "setup", "publish", "studio", "ad4", "anime1", "anime3", "story4", "explain2"].includes(screen);
   if (bar.hidden) return;
   $("back").onclick = () => go(stepOf(screen) > 1 ? flowOf(screen) + (stepOf(screen) - 1) : "home");
   if (screen === "ad1") {
@@ -2647,6 +2701,7 @@ const explain = {
 explain.reset();
 
 $("openSetup").onclick = openSetup;
+$("openPublish").onclick = () => go("publish");
 $("checkAgain").onclick = () => {
   partsDrawn = "";
   watchParts();
@@ -2694,6 +2749,226 @@ $("explainMusic").onchange = () => explain.choose({ music: $("explainMusic").che
 $("explainHd").onchange = () => explain.choose({ hd: $("explainHd").checked });
 $("explainMake").onclick = () => explain.make();
 
+
+// ---------- publishing ----------
+
+const publish = {
+  info: null,
+  timer: 0,
+  films: [],
+  drawn: "",
+  local(seconds) {
+    return seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+  },
+  // A datetime-local value as seconds since 1970; 0 when empty or not a date.
+  seconds(id) {
+    const ms = Date.parse($(id).value);
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+  },
+  inAnHour() {
+    const d = new Date(Date.now() + 3600e3 - new Date().getTimezoneOffset() * 60e3);
+    d.setMinutes(0, 0, 0);
+    return d.toISOString().slice(0, 16);
+  },
+  async open() {
+    show("publish");
+    if (!$("pubWhen").value) $("pubWhen").value = $("serFirst").value = this.inAnHour();
+    try {
+      const list = await api("GET", "/api/explainers");
+      this.films = list.explainers.filter((e) => e.video);
+      $("pubFilm").replaceChildren(...this.films.map((e) => Object.assign(element("option", e.name), { value: e.id })),
+        ...(this.films.length ? [] : [element("option", "No finished explainer yet")]));
+      if (!$("pubTitle").value && this.films.length) $("pubTitle").value = this.films[0].name.slice(0, 100);
+    } catch (error) {
+      tell(error);
+    }
+    await this.watch();
+  },
+  async watch() {
+    clearTimeout(this.timer);
+    try {
+      this.info = await api("GET", "/api/publish");
+      this.draw();
+    } catch (error) {
+      tell(error);
+    }
+    if (screen === "publish") this.timer = setTimeout(() => this.watch(), 3000);
+  },
+  async act(method, path, body) {
+    try {
+      this.info = await api(method, path, body);
+      this.drawn = "";
+      this.draw();
+    } catch (error) {
+      tell(error);
+    }
+  },
+  account() {
+    const i = this.info;
+    const box = $("pubAccount");
+    const mark = JSON.stringify([i.client, i.connected, i.problem]);
+    if (box.dataset.mark === mark) return;
+    box.dataset.mark = mark;
+    if (i.connected) {
+      box.replaceChildren(element("p", "", "note"));
+      box.firstChild.append(element("span", "Connected", "badge good"), " to your YouTube account. ",
+        button("Disconnect", "link", () => this.act("DELETE", "/api/publish/connect")));
+    } else if (i.client) {
+      const note = element("div", undefined, "note");
+      note.append(element("p", "Your Google client is saved. Sign in once to let Sanggar upload to your channel; it can do nothing else."));
+      if (i.problem) note.append(element("p", i.problem, "meta"));
+      note.append(button("Sign in with Google", "btn primary", async () => {
+        try {
+          const { url } = await api("POST", "/api/publish/connect");
+          window.open(url, "_blank", "noopener");
+        } catch (error) {
+          tell(error);
+        }
+      }), " ", button("Change client", "link", () => { box.dataset.mark = ""; this.info.client = false; this.account(); }));
+      box.replaceChildren(note);
+    } else {
+      const note = element("div", undefined, "note");
+      note.append(element("p", "Set up once, in your own Google account (about 10 minutes):"));
+      const steps = element("ol");
+      for (const text of [
+        "In Google Cloud Console, create a project and turn on YouTube Data API v3.",
+        "Set up the OAuth consent screen (External) and add your own Google account as a test user.",
+        "Create an OAuth client ID of type Desktop app, then paste its id and secret here.",
+      ]) steps.append(element("li", text));
+      note.append(steps, element("p", "They stay in a private file on this Mac. While Google counts the app as a test, it may ask you to sign in again after about a week. A video can also be kept private by YouTube if the project has not passed Google's audit: the queue shows it if that happens.", "meta"));
+      const grid = element("div", undefined, "pubgrid");
+      const id = element("input");
+      const secret = element("input");
+      id.placeholder = "Client ID";
+      secret.placeholder = "Client secret";
+      secret.type = "password";
+      secret.autocomplete = "off";
+      grid.append(id, secret);
+      note.append(grid, button("Save", "btn", () => this.act("PUT", "/api/publish/client", { client_id: id.value, client_secret: secret.value })));
+      box.replaceChildren(note);
+    }
+  },
+  watchLink(film) {
+    const found = /^explainers\/(\d+)\/film\.mp4$/.exec(film);
+    if (!found) return null;
+    const a = element("a", "Watch");
+    a.href = `/api/explainers/${found[1]}/video?${secret()}`;
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
+  },
+  state(post) {
+    if (post.state === "done") return ["On YouTube", "good"];
+    if (post.state === "failed") return ["Failed", "bad"];
+    if (post.state === "sending") return ["Sending", ""];
+    if (!post.approved) return ["Needs your approval", "bad"];
+    return ["Waiting for " + this.local(post.at), ""];
+  },
+  queue() {
+    const posts = [...this.info.posts].sort((a, b) => a.at - b.at);
+    $("pubQueue").replaceChildren(...(posts.length ? posts.map((p) => {
+      const row = element("div", undefined, "part");
+      const about = element("div");
+      const [label, kind] = this.state(p);
+      about.append(element("b", p.title), " ", element("span", label, "badge " + kind));
+      about.append(element("div", `Public ${this.local(p.at)}${p.series ? " · series " + p.series : ""}`, "meta"));
+      if (p.error) about.append(element("div", `Last try: ${p.error}`, "meta"));
+      if (p.video) {
+        const a = element("a", "Open on YouTube");
+        a.href = `https://studio.youtube.com/video/${encodeURIComponent(p.video)}/edit`;
+        a.target = "_blank";
+        a.rel = "noopener";
+        about.append(a);
+      }
+      row.append(about);
+      const link = this.watchLink(p.film);
+      if (link) row.append(link);
+      if (!p.approved) row.append(button("Approve", "btn primary", () => this.act("POST", `/api/publish/posts/${p.id}/approve`)));
+      if (p.state === "failed") row.append(button("Try again", "btn", () => this.act("POST", `/api/publish/posts/${p.id}/retry`)));
+      if (p.state !== "sending") row.append(button(p.state === "done" ? "Forget" : "Remove", "link", () => this.act("DELETE", `/api/publish/posts/${p.id}`)));
+      return row;
+    }) : [element("p", "Nothing queued.", "meta")]));
+  },
+  series() {
+    $("serList").replaceChildren(...this.info.series.map((s) => {
+      const box = element("div", undefined, "note");
+      box.append(element("b", s.title), element("div", `${s.parts.length} parts · every ${Math.round(s.every / 3600)} h from ${this.local(s.first)}`, "meta"));
+      s.parts.forEach((part, n) => {
+        const row = element("div", undefined, "part");
+        const about = element("div");
+        about.append(element("b", `${n + 1}. ${part.title}`));
+        const post = this.info.posts.find((p) => p.id === part.post);
+        const making = part.explainer != null ? this.info.making[String(part.explainer)] : null;
+        if (post) about.append(" ", element("span", this.state(post)[0], "badge " + this.state(post)[1]));
+        else if (making?.state === "working") about.append(element("div", `Making the film… ${making.done} of ${making.total}`, "meta"));
+        else if (making?.state === "failed") about.append(element("div", `The film failed: ${making.error || ""}`, "meta"));
+        else if (part.explainer != null) about.append(element("div", "Making the film…", "meta"));
+        row.append(about);
+        if (!post && !(making?.state === "working")) {
+          row.append(button(part.explainer != null ? "Write again" : "Write and make film", "btn", () => this.make(s.id, n)));
+        }
+        return box.append(row);
+      });
+      box.append(button("Remove series", "link", () => this.act("DELETE", `/api/publish/series/${s.id}`)));
+      return box;
+    }));
+  },
+  async make(id, part) {
+    $("serSay").textContent = "The agent is writing, then the film is drawn. This takes minutes; you can leave this page open.";
+    await this.act("POST", `/api/publish/series/${id}/make`, { part, research: $("refQuery").value.trim(), lang: $("refLang").value });
+    $("serSay").textContent = "";
+  },
+  draw() {
+    this.account();
+    const key = JSON.stringify([this.info.posts, this.info.series, this.info.making]);
+    if (key === this.drawn) return;
+    this.drawn = key;
+    this.queue();
+    this.series();
+  },
+};
+
+$("pubAdd").onclick = async () => {
+  const film = publish.films.find((f) => String(f.id) === $("pubFilm").value);
+  const at = publish.seconds("pubWhen");
+  if (!film || !at) {
+    $("pubAddSay").textContent = "Choose a film and a time.";
+    return;
+  }
+  $("pubAddSay").textContent = "";
+  await publish.act("POST", "/api/publish/posts", { film: `explainers/${film.id}/film.mp4`, title: $("pubTitle").value, description: $("pubDesc").value, at });
+};
+$("pubFilm").onchange = () => {
+  const film = publish.films.find((f) => String(f.id) === $("pubFilm").value);
+  if (film) $("pubTitle").value = film.name.slice(0, 100);
+};
+$("serAdd").onclick = async () => {
+  const parts = $("serParts").value.split("\n").map((t) => t.trim()).filter(Boolean);
+  $("serSay").textContent = "";
+  await publish.act("POST", "/api/publish/series", {
+    title: $("serTitle").value, premise: $("serPremise").value, parts,
+    every_hours: Number($("serEvery").value) || 24, first: publish.seconds("serFirst"),
+  });
+};
+$("refGo").onclick = async () => {
+  try {
+    const { references } = await api("GET", `/api/publish/research?q=${encodeURIComponent($("refQuery").value)}&lang=${$("refLang").value}`);
+    $("refList").replaceChildren(...(references.length ? references.map((r) => {
+      const row = element("div", undefined, "part");
+      const a = element("a", r.title);
+      a.href = r.url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      const about = element("div");
+      about.append(a, element("div", r.extract, "meta"));
+      row.append(about);
+      return row;
+    }) : [element("p", "Nothing found.", "meta")]));
+  } catch (error) {
+    tell(error);
+  }
+};
+
 // ---------- start ----------
 
 const where = JSON.parse(sessionStorage.getItem("where") || "null");
@@ -2711,6 +2986,8 @@ if (where?.anime && where.screen === "anime3") {
   go(where.screen);
 } else if (where?.screen === "studio") {
   go("studio");
+} else if (where?.screen === "publish") {
+  go("publish");
 } else {
   go("home");
 }

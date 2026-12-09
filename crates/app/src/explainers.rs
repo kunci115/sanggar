@@ -167,12 +167,34 @@ impl Explainers {
     /// # Complexity
     /// O(s + n) in the sizes of the skills and the answer; the model dominates.
     pub fn direct(&self, topic: &str) -> Result<Draft, Error> {
-        let topic = topic.trim();
-        if !(3..=500).contains(&topic.chars().count()) {
+        if !(3..=500).contains(&topic.trim().chars().count()) {
             return Err(Error::Invalid(
                 "say what the video is about, in 3 to 500 characters".to_owned(),
             ));
         }
+        self.write_for(topic)
+    }
+
+    /// Has the agent write the next part of a story from a brief that carries what came
+    /// before (see `sanggar_publish::series::brief`). Longer than a topic may be.
+    ///
+    /// # Complexity
+    /// O(s + n) in the sizes of the skills and the answer; the model dominates.
+    pub fn continue_story(&self, brief: &str) -> Result<Draft, Error> {
+        if !(3..=3000).contains(&brief.trim().chars().count()) {
+            return Err(Error::Invalid(
+                "the brief for the agent must be 3 to 3000 characters".to_owned(),
+            ));
+        }
+        self.write_for(brief)
+    }
+
+    /// The agent's draft for `topic`, after the checks of the caller.
+    ///
+    /// # Complexity
+    /// O(s + n) in the sizes of the skills and the answer; the model dominates.
+    fn write_for(&self, topic: &str) -> Result<Draft, Error> {
+        let topic = topic.trim();
         // The model and the 3D program would not fit in memory together.
         if lock(&self.board)
             .values()
@@ -967,6 +989,15 @@ mod tests {
         std::fs::create_dir_all(root.join("skills")).unwrap();
         std::fs::write(root.join("skills/mine.md"), "ALWAYS MENTION CATS").unwrap();
         assert!(matches!(explainers.direct("x"), Err(Error::Invalid(_))));
+        // A topic is short; the brief of a later part is longer and has its own limit.
+        let long = "a long brief ".repeat(100);
+        assert!(matches!(explainers.direct(&long), Err(Error::Invalid(_))));
+        assert!(matches!(
+            explainers.continue_story(&"x".repeat(3001)),
+            Err(Error::Invalid(_))
+        ));
+        let other = Explainers::new(&root.join("other"), Arc::new(Fake::default()), (72, 128));
+        assert!(other.continue_story(&long).is_ok());
         let draft = explainers.direct(" kenapa gaji cepat habis ").unwrap();
         let id = explainers.create("Gaji").unwrap();
         let film = Explainer {
