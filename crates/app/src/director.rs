@@ -515,13 +515,6 @@ pub fn read_open(
                 });
             }
         }
-        if things.is_empty() {
-            things.push(Prop {
-                thing: "question".to_owned(),
-                action: "appear".to_owned(),
-                count: 1,
-            });
-        }
         // What cannot be drawn is written over the scene: the label is the honest picture.
         let label = resolved.iter().find_map(|r| match &r.resolution {
             Resolution::Label(words) => Some(words.as_str()),
@@ -551,25 +544,38 @@ pub fn read_open(
             .map(|r| format!("{} {}", r.entity.name, r.entity.english))
             .collect::<Vec<_>>()
             .join(" ");
+        let mut kinds: Vec<String> = weather(&format!("{line} {names}"))
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if dried(&line) {
+            flooded = false;
+        } else if kinds.iter().any(|k| k == "flood") {
+            flooded = true;
+        } else if flooded {
+            kinds.push("flooded".to_owned());
+        }
+        // The studio draws water and rain itself: a drop or a streak beside it is a symbol of
+        // what is already there. The story goes on with what it was about.
+        if !kinds.is_empty() {
+            things.retain(|p| !matches!(p.thing.as_str(), "rain" | "water_drop" | "arrow_down"));
+        }
+        if things.is_empty() {
+            let before = draft.shots.last().map(|shot| shot.things.clone());
+            things = before.filter(|b| !b.is_empty()).unwrap_or_else(|| {
+                vec![Prop {
+                    thing: "question".to_owned(),
+                    action: "appear".to_owned(),
+                    count: 1,
+                }]
+            });
+        }
         draft.lines.push(line.clone());
         draft.signs.push(sign);
         draft.shots.push(Shot {
             place,
             things,
-            weather: {
-                let mut kinds: Vec<String> = weather(&format!("{line} {names}"))
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect();
-                if dried(&line) {
-                    flooded = false;
-                } else if kinds.iter().any(|k| k == "flood") {
-                    flooded = true;
-                } else if flooded {
-                    kinds.push("flooded".to_owned());
-                }
-                kinds
-            },
+            weather: kinds,
         });
         all.push(resolved);
     }
@@ -656,8 +662,8 @@ mod tests {
         };
         assert_eq!(
             things(0),
-            ["ship", "rain"],
-            "the lead first, the camel is not an asset"
+            ["ship"],
+            "the lead first, the camel is not an asset, and the rain is the studio's own"
         );
         assert_eq!(things(1), ["ship"], "no person stands for a prophet");
         assert_eq!(
@@ -839,6 +845,32 @@ mod tests {
             seen,
             [("c_ark", "sink")],
             "no catalog ship beside it, and it goes under"
+        );
+    }
+
+    #[test]
+    fn weather_is_not_also_drawn_as_symbols_and_the_story_keeps_its_subject() {
+        let scene = |line: &str, thing: &str, english: &str, kind: &str| {
+            json!({ "line": line, "sign": "s", "place": "desert", "entities": [
+                { "name": thing, "english": english, "kind": kind, "about": "",
+                  "count": 1, "role": "lead", "action": "still" }] })
+        };
+        let answer = json!({ "scenes": [
+            scene("Kapal berdiri.", "kapal", "ship", "object"),
+            scene("Banjir besar datang.", "tetes", "water drop", "symbol"),
+            scene("Hari lain.", "pohon", "tree", "plant"),
+            scene("Selesai.", "pohon", "tree", "plant")] });
+        let draft = read_open(&answer.to_string(), &Policy::standard(), &|_| None).unwrap();
+        assert!(draft.shots[1].weather.contains(&"flood".to_owned()));
+        let flood: Vec<_> = draft.shots[1]
+            .things
+            .iter()
+            .map(|p| p.thing.as_str())
+            .collect();
+        assert_eq!(
+            flood,
+            ["ship"],
+            "no drop beside the water; the ship it floods round"
         );
     }
 
