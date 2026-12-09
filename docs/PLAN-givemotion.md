@@ -27,3 +27,19 @@ Not taken: React-like templates, their npm engine.
 3. Pacing preset from the check (fast cuts for shorts).
 4. HTML scene spike (Chrome frames), then template/overlay if it fits in memory.
 5. Critic pass, then versions.
+
+## Spike result: HTML to frames (2026-12-10, Apple M5, 16 GB)
+
+`helpers/html/shoot.mjs` drives headless Chrome over the DevTools protocol (Node's own WebSocket; no npm
+package) and calls `seek(t)` in `helpers/html/example.html` before each screenshot. A 540x960 page with
+kinetic words and a growing bar chart:
+
+| Measure | Result |
+| --- | --- |
+| Speed | 96 frames in 4.0 s, **42 ms a frame**, as fast as the film plays at 24 fps |
+| Memory | about **680 MB** for the Chrome it started |
+| Same frame twice | the page is a pure function of `t`, so yes by construction; not yet compared byte for byte |
+| Needs | Chrome and Node 22+; neither is installed by Setup yet |
+
+Not measured: pages with video, WebGL or web fonts; Chrome running while a model is loaded.
+Next: a `Tools` method that turns a page into an MP4 card, then a title/end card for Story films.
