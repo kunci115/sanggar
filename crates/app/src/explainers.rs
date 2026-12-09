@@ -234,7 +234,16 @@ impl Explainers {
         }
         let policy = Policy::load(&policy_file);
         let library = Library::new(home.join("assets"));
-        let built = |e: &Entity| name_for(&e.english, &e.name).filter(|n| library.get(n).is_some());
+        let built = |e: &Entity| {
+            name_for(&e.english, &e.name)
+                .filter(|n| library.get(n).is_some())
+                .or_else(|| {
+                    library
+                        .mentioned(&format!("{} {}", e.english, e.name))
+                        .into_iter()
+                        .next()
+                })
+        };
         let _held = lock(&self.thinking);
         let open = self
             .tools
@@ -1078,7 +1087,7 @@ mod tests {
         fn write(&self, skill: &str, topic: &str, _: &Value) -> Result<String, String> {
             let told = (skill.to_owned(), topic.to_owned());
             self.0.lock().unwrap().told.push(told);
-            if skill.contains("simple 3D model") {
+            if skill.contains("3D model out of basic shapes") {
                 return Ok(r#"{"parts":[
                     {"shape":"cylinder","size":[6,6,90],"at":[0,0,45],"colour":[146,104,66],"tilt":0},
                     {"shape":"box","size":[40,12,14],"at":[0,0,97],"colour":[120,120,130],"tilt":0}]}"#
@@ -1090,9 +1099,11 @@ mod tests {
                         { "name": name, "english": english, "kind": "object", "about": "a tool",
                           "count": 1, "role": "lead", "action": "bounce" }] })
                 };
-                return Ok(json!({ "scenes": [one("Nuh memukul.", "palu", "hammer"),
-                    one("Lalu lagi.", "palu", "hammer")] })
-                .to_string());
+                return Ok(
+                    json!({ "scenes": [one("Nuh menyalakan.", "lentera", "lantern"),
+                    one("Lalu lagi.", "lentera", "lantern")] })
+                    .to_string(),
+                );
             }
             Ok(r#"{"scenes":[
                 {"line":"Gaji habis?","sign":"Gaji","place":"room","things":[{"thing":"wallet","action":"shrink"}]},
@@ -1221,10 +1232,10 @@ mod tests {
         let first = draft.shots.first().unwrap();
         assert_eq!(
             first.things.first().map(|p| p.thing.as_str()),
-            Some("c_hammer")
+            Some("c_lantern")
         );
         assert!(
-            draft.recipes.contains_key("c_hammer"),
+            draft.recipes.contains_key("c_lantern"),
             "its recipe travels with the draft"
         );
         assert!(draft.wanted.is_empty(), "nothing is left as words");
@@ -1234,7 +1245,7 @@ mod tests {
             "the sign is the agent's, not a label"
         );
         assert!(
-            root.join("assets/c_hammer.json").exists(),
+            root.join("assets/c_lantern.json").exists(),
             "kept for the next film"
         );
         let models = fake
@@ -1243,7 +1254,7 @@ mod tests {
             .unwrap()
             .told
             .iter()
-            .filter(|(s, _)| s.contains("simple 3D model"))
+            .filter(|(s, _)| s.contains("3D model out of basic shapes"))
             .count();
         assert_eq!(models, 1, "one model for a thing that two scenes use");
         explainers.direct("PALUTEST again").unwrap();
@@ -1253,11 +1264,11 @@ mod tests {
             .unwrap()
             .told
             .iter()
-            .filter(|(s, _)| s.contains("simple 3D model"))
+            .filter(|(s, _)| s.contains("3D model out of basic shapes"))
             .count();
         assert_eq!(models, 1, "the library answers the second time");
         // The scene sent to Blender carries the recipe, and drops a built name it has none for.
-        let id = explainers.create("Palu").unwrap();
+        let id = explainers.create("Lentera").unwrap();
         let mut film = Explainer {
             template: "stage".into(),
             lines: draft.lines.clone(),
@@ -1269,11 +1280,11 @@ mod tests {
         };
         let scene = scene_of(&film, 0).unwrap();
         assert!(
-            scene["custom"]["c_hammer"]["parts"]
+            scene["custom"]["c_lantern"]["parts"]
                 .as_array()
                 .is_some_and(|p| p.len() == 2)
         );
-        assert_eq!(scene["things"][0]["thing"], "c_hammer");
+        assert_eq!(scene["things"][0]["thing"], "c_lantern");
         film.recipes.clear();
         let bare = scene_of(&film, 0).unwrap();
         assert_eq!(
@@ -1294,20 +1305,20 @@ mod tests {
             (72, 128),
         );
         explainers.direct("PALUTEST x").unwrap();
-        let found = explainers.built_in("Nuh memukul dengan palu.");
-        assert_eq!(found.keys().collect::<Vec<_>>(), ["c_hammer"]);
+        let found = explainers.built_in("Nuh membawa lentera.");
+        assert_eq!(found.keys().collect::<Vec<_>>(), ["c_lantern"]);
         assert!(explainers.built_in("Nuh menanam pohon.").is_empty());
-        let id = explainers.create("Palu").unwrap();
+        let id = explainers.create("Lentera").unwrap();
         let mut film = on_stage();
         film.recipes = found.clone();
         assert!(explainers.save(id, &film).is_ok());
         let mut wild = found.clone();
-        if let Some(r) = wild.get_mut("c_hammer") {
+        if let Some(r) = wild.get_mut("c_lantern") {
             r.parts[0].size = [9000, 1, 1];
         }
         film.recipes = wild;
         assert!(matches!(explainers.save(id, &film), Err(Error::Invalid(_))));
-        film.recipes = Recipes::from([("hammer".to_owned(), found["c_hammer"].clone())]);
+        film.recipes = Recipes::from([("hammer".to_owned(), found["c_lantern"].clone())]);
         assert!(
             matches!(explainers.save(id, &film), Err(Error::Invalid(_))),
             "a name must be `c_…`"

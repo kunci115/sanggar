@@ -613,14 +613,29 @@ def built(recipe):
             at = tuple(float(v) / 100 for v in p["at"])
             colour = tuple(max(0, min(255, int(c))) for c in p["colour"])
             shape = p["shape"]
+            look = dict(rough=max(5, min(100, int(p.get("rough", 70)))) / 100, metal=max(0, min(100, int(p.get("metal", 0)))) / 100)
+            soft = max(0, min(30, int(p.get("round", 0)))) / 100  # millimetres of rounding on every edge
+            profile = [(float(a) / 100, float(b) / 100) for a, b in p.get("profile", [])[:20]]
             if shape == "box":
-                o = box((wide, deep, high), at, colour)
+                o = box((wide, deep, high), at, colour, bevel=soft or 0.02, **look)
             elif shape == "cylinder":
-                o = tube(wide / 2, high, at, colour)
+                o = tube(wide / 2, high, at, colour, sides=28, smooth=True, **look)
             elif shape == "cone":
-                o = tube(wide / 2, high, at, colour, top=0.01)
+                o = tube(wide / 2, high, at, colour, top=0.01, sides=28, smooth=True, **look)
             elif shape == "ball":
-                o = ball(wide / 2, at, colour)
+                o = ball(wide / 2, at, colour, **look)
+            elif shape == "lathe" and len(profile) >= 2:
+                # A turned shape: (radius, height) points spun round the upright axis.
+                sides = 28
+                verts = [(r * math.cos(math.tau * i / sides), r * math.sin(math.tau * i / sides), h) for r, h in profile for i in range(sides)]
+                faces = [(k * sides + i, k * sides + (i + 1) % sides, (k + 1) * sides + (i + 1) % sides, (k + 1) * sides + i)
+                         for k in range(len(profile) - 1) for i in range(sides)]
+                o = obj(verts, faces, colour, smooth=True, **look)
+                o.location = at
+            elif shape == "extrude" and len(profile) >= 3:
+                # A flat outline of (sideways, height) points, as thick as the depth.
+                o = flat(profile, deep, colour, bevel=soft, **look)
+                o.location = at
             else:
                 continue
             o.rotation_euler.y = math.radians(max(-90.0, min(90.0, float(p.get("tilt", 0)))))

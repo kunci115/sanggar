@@ -20,6 +20,8 @@ pub const BIGGEST: i32 = 240;
 pub const WIDE: i32 = 130;
 /// Highest a part's centre may be, in centimetres.
 pub const HIGH: i32 = 260;
+/// Most points in the profile of a part.
+pub const MOST_POINTS: usize = 20;
 /// Most new things the agent builds for one draft.
 pub const NEW_PER_DRAFT: usize = 4;
 
@@ -35,6 +37,10 @@ pub enum Shape {
     Cone,
     /// A sphere; width is the diameter.
     Ball,
+    /// Turned round the upright axis from a `profile` of (radius, height) points.
+    Lathe,
+    /// A flat outline of (sideways, height) `profile` points, as deep as the depth.
+    Extrude,
 }
 
 impl Shape {
@@ -48,6 +54,8 @@ impl Shape {
             "cylinder" | "tube" | "rod" => Some(Self::Cylinder),
             "cone" => Some(Self::Cone),
             "ball" | "sphere" => Some(Self::Ball),
+            "lathe" | "turned" => Some(Self::Lathe),
+            "extrude" | "outline" | "flat" => Some(Self::Extrude),
             _ => None,
         }
     }
@@ -66,6 +74,26 @@ pub struct Part {
     pub colour: [u8; 3],
     /// Degrees leaning sideways.
     pub tilt: i32,
+    /// Rounding of the edges of a box or outline, in millimetres.
+    #[serde(default)]
+    pub round: i32,
+    /// How rough the surface is, 5 to 100.
+    #[serde(default = "plain")]
+    pub rough: i32,
+    /// How metallic it is, 0 to 100.
+    #[serde(default)]
+    pub metal: i32,
+    /// The points of a lathe or an outline, in centimetres.
+    #[serde(default)]
+    pub profile: Vec<[i32; 2]>,
+}
+
+/// The roughness of a part that says nothing about it.
+///
+/// # Complexity
+/// O(1).
+fn plain() -> i32 {
+    70
 }
 
 /// A thing made of parts.
@@ -98,6 +126,13 @@ impl Recipe {
                 part.at[2].clamp(0, HIGH),
             ];
             part.tilt = part.tilt.clamp(-90, 90);
+            part.round = part.round.clamp(0, 30);
+            part.rough = part.rough.clamp(5, 100);
+            part.metal = part.metal.clamp(0, 100);
+            part.profile.truncate(MOST_POINTS);
+            for point in &mut part.profile {
+                *point = point.map(|c| c.clamp(-BIGGEST, BIGGEST));
+            }
         }
         self.words.truncate(8);
         self
@@ -137,24 +172,68 @@ pub fn name_for(english: &str, own: &str) -> Option<String> {
     is_built(&name).then_some(name)
 }
 
+/// The curated recipes shipped with the studio: they beat anything the agent draws.
+const SEEDS: [(&str, &str); 6] = [
+    (
+        "c_hammer",
+        include_str!("../../../helpers/recipes/c_hammer.json"),
+    ),
+    ("c_saw", include_str!("../../../helpers/recipes/c_saw.json")),
+    ("c_axe", include_str!("../../../helpers/recipes/c_axe.json")),
+    (
+        "c_shovel",
+        include_str!("../../../helpers/recipes/c_shovel.json"),
+    ),
+    (
+        "c_bucket",
+        include_str!("../../../helpers/recipes/c_bucket.json"),
+    ),
+    (
+        "c_camel",
+        include_str!("../../../helpers/recipes/c_camel.json"),
+    ),
+];
+
+/// The curated recipe called `name`, if there is one.
+///
+/// # Complexity
+/// O(1) lookups and O(p) to read a recipe of p parts.
+fn seed(name: &str) -> Option<Recipe> {
+    let (_, text) = SEEDS.iter().find(|(n, _)| *n == name)?;
+    serde_json::from_str::<Recipe>(text)
+        .ok()
+        .map(Recipe::cleaned)
+}
+
 /// What the agent is told to build a thing.
 ///
 /// # Complexity
 /// O(1).
 pub fn instructions() -> String {
-    "You design one simple 3D model out of basic shapes for a short explainer film. Answer with \
-     JSON only: {\"parts\": [...]}. Each part has 'shape' (box, cylinder, cone or ball), 'size' \
-     [width, depth, height] in centimetres, 'at' [sideways, depth, height] the centre of the \
-     part in centimetres, 'colour' [red, green, blue] 0 to 255, and 'tilt' degrees to lean it \
-     sideways. The model stands on the ground at height 0, faces the viewer, and is about 150 \
-     to 200 centimetres tall in all; sideways stays within -120 to 120. For a cylinder and a \
-     cone the width is the diameter and the height is the length, standing upright; for a ball \
-     the width is the diameter. Use 4 to 16 parts, the real colours and the real proportions, \
-     so a person knows at once what it is. Put parts on top of each other: a part's centre \
-     height is half its height above where it rests. Example, a stool: seat cylinder size \
-     [60,60,8] at [0,0,80] colour [150,104,66]; three legs cylinder size [8,8,80] at \
-     [-20,0,40], [20,0,40] and [0,15,40]. Do not copy the example."
-        .to_owned()
+    format!(
+        "You design one 3D model out of basic shapes for a short explainer film. Answer with JSON \
+         only: {{\"parts\": [...]}}. Lengths are centimetres. The model stands on the ground at \
+         height 0, faces the viewer, is 150 to 220 tall in all and stays within -120 to 120 \
+         sideways. Each part has 'shape', 'size' [width, depth, height], 'at' [sideways, depth, \
+         height] the CENTRE of the part, 'colour' [red, green, blue] 0 to 255 and 'tilt' degrees. \
+         Shapes: box; cylinder and cone (upright, width is the diameter, height the length); \
+         ball (width is the diameter); lathe (a 'profile' of [radius, height] points spun round \
+         the upright axis: bowls, bottles, pots, vases); extrude (a flat 'profile' outline of \
+         [sideways, height] points in order round the shape, size[1] is its thickness: blades, \
+         animals seen from the side, signs, leaves; the points are relative to 'at', so give \
+         'at' [0,0,0] and the real height in the points). Optional on any part: 'round' (edge \
+         rounding in millimetres, 2 to 10), 'rough' (5 shiny to 100 dull), 'metal' (0 to 100). \
+         Rules for a good model: 8 to 20 parts; real colours (wood 150,105,60; steel \
+         176,182,194; sand 198,156,100); real proportions; a part's centre height is half its \
+         own height above where it rests, so parts touch and nothing floats; use an extrude for \
+         any curved or pointed silhouette instead of many boxes; add small details such as \
+         eyes, bands, handles and shadows-makers. Example, a hammer: {}. Do not copy the \
+         example; design what you are asked.",
+        SEEDS
+            .iter()
+            .find(|(n, _)| *n == "c_hammer")
+            .map_or("", |(_, text)| text)
+    )
 }
 
 /// The shape the agent's answer must have.
@@ -169,9 +248,12 @@ pub fn schema() -> Value {
     let part = json!({ "type": "object",
         "required": ["shape", "size", "at", "colour", "tilt"],
         "properties": {
-            "shape": { "enum": ["box", "cylinder", "cone", "ball"] },
+            "shape": { "enum": ["box", "cylinder", "cone", "ball", "lathe", "extrude"] },
             "size": three("integer"), "at": three("integer"), "colour": three("integer"),
-            "tilt": { "type": "integer" } } });
+            "tilt": { "type": "integer" }, "round": { "type": "integer" },
+            "rough": { "type": "integer" }, "metal": { "type": "integer" },
+            "profile": { "type": "array", "maxItems": MOST_POINTS, "items": {
+                "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer" } } } } });
     json!({ "type": "object", "required": ["parts"], "properties": {
         "parts": { "type": "array", "minItems": 2, "maxItems": MOST_PARTS, "items": part } } })
 }
@@ -211,16 +293,44 @@ pub fn read(answer: &str, name: &str, english: &str) -> Result<Recipe, String> {
             let [width, depth, height] = three(one.get("size"))?;
             let [x, y, z] = three(one.get("at"))?;
             let [red, green, blue] = three(one.get("colour"))?;
+            let number = |key: &str, otherwise: i64| {
+                small(
+                    one.get(key)
+                        .and_then(Value::as_f64)
+                        .map_or(otherwise, |t| t.round() as i64),
+                )
+            };
+            let profile: Vec<[i32; 2]> = one
+                .get("profile")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|point| {
+                    let pair = point.as_array()?;
+                    let at = |n: usize| pair.get(n)?.as_f64().map(|f| small(f.round() as i64));
+                    Some([at(0)?, at(1)?])
+                })
+                .collect();
+            let shape = Shape::parse(one.get("shape")?.as_str()?)?;
+            // A turned or flat shape without enough points would draw nothing.
+            let needs = match shape {
+                Shape::Lathe => 2,
+                Shape::Extrude => 3,
+                _ => 0,
+            };
+            if profile.len() < needs {
+                return None;
+            }
             Some(Part {
-                shape: Shape::parse(one.get("shape")?.as_str()?)?,
+                shape,
+                round: number("round", 0),
+                rough: number("rough", 70),
+                metal: number("metal", 0),
+                profile,
                 size: [small(width), small(depth), small(height)],
                 at: [small(x), small(y), small(z)],
                 colour: [red, green, blue].map(|c| u8::try_from(c.clamp(0, 255)).unwrap_or(0)),
-                tilt: small(
-                    one.get("tilt")
-                        .and_then(Value::as_f64)
-                        .map_or(0, |t| t.round() as i64),
-                ),
+                tilt: number("tilt", 0),
             })
         })
         .collect();
@@ -253,6 +363,9 @@ impl Library {
     pub fn get(&self, name: &str) -> Option<Recipe> {
         if !is_built(name) {
             return None;
+        }
+        if let Some(curated) = seed(name) {
+            return Some(curated);
         }
         let text = std::fs::read_to_string(self.dir.join(format!("{name}.json"))).ok()?;
         serde_json::from_str::<Recipe>(&text)
@@ -289,8 +402,10 @@ impl Library {
                 file.strip_suffix(".json").map(str::to_owned)
             })
             .filter(|name| is_built(name))
+            .chain(SEEDS.iter().map(|(n, _)| (*n).to_owned()))
             .collect();
         names.sort();
+        names.dedup();
         names.retain(|name| {
             self.get(name)
                 .is_some_and(|r| r.words.iter().any(|w| said.contains(w)))
@@ -313,10 +428,10 @@ mod tests {
 
     #[test]
     fn an_answer_becomes_a_bounded_recipe() {
-        let recipe = read(&hammer(), "palu", "hammer").unwrap();
+        let recipe = read(&hammer(), "lentera", "lantern").unwrap();
         assert_eq!(recipe.parts.len(), 2);
         assert_eq!(recipe.parts[1].shape, Shape::Box);
-        assert_eq!(recipe.words, ["hammer", "palu"]);
+        assert_eq!(recipe.words, ["lantern", "lentera"]);
         let wild = json!({ "parts": [
             { "shape": "ball", "size": [9000, -5, 0], "at": [999, -999, 9999], "colour": [300, -1, 5.6], "tilt": 400 },
             { "shape": "dragon", "size": [1, 1, 1], "at": [0, 0, 0], "colour": [0, 0, 0], "tilt": 0 },
@@ -357,7 +472,7 @@ mod tests {
         assert_eq!(name_for("", "日本語"), None);
         assert_eq!(name_for("", ""), None);
         assert!(
-            is_built("c_hammer") && !is_built("hammer") && !is_built("c_") && !is_built("c_../x")
+            is_built("c_lantern") && !is_built("hammer") && !is_built("c_") && !is_built("c_../x")
         );
         assert!(!is_built(&format!("c_{}", "a".repeat(22))));
     }
@@ -366,15 +481,46 @@ mod tests {
     fn a_library_keeps_recipes_and_finds_those_a_line_mentions() {
         let dir = std::env::temp_dir().join(format!("sanggar-recipes-{}", std::process::id()));
         let library = Library::new(dir.join("assets"));
-        assert!(library.get("c_hammer").is_none() && library.mentioned("palu").is_empty());
-        let recipe = read(&hammer(), "palu", "hammer").unwrap();
-        library.put("c_hammer", &recipe).unwrap();
-        assert_eq!(library.get("c_hammer"), Some(recipe));
-        assert_eq!(library.mentioned("Nuh memukul dengan palu."), ["c_hammer"]);
+        assert!(library.get("c_lantern").is_none() && library.mentioned("lentera").is_empty());
+        let recipe = read(&hammer(), "lentera", "lantern").unwrap();
+        library.put("c_lantern", &recipe).unwrap();
+        assert_eq!(library.get("c_lantern"), Some(recipe));
+        assert_eq!(library.mentioned("Nuh membawa lentera."), ["c_lantern"]);
         assert!(library.mentioned("Nuh menanam pohon.").is_empty());
         assert!(library.put("../escape", &Recipe::default()).is_err());
         assert!(library.get("../escape").is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn curated_recipes_are_there_from_the_start_and_found_by_either_language() {
+        let library = Library::new(std::env::temp_dir().join("sanggar-no-such-assets"));
+        for (name, word) in [
+            ("c_hammer", "palu"),
+            ("c_saw", "gergaji"),
+            ("c_camel", "unta"),
+            ("c_axe", "axe"),
+        ] {
+            let recipe = library.get(name).unwrap();
+            assert!(
+                recipe.parts.len() >= 3 && recipe.clone().cleaned() == recipe,
+                "{name}"
+            );
+            assert_eq!(
+                library.mentioned(&format!("ada {word} di sini")),
+                [name],
+                "{word}"
+            );
+        }
+        assert!(
+            SEEDS
+                .iter()
+                .all(|(n, _)| is_built(n) && library.get(n).is_some())
+        );
+        assert!(
+            SEEDS.iter().any(|(_, text)| text.contains("\"extrude\"")),
+            "outlines are used"
+        );
     }
 
     #[test]
