@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::ads::{Error, Render, SPEAKERS, STYLES, manner};
-use crate::director::{Draft, Shot, instructions, read, schema};
+use crate::director::{
+    Draft, Shot, instructions, instructions_open, read, read_open, schema, schema_open,
+};
+use crate::entities::Policy;
 use crate::paint::{Ruler, over, over_png, pixels, png};
 use crate::tools::{Encoder, Tools, VOICE_DELAY, read_marks, read_times};
 
@@ -202,8 +205,23 @@ impl Explainers {
         {
             return Err(Error::Busy);
         }
-        let skills = self.root.parent().unwrap_or(&self.root).join("skills");
+        let home = self.root.parent().unwrap_or(&self.root);
+        let skills = home.join("skills");
+        // The names that are never drawn as themselves; written once so it can be edited.
+        let policy_file = home.join("policy.md");
+        if !policy_file.exists() {
+            let _ = std::fs::write(&policy_file, Policy::standard_text());
+        }
+        let policy = Policy::load(&policy_file);
         let _held = lock(&self.thinking);
+        let open = self
+            .tools
+            .write(&instructions_open(&skills), topic, &schema_open())
+            .map_err(Error::Tool)?;
+        // A model that cannot follow the open form is asked again with the closed list.
+        if let Ok(draft) = read_open(&open, &policy) {
+            return Ok(draft);
+        }
         let answer = self
             .tools
             .write(&instructions(&skills), topic, &schema())

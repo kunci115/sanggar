@@ -7,6 +7,10 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::entities::{
+    DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, resolve, wanted,
+};
+
 /// How to write and picture a short video, built in.
 const SKILL: &str = include_str!("../../../helpers/director/SKILL.md");
 /// How much of the person's own skills is read, so the model's memory is not overrun.
@@ -138,6 +142,8 @@ pub struct Draft {
     pub signs: Vec<String>,
     /// What is seen.
     pub shots: Vec<Shot>,
+    /// Things the story asked for that the 3D program cannot make yet; they appear as words.
+    pub wanted: Vec<Wanted>,
 }
 
 /// What the agent is told: its task, the skills and the things it may use. The person's own
@@ -205,6 +211,24 @@ fn tidy(text: &str, most: usize) -> String {
     }
 }
 
+/// The place for the next scene: the one asked for, unless two scenes in a row already stood
+/// there, which would look stuck.
+///
+/// # Complexity
+/// O(1): the lists are fixed.
+fn next_place(asked: &str, before: &[Shot]) -> String {
+    let mut place = PLACES.iter().position(|p| *p == asked).unwrap_or(0);
+    let last_two = before.iter().rev().take(2);
+    if before.len() >= 2
+        && last_two
+            .clone()
+            .all(|s| Some(&s.place.as_str()) == PLACES.get(place))
+    {
+        place = (place + 1) % PLACES.len();
+    }
+    PLACES.get(place).copied().unwrap_or("park").to_owned()
+}
+
 /// The agent's answer made safe: unknown names replaced, lengths kept, places varied.
 ///
 /// # Complexity
@@ -240,27 +264,183 @@ pub fn read(answer: &str) -> Result<Draft, String> {
                 action: "appear".to_owned(),
             });
         }
-        let asked = text("place");
-        let mut place = PLACES.iter().position(|p| *p == asked).unwrap_or(0);
-        // A third scene in the same place would look stuck.
-        let last_two = draft.shots.iter().rev().take(2);
-        if draft.shots.len() >= 2
-            && last_two
-                .clone()
-                .all(|s| Some(&s.place.as_str()) == PLACES.get(place))
-        {
-            place = (place + 1) % PLACES.len();
-        }
+        let place = next_place(text("place"), &draft.shots);
         draft.lines.push(line);
         draft.signs.push(tidy(text("sign"), 24));
-        draft.shots.push(Shot {
-            place: PLACES.get(place).copied().unwrap_or("park").to_owned(),
-            things,
-        });
+        draft.shots.push(Shot { place, things });
     }
     if draft.lines.len() < 2 {
         return Err("the agent wrote too little; try describing the topic again".to_owned());
     }
+    Ok(draft)
+}
+
+/// What the agent is told when it may name anything a scene needs: the same task, the same
+/// skills, and the entity rules in place of a closed list.
+///
+/// # Complexity
+/// O(s + k log k) as for [`instructions`].
+pub fn instructions_open(skills: &Path) -> String {
+    let base = instructions(skills);
+    let (head, _) = base.split_once("\n\n").unwrap_or((&base, ""));
+    let rest = base.get(head.len()..).unwrap_or("");
+    let rest = rest
+        .split("The things and what each can stand for:")
+        .next()
+        .unwrap_or("");
+    let have: Vec<&str> = THINGS.iter().map(|(name, _)| *name).collect();
+    let head = head.replace(
+        "Each scene has a 'place' and 2 or 3 'things', each with an 'action'.",
+        "Each scene has a 'place' and 'entities': 2 to 5 things the picture needs.",
+    );
+    format!(
+        "{head}\n\nEach entity has: 'name' (in the language of the request), 'english' (the same \
+         in English, one or two words), 'kind' (object, creature, plant, building, symbol or \
+         feature), 'about' (one short sentence on how it looks), 'count' (how many), 'role' \
+         (lead for what the line is about, support, or background) and 'action'. Name what the \
+         line truly needs, even when it is not on the list below: a thing that is not on the list \
+         is shown as a written label, and a wrong picture is worse than a label. Never use a \
+         person to stand for a prophet, an angel or a holy figure.{rest}\n\
+         Things the 3D program already has, which are used when a name fits: {}.",
+        have.join(", ")
+    )
+}
+
+/// The shape the open answer must have.
+///
+/// # Complexity
+/// O(1): the lists are fixed.
+pub fn schema_open() -> Value {
+    let entity = json!({ "type": "object",
+        "required": ["name", "english", "kind", "about", "count", "role", "action"],
+        "properties": {
+            "name": { "type": "string" }, "english": { "type": "string" },
+            "kind": { "enum": ["object", "creature", "plant", "building", "symbol", "feature"] },
+            "about": { "type": "string" },
+            "count": { "type": "integer", "minimum": 1, "maximum": 50 },
+            "role": { "enum": ["lead", "support", "background"] },
+            "action": { "enum": ACTIONS } } });
+    let scene = json!({ "type": "object", "required": ["line", "sign", "place", "entities"],
+        "properties": { "line": { "type": "string" }, "sign": { "type": "string" },
+            "place": { "enum": PLACES },
+            "entities": { "type": "array", "minItems": 1, "maxItems": 6, "items": entity } } });
+    json!({ "type": "object", "required": ["scenes"], "properties": {
+        "scenes": { "type": "array", "minItems": 4, "maxItems": 8, "items": scene } } })
+}
+
+/// One entity of an open answer, or nothing if it has no name.
+///
+/// # Complexity
+/// O(1).
+fn entity_in(value: &Value) -> Option<Entity> {
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let action = text("action");
+    Some(Entity {
+        name: text("name").trim().to_owned(),
+        english: text("english"),
+        kind: text("kind"),
+        about: tidy(&text("about"), 160),
+        count: value
+            .get("count")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(1),
+        role: Role::parse(&text("role")),
+        action: if ACTIONS.contains(&action.as_str()) {
+            action
+        } else {
+            "appear".to_owned()
+        },
+    })
+    .filter(|e| !e.name.is_empty())
+}
+
+/// The agent's open answer made safe and resolved: each name becomes an asset or a label, a
+/// scene shows the first [`DRAWN_NOW`] assets, and what could not be made is reported. An
+/// answer in the closed form is read as before.
+///
+/// # Complexity
+/// O(n a) in the size of the answer and the alias list.
+pub fn read_open(answer: &str, policy: &Policy) -> Result<Draft, String> {
+    let found: Value =
+        serde_json::from_str(answer).map_err(|_| "the agent did not answer with JSON")?;
+    let scenes: Vec<&Value> = found
+        .get("scenes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(12)
+        .collect();
+    if !scenes.iter().any(|s| s.get("entities").is_some()) {
+        return read(answer);
+    }
+    let mut draft = Draft::default();
+    let mut all: Vec<Vec<Resolved>> = Vec::new();
+    for scene in scenes {
+        let text = |key: &str| scene.get(key).and_then(Value::as_str).unwrap_or("");
+        let line = tidy(text("line"), 120);
+        if line.is_empty() {
+            continue;
+        }
+        let asked: Vec<Entity> = scene
+            .get("entities")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(entity_in)
+            .collect();
+        let (kept, _left_out) = budgeted(asked);
+        let resolved: Vec<Resolved> = kept
+            .into_iter()
+            .map(|entity| {
+                let (resolution, why) = resolve(&entity, policy);
+                Resolved {
+                    entity,
+                    resolution,
+                    why,
+                }
+            })
+            .collect();
+        let mut things: Vec<Prop> = Vec::new();
+        for one in &resolved {
+            if let Resolution::Asset(name) = &one.resolution
+                && things.len() < DRAWN_NOW
+                && things.iter().all(|p| p.thing != *name)
+            {
+                things.push(Prop {
+                    thing: (*name).to_owned(),
+                    action: one.entity.action.clone(),
+                });
+            }
+        }
+        if things.is_empty() {
+            things.push(Prop {
+                thing: "question".to_owned(),
+                action: "appear".to_owned(),
+            });
+        }
+        // What cannot be drawn is written over the scene: the label is the honest picture.
+        let label = resolved.iter().find_map(|r| match &r.resolution {
+            Resolution::Label(words) => Some(words.as_str()),
+            Resolution::Asset(_) => None,
+        });
+        let sign = tidy(label.unwrap_or_else(|| text("sign")), 24);
+        let place = next_place(text("place"), &draft.shots);
+        draft.lines.push(line);
+        draft.signs.push(sign);
+        draft.shots.push(Shot { place, things });
+        all.push(resolved);
+    }
+    if draft.lines.len() < 2 {
+        return Err("the agent wrote too little; try describing the topic again".to_owned());
+    }
+    draft.wanted = wanted(&all);
     Ok(draft)
 }
 
@@ -312,6 +492,71 @@ mod tests {
         assert_eq!(places, ["room", "room", "office"]);
         assert!(read("not json").is_err());
         assert!(read(r#"{"scenes":[]}"#).is_err());
+    }
+
+    #[test]
+    fn an_open_answer_becomes_assets_labels_and_a_list_of_wants() {
+        let entity = |name: &str, english: &str, role: &str| {
+            json!({ "name": name, "english": english, "kind": "object", "about": "x",
+                "count": 2, "role": role, "action": "grow" })
+        };
+        let answer = json!({ "scenes": [
+            { "line": "Bahtera itu dibuat.", "sign": "Bahtera", "place": "desert",
+              "entities": [entity("unta", "camel", "support"), entity("bahtera", "ark", "lead"),
+                           entity("hujan", "rain", "background")] },
+            { "line": "Nabi Nuh bekerja.", "sign": "Kerja", "place": "desert",
+              "entities": [entity("Nabi Nuh", "prophet Noah", "lead"), entity("kapal", "ship", "support")] },
+            { "line": "Air naik.", "sign": "Air", "place": "desert",
+              "entities": [entity("unta", "camel", "lead")] },
+        ] });
+        let draft = read_open(&answer.to_string(), &Policy::standard()).unwrap();
+        let things = |n: usize| -> Vec<&str> {
+            draft.shots[n]
+                .things
+                .iter()
+                .map(|p| p.thing.as_str())
+                .collect()
+        };
+        assert_eq!(
+            things(0),
+            ["ship", "rain"],
+            "the lead first, the camel is not an asset"
+        );
+        assert_eq!(things(1), ["ship"], "no person stands for a prophet");
+        assert_eq!(things(2), ["question"]);
+        // A word is written over a scene whose subject cannot be drawn.
+        assert_eq!(draft.signs[0], "unta");
+        assert_eq!(draft.signs[1], "Nabi Nuh");
+        assert_eq!(draft.wanted.len(), 1, "the prophet is policy, not a want");
+        assert_eq!(draft.wanted[0].name, "unta");
+        assert_eq!(draft.wanted[0].scenes, vec![1, 3]);
+        assert!(draft.shots.iter().all(Shot::drawable));
+        // The closed form still reads.
+        let closed = json!({ "scenes": [
+            { "line": "A", "sign": "a", "place": "room", "things": [{"thing":"money","action":"appear"}] },
+            { "line": "B", "sign": "b", "place": "room", "things": [] }] });
+        assert_eq!(
+            read_open(&closed.to_string(), &Policy::standard())
+                .unwrap()
+                .lines
+                .len(),
+            2
+        );
+        assert!(read_open("nope", &Policy::standard()).is_err());
+    }
+
+    #[test]
+    fn the_open_instructions_allow_any_name_and_still_list_what_exists() {
+        let told = instructions_open(Path::new("/no/such"));
+        assert!(told.contains("'english'") && told.contains("written label"));
+        assert!(told.contains("ship, coins") || told.contains("ship"));
+        assert!(!told.contains("The things and what each can stand for"));
+        assert!(
+            told.contains("Short vertical"),
+            "the skills still come with it"
+        );
+        let schema = schema_open();
+        assert!(schema.to_string().contains("entities"));
     }
 
     #[test]

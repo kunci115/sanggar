@@ -289,8 +289,9 @@ fn attach(studio: &Studio, id: u32, body: &[u8]) -> Result<Outgoing, Error> {
     Ok(overview(studio))
 }
 
-/// Has the agent write part `part`, then makes its film. The film is scheduled by the
-/// publisher once it exists, and waits for a person to approve it.
+/// Has the agent write part `part` and keeps the script in a new explainer, not yet drawn. The
+/// person reads and changes it in the editor and presses the button there; the film is then
+/// scheduled by the publisher and waits for approval.
 ///
 /// # Complexity
 /// O(c) in the sizes involved; the model and the film dominate.
@@ -302,6 +303,7 @@ fn make(studio: &Studio, id: u32, body: &[u8]) -> Result<Outgoing, Error> {
         .and_then(|n| usize::try_from(n).ok())
         .ok_or_else(|| Error::Invalid("`part` must be a number".to_owned()))?;
     let written = write_part(studio, id, part, &asked)?;
+    let wanted = written.wanted.clone();
     let explainers = studio.explainers();
     let name = studio
         .publisher()
@@ -322,8 +324,11 @@ fn make(studio: &Studio, id: u32, body: &[u8]) -> Result<Outgoing, Error> {
     one.language = "other".to_owned();
     explainers.save(made, &one)?;
     studio.publisher().making(id, part, made).map_err(mapped)?;
-    explainers.render(made)?;
-    Ok(overview(studio))
+    // The film is not drawn yet: the script is read and changed first, in the editor.
+    Ok(reply(
+        200,
+        &json!({ "explainer": made, "wanted": wanted, "now": publisher::now() }),
+    ))
 }
 
 /// The agent's draft of one part, with references first if they were asked for.

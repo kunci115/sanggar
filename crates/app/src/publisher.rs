@@ -619,7 +619,12 @@ impl Publisher {
             .and_then(|s| s.parts.get_mut(index))
             .ok_or(Error::Missing)?;
         part.explainer = Some(explainer);
-        part.post = None;
+        let old = part.post.take();
+        // The post of a film that is being replaced goes with it, unless it is already out.
+        if let Some(old) = old {
+            book.posts
+                .retain(|p| p.id != old || matches!(p.state, State::Done | State::Sending));
+        }
         self.keep(&book)
     }
 
@@ -1186,5 +1191,35 @@ mod tests {
         assert!(!publisher.tick(2_000_000));
         assert!(publisher.overview().posts.is_empty());
         assert_eq!(publisher.making(id, 9, 1), Err(Error::Missing));
+    }
+
+    #[test]
+    fn writing_a_part_again_drops_the_waiting_post_of_the_old_film_only() {
+        let (dir, publisher, _) = setup(true);
+        let id = publisher.add_series(story()).expect("series");
+        std::fs::create_dir_all(dir.path().join("explainers/2")).expect("dir");
+        std::fs::write(dir.path().join("explainers/2/film.mp4"), b"film").expect("film");
+        publisher.making(id, 0, 1).expect("first");
+        publisher.adopt();
+        assert_eq!(publisher.overview().posts.len(), 1);
+        publisher.making(id, 0, 2).expect("again");
+        assert!(
+            publisher.overview().posts.is_empty(),
+            "the old film's post is gone"
+        );
+        publisher.adopt();
+        let posts = publisher.overview().posts;
+        assert_eq!(posts.len(), 1);
+        assert_eq!(
+            posts.first().map(|p| p.film.as_str()),
+            Some("explainers/2/film.mp4")
+        );
+        // Once it is out, it stays.
+        publisher
+            .approve(posts.first().map_or(0, |p| p.id))
+            .expect("approve");
+        assert!(publisher.tick(2_000_000));
+        publisher.making(id, 0, 1).expect("third");
+        assert_eq!(publisher.overview().posts.len(), 1, "a sent post is kept");
     }
 }
