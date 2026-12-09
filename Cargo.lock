@@ -853,6 +853,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sanggar-publish"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tiny_http",
+ "ureq",
+]
+
+[[package]]
 name = "sanggar-store"
 version = "0.1.0"
 dependencies = [
