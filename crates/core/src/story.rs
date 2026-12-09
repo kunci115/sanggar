@@ -20,7 +20,7 @@ pub const LOOKS: [(&str, &str); 5] = [
     (
         "ink",
         "Flat 2D cartoon animation frame, thick bold black brush-ink outlines of varying weight, \
-         short ink hatching on faces, solid flat colour fills with no pencil or crayon texture, \
+         short ink hatching, solid flat colour fills with no pencil or crayon texture, \
          caricature characters with huge heads, large noses and extreme expressions, round pink \
          blush on the cheeks, deep cobalt-blue shadows against warm pink and \
          orange light, one strong colour key, dramatic camera angle, painted background, fine \
@@ -168,7 +168,16 @@ mod tests {
     #[test]
     fn the_ink_look_does_not_ask_for_skin_so_animal_casts_stay_animals() {
         let ink = picture_prompt("ink", "a mouse and a lion", "a jungle", false);
-        assert!(!ink.contains("skin"), "{ink}");
+        assert!(!ink.contains("skin") && !ink.contains("faces"), "{ink}");
+    }
+
+    #[test]
+    fn an_ink_scene_of_animals_never_says_faces_or_people() {
+        let made = picture_prompt("ink", "a mouse and a lion", "a jungle", false);
+        assert!(
+            !made.contains("people") && !made.contains("faces"),
+            "{made}"
+        );
     }
 
     #[test]

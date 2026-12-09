@@ -2525,6 +2525,8 @@ $("storyWrite").onclick = async () => {
     Object.assign(story.data, {
       name: story.data.name || topic.slice(0, 40),
       always: draft.always,
+      // "No other people" makes a painter draw one; the agent named the cast itself.
+      alone: false,
       scenes: draft.scenes.map(({ text, moves, say }) => ({ text, moves, say, change: 0 })),
     });
     story.form();

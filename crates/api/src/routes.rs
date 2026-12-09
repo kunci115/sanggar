@@ -992,6 +992,7 @@ mod tests {
         has(&[
             "data-open=\"story\"",
             "id=\"storyWrite\"",
+            "alone: false,",
             "id=\"filmCheck\"",
             "/check`",
             "/api/stories/direct",
