@@ -15,11 +15,15 @@ and were not reproduced here.
 | reused parts | only redo the 1-2 s that changed | keep clips by hash so editing one scene redraws one | later |
 | direction block | decide look, type, motion before building | Look presets already do this; add a pacing preset | later |
 
-Not taken: HTML render, Chrome, React-like templates. Text and logos are exact there because they are typeset;
-ours are painted by models, so exact text stays in the caption layer.
+**Revised 2026-12-10 after the user pointed out that their videos are made in HTML:** the HTML render is worth
+taking for the parts that must be exact (title and end cards, charts and numbers, lower thirds, captions), laid over
+footage from models. Spike first: one HTML page to PNG frames through headless Chrome with a controlled clock;
+measure speed and memory on the M5 (16 GB) before it becomes an Explainer template or a Story overlay.
+Not taken: React-like templates, their npm engine.
 
 ## Order
 1. Film check + contact sheet (pure parsing, testable without a model).
 2. Shown on the Video step, with the fix written beside each problem.
 3. Pacing preset from the check (fast cuts for shorts).
-4. Critic pass, then versions.
+4. HTML scene spike (Chrome frames), then template/overlay if it fits in memory.
+5. Critic pass, then versions.
