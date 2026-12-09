@@ -61,6 +61,32 @@ Details and options are under [Install](#install).
 Also in the box: [product ads](#product-ads) from your own photos, [explainers](#explainer) drawn from
 code in any language, and a [local HTTP API and MCP server](#http-api) so scripts and assistants can drive it.
 
+## Example: one sentence, one film
+
+**The input** was one sentence, typed into the Story page with the *Ink cartoon* look, upright, 480p:
+
+> A tiny mouse wakes a huge lion, gets caught, begs for mercy, and years later gnaws through the ropes
+> of a hunter's net to save the lion's life.
+
+**The output** is an 18 second vertical film (480x832): 8 scenes written by the local agent, painted,
+animated, narrated in English with yellow captions, and ended with a closing card. It passes
+[the film check](#story-video) (8 cuts, -16.2 LUFS, nothing flagged).
+
+| One sentence in | The film |
+| --- | --- |
+| *the sentence above* | ![A lion and a mouse in an ink cartoon look](docs/media/lion-mouse-ink.gif) |
+| | First 9 seconds, silent. [Watch the whole film with sound](docs/media/lion-mouse-ink.mp4) |
+
+**What was automatic, what was not**
+
+- Automatic: the 8 scenes and their narration, every picture, every clip, the voice, captions, joining,
+  the film check. The closing card text was typed by hand.
+- By hand: pictures 4 to 8 were drawn again with a lower *how different* setting, because the first try
+  put a person into scenes that had only animals. That is a known weakness, see [Limits](#limits).
+- Time: about 35 minutes on the M5 (pictures about 1 minute each, clips about 3 minutes each).
+- Rough edges you can see: the lion's face changes a little from scene to scene, and the hunter is never
+  shown, only his net.
+
 ## Example: one ride, drawn two ways
 
 **The input** was 15 lines of text, one per scene, written by hand. The first four:
@@ -110,6 +136,7 @@ The GIFs are silent highlights; the MP4 links have the voice. Both were made on 
 
 - [Quick start](#quick-start)
 - [What one sentence becomes](#what-one-sentence-becomes)
+- [Example: one sentence, one film](#example-one-sentence-one-film)
 - [Example: one ride, drawn two ways](#example-one-ride-drawn-two-ways)
 - [Features](#features)
 - [Requirements](#requirements)
