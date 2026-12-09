@@ -54,7 +54,7 @@ input[type=checkbox],input[type=range]{accent-color:var(--accent);padding:0;bord
 .finder{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:0 0 32px;display:grid;gap:12px}
 .finder .chips{display:flex;gap:8px;flex-wrap:wrap}
 .finder .say{margin:0;color:var(--dim);font-size:14px}
-.group{margin-top:36px} .group h2{margin-bottom:4px} .group .why{margin:0 0 16px;color:var(--dim)}
+.group{margin-top:36px} .group h2{margin-bottom:4px} .group .why,.work .why{margin:0 0 16px;color:var(--dim)}
 .group .tools{grid-template-columns:repeat(auto-fit,minmax(260px,420px))}
 .tool.suggest{border-color:var(--accent);box-shadow:0 0 0 3px var(--soft)}
 .facts{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:13px;margin-top:4px}
@@ -201,7 +201,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <nav id="steps" aria-label="Steps" hidden></nav>
   <button type="button" class="link" id="openPublish">Publish</button>
   <button type="button" class="link" id="openSetup">Setup</button>
-  <button type="button" class="link" id="close" hidden>Save &amp; close</button>
+  <button type="button" class="link" id="close" hidden title="Your progress is kept under Your work on the start page">Save and exit</button>
 </header>
 <p id="activity" role="status"></p>
 
@@ -279,6 +279,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 
   <div class="work" id="work" hidden>
     <h2>Your work</h2>
+    <p class="why">Pick up where you left off. Everything you started is saved here.</p>
     <div class="cards" id="workList"></div>
   </div>
 
@@ -1188,7 +1189,7 @@ function show(name, stay) {
   $("close").hidden = name === "home";
   $("openSetup").hidden = name === "setup" || !!flow;
   $("openPublish").hidden = name === "publish" || !!flow;
-  $("close").textContent = backTo ? "Back to Publish" : flow ? "Save & close" : "Back to start";
+  $("close").textContent = backTo ? "Back to Publish" : flow ? "Save and exit" : "Back to start";
   if (flow) {
     $("steps").replaceChildren(...flow.map((label, index) => {
       const step = index + 1;

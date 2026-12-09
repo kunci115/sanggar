@@ -50,6 +50,40 @@ pub fn png(svg: &str, size: (u32, u32)) -> Result<Vec<u8>, String> {
     painted(svg, size)?.encode_png().map_err(|e| e.to_string())
 }
 
+/// A transparent PNG of `words` as a short film's caption, yellow with a black edge, low on
+/// a frame of `size`.
+///
+/// # Complexity
+/// O(n + p) for n characters and p pixels.
+pub fn caption(words: &str, size: (u32, u32)) -> Result<Vec<u8>, String> {
+    let (w, h) = (
+        540.0_f64,
+        540.0 * f64::from(size.1) / f64::from(size.0.max(1)),
+    );
+    let safe: String = words
+        .chars()
+        .map(|c| match c {
+            '&' => "&amp;".to_owned(),
+            '<' => "&lt;".to_owned(),
+            '>' => "&gt;".to_owned(),
+            c if c.is_control() => " ".to_owned(),
+            c => c.to_string(),
+        })
+        .collect();
+    let mut ruler = Ruler::default();
+    let mut font = 64.0_f64;
+    while font > 24.0 && ruler.width(&safe, font) > w * 0.88 {
+        font -= 4.0;
+    }
+    let y = h * 0.8;
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><text x="{x}" y="{y}" text-anchor="middle" font-family="{FONTS}" font-weight="bold" font-size="{font}" fill="#EEC10C" stroke="#111111" stroke-width="{edge}" paint-order="stroke" stroke-linejoin="round">{safe}</text></svg>"##,
+        x = w / 2.0,
+        edge = font / 6.0,
+    );
+    png(&svg, size)
+}
+
 /// The drawing laid over the PNG `under`, which must be `size` large.
 ///
 /// # Complexity

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sanggar_ad::music::{RATE, beat};
-use sanggar_core::story::look;
+use sanggar_core::story::{caption_chunks, look};
 use sanggar_media::file::write_atomically;
 use serde::{Deserialize, Serialize};
 
@@ -308,12 +308,44 @@ fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> R
     let video = folder.join("film.mp4");
     let made = tools
         .join(clips, &sound, &part)
+        .and_then(|()| burn_captions(tools, story, &part))
         .and_then(|()| std::fs::rename(&part, &video).map_err(|e| e.to_string()));
     if made.is_err() {
         // A half-made file is of no use; it may not even exist.
         let _ = std::fs::remove_file(&part);
     }
     made
+}
+
+/// Burns the narration into the film as short captions, each shown while it is spoken. A film
+/// that cannot be captioned stays as it is.
+///
+/// # Complexity
+/// O(w) for w narrated words, and the video pass O(f p).
+fn burn_captions(tools: &dyn Tools, story: &Story, film: &Path) -> Result<(), String> {
+    let mut cards = Vec::new();
+    for (number, scene) in story.scenes.iter().enumerate() {
+        let start = number as f64 * (CLIP_SECONDS - FADE);
+        let chunks = caption_chunks(&scene.say);
+        let room = CLIP_SECONDS - FADE;
+        // About 0.4 s a word, squeezed into the scene when it would not fit.
+        let word = (room / scene.say.split_whitespace().count().max(1) as f64).min(0.4);
+        let mut at = start;
+        for chunk in chunks {
+            let length = word * chunk.split_whitespace().count() as f64;
+            cards.push((chunk, at, at + length));
+            at += length;
+        }
+    }
+    if cards.is_empty() {
+        return Ok(());
+    }
+    let captioned = film.with_extension("captioned");
+    if tools.caption(film, &cards, &captioned).is_ok() {
+        std::fs::rename(&captioned, film).map_err(|e| e.to_string())?;
+    }
+    let _ = std::fs::remove_file(&captioned);
+    Ok(())
 }
 
 /// What the voice program is given: a line for each scene that has words, with the second
@@ -629,7 +661,7 @@ mod tests {
         // Said once for two identical films, at the moment its scene starts.
         assert_eq!(
             *tools.spoken.lock().unwrap(),
-            vec!["@1.79 hello".to_owned()]
+            vec!["@1.96 hello".to_owned()]
         );
     }
 
@@ -637,8 +669,8 @@ mod tests {
     fn clips_cross_fade_one_into_the_next() {
         let clips: Vec<PathBuf> = vec!["a".into(), "b".into(), "c".into()];
         let line = join_args(&clips, Path::new("s.wav"), Path::new("o")).join(" ");
-        assert!(line.contains("offset=1.7917"), "{line}");
-        assert!(line.contains("offset=3.5833"), "{line}");
+        assert!(line.contains("offset=1.9617"), "{line}");
+        assert!(line.contains("offset=3.9233"), "{line}");
         assert!(line.contains("-map 3:a"), "{line}");
         let one = join_args(&clips[..1], Path::new("s.wav"), Path::new("o")).join(" ");
         assert!(!one.contains("xfade"), "{one}");

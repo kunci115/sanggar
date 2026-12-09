@@ -79,6 +79,19 @@ pub trait Tools: Send + Sync {
     /// # Complexity
     /// O(f p) for f frames of p pixels.
     fn join(&self, clips: &[PathBuf], sound: &Path, out: &Path) -> Result<(), String>;
+    /// Burns captions into `video`, writing `out`: each is words, and the seconds it shows
+    /// from and until. Fails when captions cannot be drawn here.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels, and c captions.
+    fn caption(
+        &self,
+        _video: &Path,
+        _cards: &[(String, f64, f64)],
+        _out: &Path,
+    ) -> Result<(), String> {
+        Err("no captions here".to_owned())
+    }
     /// Speaks `lines` one after another into `out`; when each starts and ends in it.
     ///
     /// # Complexity
@@ -243,11 +256,59 @@ pub fn join_args(clips: &[PathBuf], sound: &Path, out: &Path) -> Vec<String> {
     args
 }
 
+/// The arguments that make `ffmpeg` lay caption pictures over a video, each for its seconds.
+/// `pictures` are transparent PNGs as large as the video.
+///
+/// # Complexity
+/// O(c) for c captions in the arguments; the video itself is O(f p).
+pub fn caption_args(video: &Path, pictures: &[(PathBuf, f64, f64)], out: &Path) -> Vec<String> {
+    let mut args: Vec<String> = ["-v", "error", "-y", "-i"].map(str::to_owned).to_vec();
+    args.push(video.display().to_string());
+    for (picture, ..) in pictures {
+        args.push("-i".to_owned());
+        args.push(picture.display().to_string());
+    }
+    let mut last = "0:v".to_owned();
+    let mut graph = Vec::new();
+    for (i, (_, from, until)) in pictures.iter().enumerate() {
+        graph.push(format!(
+            "[{last}][{n}:v]overlay=0:0:enable='between(t,{from:.3},{until:.3})'[o{n}]",
+            n = i + 1
+        ));
+        last = format!("o{}", i + 1);
+    }
+    args.extend(["-filter_complex".to_owned(), graph.join(";")]);
+    args.extend([
+        "-map".to_owned(),
+        format!("[{last}]"),
+        "-map".to_owned(),
+        "0:a?".to_owned(),
+    ]);
+    let rest = "-c:v libx264 -crf 18 -preset medium -pix_fmt yuv420p -c:a copy \
+                -movflags +faststart -f mp4";
+    args.extend(rest.split_whitespace().map(str::to_owned));
+    args.push(out.display().to_string());
+    args
+}
+
+/// The width and height of the first video stream in what `ffmpeg -i` printed.
+///
+/// # Complexity
+/// O(n) in the length of the text.
+pub fn frame_size(report: &str) -> Option<(u32, u32)> {
+    let line = report.lines().find(|l| l.contains("Video:"))?;
+    line.split([',', ' ']).find_map(|word| {
+        let (w, h) = word.split_once('x')?;
+        let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
+        (w >= 16 && h >= 16).then_some((w, h))
+    })
+}
+
 /// How long a clip from a picture lasts: 49 frames at 24 a second.
 pub const CLIP_SECONDS: f64 = 49.0 / 24.0;
 
 /// How long one clip takes to give way to the next.
-pub const FADE: f64 = 0.25;
+pub const FADE: f64 = 0.08;
 
 /// The arguments that make `ffmpeg` turn raw frames and a sound into an MP4.
 ///
@@ -437,6 +498,46 @@ impl Tools for SystemTools {
             .args(join_args(clips, sound, out))
             .output()
             .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(complaint("ffmpeg", &output))
+        }
+    }
+
+    /// Draws each caption with the fonts of this machine and lays them over the video.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels, and c captions.
+    fn caption(
+        &self,
+        video: &Path,
+        cards: &[(String, f64, f64)],
+        out: &Path,
+    ) -> Result<(), String> {
+        let ffmpeg = self.video_tool()?;
+        let probe = Command::new(&ffmpeg)
+            .arg("-i")
+            .arg(video)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let size =
+            frame_size(&String::from_utf8_lossy(&probe.stderr)).ok_or("the video has no size")?;
+        let mut pictures = Vec::new();
+        for (i, (words, from, until)) in cards.iter().enumerate() {
+            let file = out.with_extension(format!("cap{i}.png"));
+            let png = crate::paint::caption(words, size)?;
+            std::fs::write(&file, png).map_err(|e| e.to_string())?;
+            pictures.push((file, *from, *until));
+        }
+        let output = Command::new(ffmpeg)
+            .args(caption_args(video, &pictures, out))
+            .output()
+            .map_err(|e| e.to_string());
+        for (file, ..) in &pictures {
+            let _ = std::fs::remove_file(file);
+        }
+        let output = output?;
         if output.status.success() {
             Ok(())
         } else {
@@ -756,5 +857,32 @@ mod tests {
         assert_eq!(writer_model(listed).as_deref(), Some("mid:12b"));
         assert_eq!(writer_model(r#"{"models":[]}"#), None);
         assert_eq!(writer_model("nonsense"), None);
+    }
+
+    #[test]
+    fn captions_are_laid_over_the_video_each_for_its_own_seconds() {
+        let pictures = vec![
+            (PathBuf::from("a.png"), 0.0, 1.0),
+            (PathBuf::from("b.png"), 1.0, 2.5),
+        ];
+        let args = caption_args(Path::new("in.mp4"), &pictures, Path::new("out.mp4")).join(" ");
+        assert!(args.contains("-i in.mp4 -i a.png -i b.png"), "{args}");
+        assert!(
+            args.contains("[0:v][1:v]overlay=0:0:enable='between(t,0.000,1.000)'[o1]"),
+            "{args}"
+        );
+        assert!(
+            args.contains("[o1][2:v]overlay=0:0:enable='between(t,1.000,2.500)'[o2]"),
+            "{args}"
+        );
+        assert!(args.contains("-map [o2] -map 0:a?"), "{args}");
+    }
+
+    #[test]
+    fn the_size_of_a_video_is_read_from_what_ffmpeg_reports() {
+        let report =
+            "  Stream #0:0: Video: h264 (High), yuv420p(progressive), 480x832 [SAR 1:1], 24 fps\n";
+        assert_eq!(frame_size(report), Some((480, 832)));
+        assert_eq!(frame_size("no video here"), None);
     }
 }

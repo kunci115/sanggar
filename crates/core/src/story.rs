@@ -43,6 +43,18 @@ pub fn look(name: &str) -> Option<&'static str> {
         .map(|(_, words)| *words)
 }
 
+/// Narration cut into the 1 to 3 word captions of a short film, in order.
+///
+/// # Complexity
+/// O(n) in the length of the text.
+pub fn caption_chunks(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    // Even chunks, never more than three words, never a lone word after a long run.
+    let parts = words.len().div_ceil(3).max(1);
+    let each = words.len().div_ceil(parts).max(1);
+    words.chunks(each).map(|chunk| chunk.join(" ")).collect()
+}
+
 /// Words, in English and Indonesian, that bring vehicles into a scene.
 const VEHICLES: &[&str] = &[
     "car",
@@ -232,5 +244,21 @@ mod tests {
         ] {
             assert!(made.contains(word), "{made}");
         }
+    }
+
+    #[test]
+    fn narration_becomes_even_captions_of_at_most_three_words() {
+        assert_eq!(
+            caption_chunks("And in 1903 it flew"),
+            ["And in 1903", "it flew"]
+        );
+        assert_eq!(caption_chunks("It flew."), ["It flew."]);
+        assert!(caption_chunks("  ").is_empty());
+        let long = caption_chunks("one two three four five six seven eight nine ten");
+        assert!(long.iter().all(|c| c.split(' ').count() <= 3), "{long:?}");
+        assert_eq!(
+            long.join(" "),
+            "one two three four five six seven eight nine ten"
+        );
     }
 }
