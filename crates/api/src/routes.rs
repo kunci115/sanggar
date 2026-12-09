@@ -786,6 +786,18 @@ mod tests {
     }
 
     #[test]
+    fn the_steps_are_named_for_screen_readers_and_a_clean_report_is_not_overclaimed() {
+        has(&[
+            "Step ${step}: ${label}",
+            "does not judge the story or the captions",
+        ]);
+        assert!(
+            !PAGE.contains("Nothing to mend"),
+            "a clean check must not read as a verdict on the film"
+        );
+    }
+
+    #[test]
     fn the_page_never_tells_a_marketer_to_run_a_script() {
         assert!(
             !PAGE.contains("scripts/tts.sh"),
@@ -992,6 +1004,9 @@ mod tests {
         has(&[
             "data-open=\"story\"",
             "id=\"storyWrite\"",
+            "function shortName(text, most)",
+            "aria-current",
+            "so your own lines are never replaced",
             "id=\"storyCard\"",
             "alone: false,",
             "id=\"filmCheck\"",

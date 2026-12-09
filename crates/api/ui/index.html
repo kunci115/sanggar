@@ -528,9 +528,10 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       </div></div>
     </div>
     <div class="agent">
-      <p class="field"><label for="storyTopic">Or tell the agent the story <small>optional</small></label>
+      <p class="field"><label for="storyTopic">Not sure what to write? Tell the agent the story <small>optional</small></label>
         <textarea id="storyTopic" rows="3" maxlength="500" dir="auto" placeholder="How two bicycle makers built the first airplane"></textarea></p>
       <div class="row"><button type="button" class="btn" id="storyWrite">Let the agent write the scenes</button><span class="meta" id="storyWriting"></span></div>
+      <p class="meta">It fills the scenes box below, and only when that box is empty, so your own lines are never replaced.</p>
     </div>
     <p class="field"><label for="scenesText">Scenes, one per line <small id="sceneCount"></small></label>
       <textarea id="scenesText" placeholder="A wide city avenue at golden hour&#10;A footbridge crossing over the road ahead&#10;Night, a street with bright shop signs"></textarea></p>
@@ -575,8 +576,9 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
         <label>Speaker <select id="storySpeaker"><option value="">Match the tone</option><option value="woman">Woman</option><option value="man">Man</option></select></label>
         <label><input type="checkbox" id="storyMusic"> Beat underneath</label>
       </div>
-      <label class="field">Closing card <span class="note">optional, at most 80 characters. Needs Chrome and Node; without them the film is made without it.</span>
-        <input type="text" id="storyCard" maxlength="80" placeholder="No act of kindness is ever wasted"></label>
+      <p class="field"><label for="storyCard">Closing card <small>optional</small></label>
+        <input type="text" id="storyCard" maxlength="80" placeholder="Words shown after the last scene">
+        <span class="meta">At most 80 characters. It needs Chrome and Node (Setup shows whether you have them); without them the film is made without it.</span></p>
       <p class="note" id="filmState" role="status"></p>
       <div class="row">
         <button type="button" class="btn primary" id="join">Make the film</button>
@@ -1206,6 +1208,8 @@ function show(name, stay) {
       const step = index + 1;
       const node = button("", step === stepOf(name) ? "now" : step < stepOf(name) ? "done" : "", () => go(flowOf(name) + step));
       node.append(element("i", step < stepOf(name) ? "✓" : String(step)), element("span", label));
+      node.setAttribute("aria-label", `Step ${step}: ${label}`);
+      if (step === stepOf(name)) node.setAttribute("aria-current", "step");
       node.disabled = !reachable(flowOf(name), step);
       return node;
     }));
@@ -2417,7 +2421,7 @@ const story = {
       lead.className = "note";
       lead.textContent = `${report.seconds.toFixed(1)} s, ${report.cuts.length + 1} shots`
         + (report.loudness == null ? "" : `, ${report.loudness.toFixed(1)} LUFS`)
-        + (report.issues.length ? "" : ". Nothing to mend.");
+        + (report.issues.length ? "" : ". No technical fault found. This check does not judge the story or the captions.");
       box.append(lead);
       for (const issue of report.issues) {
         const item = document.createElement("p");
@@ -2437,7 +2441,7 @@ const story = {
     if (step === 1) {
       const n = d.scenes.length;
       act("Next: pictures", () => {
-        if (!d.name.trim()) d.name = d.scenes[0].text.slice(0, 60);
+        if (!d.name.trim()) d.name = shortName(d.scenes[0].text, 60);
         this.keep().then(() => this.go(2), tell);
       }, !n ? "Write at least one scene." : n > 15 ? "At most 15 scenes." : "");
     } else if (step === 2) {
@@ -2511,6 +2515,14 @@ $("example").onclick = () => {
   story.form();
   footer();
 };
+// A title cut at a word, with an ellipsis, rather than in the middle of one.
+function shortName(text, most) {
+  const flat = text.trim().replace(/\s+/g, " ");
+  if (flat.length <= most) return flat;
+  const cut = flat.slice(0, most);
+  return cut.slice(0, Math.max(cut.lastIndexOf(" "), most / 2)).replace(/[,;:\s]+$/, "") + "…";
+}
+
 $("storyWrite").onclick = async () => {
   if (story.data.scenes.length) {
     tell(new Error("Clear the scenes first, so your own words are not replaced."));
@@ -2526,7 +2538,7 @@ $("storyWrite").onclick = async () => {
   try {
     const draft = await api("POST", "/api/stories/direct", { topic });
     Object.assign(story.data, {
-      name: story.data.name || topic.slice(0, 40),
+      name: story.data.name || shortName(topic, 40),
       always: draft.always,
       // "No other people" makes a painter draw one; the agent named the cast itself.
       alone: false,
