@@ -18,7 +18,11 @@ use crate::tools::{OLLAMA, SystemTools, writer_model};
 const SPEECH_PACKAGE: &str = "mlx-audio==0.6.10";
 
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 5] = [
+const HELPERS: [(&str, &str); 6] = [
+    (
+        "vision/main.swift",
+        include_str!("../../../helpers/vision/main.swift"),
+    ),
     (
         "tts/speak.py",
         include_str!("../../../helpers/tts/speak.py"),
@@ -83,6 +87,16 @@ impl SystemTools {
         const INSIDE: &str = "Applications/Blender.app/Contents/MacOS/Blender";
         let own = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(INSIDE));
         usual(&[&format!("/{INSIDE}")]).or_else(|| own.filter(|path| path.is_file()))
+    }
+
+    /// The photo cutter: found at the start, or built by Setup since.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn vision_path(&self) -> Option<PathBuf> {
+        self.vision.clone().or_else(|| {
+            Some(self.home.join("engine/sanggar-vision")).filter(|built| built.is_file())
+        })
     }
 
     /// Where the voice program's Python environment lives.
@@ -246,7 +260,7 @@ impl Host for Machine {
                 None => Some(PathBuf::new()),
             },
             "ffmpeg" => self.tools.ffmpeg_path(),
-            "cutter" => self.tools.vision.clone(),
+            "cutter" => self.tools.vision_path(),
             "blender" => self.tools.blender().or_else(|| self.tools.stage.clone()),
             "python" => python().or_else(|| self.tools.voice.clone()),
             _ => None,
@@ -378,6 +392,38 @@ impl Host for Machine {
         std::fs::remove_dir_all(fresh).map_err(said)
     }
 
+    /// Whether Apple's developer tools, which bring the Swift compiler, are installed.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn can_build(&self) -> bool {
+        // Unlike asking for the compiler itself, this never opens an installer window.
+        Command::new("/usr/bin/xcode-select")
+            .arg("-p")
+            .output()
+            .is_ok_and(|said| said.status.success())
+    }
+
+    /// Compiles the photo cutter from the source the studio carries.
+    ///
+    /// # Complexity
+    /// O(1): one small source file.
+    fn build_cutter(&self, going: &dyn Fn() -> bool) -> Result<(), String> {
+        let folder = self.tools.home.join("engine");
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let half = folder.join("sanggar-vision.new");
+        step(
+            Command::new("/usr/bin/xcrun")
+                .args(["swiftc", "-O"])
+                .arg(self.tools.home.join("helpers/vision/main.swift"))
+                .arg("-o")
+                .arg(&half),
+            &self.tools.home.join("setup.log"),
+            going,
+        )?;
+        std::fs::rename(half, folder.join("sanggar-vision")).map_err(|e| e.to_string())
+    }
+
     /// Asks `df` about the nearest folder that exists.
     ///
     /// # Complexity
@@ -464,5 +510,24 @@ mod tests {
         assert!(zip().success());
         assert!(machine.unpack_engine(&archive, &into).is_err());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_cutter_built_later_is_found_without_restarting() {
+        let home = std::env::temp_dir().join(format!("sanggar-cutter-{}", std::process::id()));
+        let tools = SystemTools {
+            home: home.clone(),
+            ..SystemTools::default()
+        };
+        assert_eq!(tools.vision_path(), None);
+        unpack(&home).unwrap();
+        assert!(home.join("helpers/vision/main.swift").is_file());
+        std::fs::create_dir_all(home.join("engine")).unwrap();
+        std::fs::write(home.join("engine/sanggar-vision"), "program").unwrap();
+        assert_eq!(
+            tools.vision_path(),
+            Some(home.join("engine/sanggar-vision"))
+        );
+        let _ = std::fs::remove_dir_all(home);
     }
 }

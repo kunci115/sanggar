@@ -120,12 +120,9 @@ cd sanggar
 cargo build --release
 ```
 
-**3. Product cut-out** (optional, for product ads):
-
-```sh
-brew install ffmpeg
-scripts/vision.sh
-```
+**3. For product ads and videos.** `brew install ffmpeg`. The photo cutter is built from **Setup**
+(it needs Apple's developer tools, `xcode-select --install`); `scripts/vision.sh` does the same
+from the command line.
 
 **4. The rest, from the page.** Open **Setup** in the studio. It lists what is there and what is
 missing, and fetches the models, the voice program (needs Python 3.10 or newer) and the writing

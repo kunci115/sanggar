@@ -80,6 +80,20 @@ pub trait Host: Send + Sync {
     fn unpack_engine(&self, _archive: &Path, _folder: &Path) -> Result<(), String> {
         Err("cannot unpack here".to_owned())
     }
+    /// Whether the photo cutter can be compiled here.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn can_build(&self) -> bool {
+        false
+    }
+    /// Compiles the photo cutter; `going` returns `false` to stop.
+    ///
+    /// # Complexity
+    /// O(1): one small source file.
+    fn build_cutter(&self, _going: &dyn Fn() -> bool) -> Result<(), String> {
+        Err("cannot build here".to_owned())
+    }
     /// Bytes free on the disk holding `folder`, if it can be told.
     ///
     /// # Complexity
@@ -270,6 +284,10 @@ impl Setup {
                 .map_or(0, |m| m.files.iter().map(|f| f.size).sum());
             return;
         }
+        if part.id == "cutter" && host.program("cutter").is_none() && host.can_build() {
+            part.installable = true;
+            return;
+        }
         let (ready, how) = match part.id {
             "speech" => {
                 let ready = host.speech_ready();
@@ -298,7 +316,7 @@ impl Setup {
                     "ffmpeg" => "Run: brew install ffmpeg",
                     "python" => "Run: brew install python",
                     "cutter" => {
-                        "Run scripts/vision.sh in the Sanggar source folder (needs: xcode-select --install), then restart Sanggar."
+                        "Run: xcode-select --install (Apple's developer tools), then check again."
                     }
                     "blender" => "Install Blender in Applications from https://www.blender.org",
                     _ => "",
@@ -460,6 +478,9 @@ impl Setup {
         }
         if id == "engine" {
             return self.fetch_engine();
+        }
+        if id == "cutter" {
+            return host.build_cutter(&|| !lock(&self.0.work).stop);
         }
         let files = self
             .0

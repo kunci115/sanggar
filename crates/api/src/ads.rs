@@ -160,7 +160,7 @@ fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
             "render": render,
             "video": studio.ads().video(id).is_some(),
             "tools": {
-                "vision": tools.vision.is_some(),
+                "vision": tools.vision_path().is_some(),
                 "ffmpeg": tools.ffmpeg_path().is_some(),
                 "voice": tools.voice_command().is_some(),
             },

@@ -577,9 +577,8 @@ impl Tools for SystemTools {
     /// O(p) pixels of the photo.
     fn cut(&self, photo: &Path, out: &Path) -> Result<(), String> {
         let program = self
-            .vision
-            .as_deref()
-            .ok_or("sanggar-vision is not built (scripts/vision.sh)")?;
+            .vision_path()
+            .ok_or("the photo cutter is not built yet: open Setup")?;
         let output = Command::new(program)
             .arg("cut")
             .args([photo, out])

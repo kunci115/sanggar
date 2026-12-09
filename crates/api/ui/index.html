@@ -972,7 +972,7 @@ function drawParts() {
     else if (p.progress || p.queued) {
       if (p.queued) row.append(element("span", "Waiting its turn", "meta"));
       row.append(button("Stop", "btn", ask("DELETE", p.id)));
-    } else if (p.installable) row.append(button(`${p.error ? "Try again" : "Download"} · ${gigabytes(p.size)}`, "btn", ask("POST", p.id)));
+    } else if (p.installable) row.append(button(p.size ? `${p.error ? "Try again" : "Download"} · ${gigabytes(p.size)}` : p.error ? "Try again" : "Build it", "btn", ask("POST", p.id)));
     else row.append(element("span", "Do this yourself", "meta"));
     return row;
   }));
@@ -1154,7 +1154,7 @@ async function adStep(step) {
   if (!reachable("ad", step)) return adStep(step - 1);
   show("ad" + step);
   const missing = [];
-  if (!found.tools.vision) missing.push("the photo cutter is not installed (run scripts/vision.sh)");
+  if (!found.tools.vision) missing.push("the photo cutter is not built (open Setup)");
   if (!found.tools.ffmpeg) missing.push("ffmpeg is not installed (brew install ffmpeg)");
   if (missing.length) tell(new Error(missing.join("; ")));
   if (step === 1) photos();
