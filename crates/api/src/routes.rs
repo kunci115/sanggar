@@ -814,6 +814,15 @@ mod tests {
     }
 
     #[test]
+    fn the_home_page_promises_a_film_from_one_sentence_and_says_the_agent_can_write_scenes() {
+        has(&[
+            "One sentence can become a short vertical film",
+            "or give the agent one sentence and let it write them",
+        ]);
+        assert!(!PAGE.contains("<span>You write the scenes, one line each."));
+    }
+
+    #[test]
     fn the_page_never_tells_a_marketer_to_run_a_script() {
         assert!(
             !PAGE.contains("scripts/tts.sh"),
