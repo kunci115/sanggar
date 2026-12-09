@@ -1,0 +1,10 @@
+# The picture engine, MIT: https://github.com/leejet/stable-diffusion.cpp
+# The release the studio was tested with. Its binaries need macOS 26 or newer.
+id = "engine"
+name = "stable-diffusion.cpp da1c031"
+
+[[file]]
+name = "sd-server.zip"
+url = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1203-da1c031/sd-master-da1c031-bin-Darwin-macOS-26.7.2-arm64.zip"
+size = 48012805
+sha256 = "994f41af5a98e65dd6229b866ee16a12e11e38e3e5c31cf8deed858b823a9a5d"

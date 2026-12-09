@@ -107,8 +107,10 @@ Lip sync, free editing of a timeline and user accounts are **not** there.
 
 ## Install
 
-**1. The engine.** Download or build stable-diffusion.cpp for macOS (Metal). Keep
-`libstable-diffusion.dylib` in the same folder as `sd-server`.
+**1. The engine.** Nothing to do on macOS 26 or newer: **Setup** in the page fetches the tested
+build of [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (48 MB, MIT). On an
+older system build it yourself, keep `libstable-diffusion.dylib` beside `sd-server`, and pass
+`--engine`.
 
 **2. Sanggar.**
 
@@ -138,7 +140,7 @@ is released when another needs the room, and the bar under the header says what 
 **5. Run.**
 
 ```sh
-target/release/sanggar serve --engine /path/to/sd-server --open
+target/release/sanggar serve --open
 ```
 
 The page opens in your browser. The first picture downloads the image models, so expect a wait.

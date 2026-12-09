@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sanggar_models::download::{self, fetch};
-use sanggar_models::manifest::Manifest;
+use sanggar_models::manifest::{ENGINE, Manifest, parse};
 use serde::Serialize;
 
 /// The writing model fetched when Ollama has none.
@@ -64,6 +64,21 @@ pub trait Host: Send + Sync {
     /// O(1).
     fn provided(&self, _id: &str) -> bool {
         false
+    }
+    /// Where a fetched picture engine would be used from; `None` when this machine cannot
+    /// run the one on offer, or the studio was told to use another.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn engine_slot(&self) -> Option<PathBuf> {
+        None
+    }
+    /// Unpacks the fetched engine `archive` into `folder`.
+    ///
+    /// # Complexity
+    /// O(b) in its size.
+    fn unpack_engine(&self, _archive: &Path, _folder: &Path) -> Result<(), String> {
+        Err("cannot unpack here".to_owned())
     }
     /// Bytes free on the disk holding `folder`, if it can be told.
     ///
@@ -248,6 +263,13 @@ impl Setup {
             part.installable = !part.ready;
             return;
         }
+        if part.id == "engine" && host.program("engine").is_none() && host.engine_slot().is_some() {
+            part.installable = true;
+            part.size = self
+                .engine()
+                .map_or(0, |m| m.files.iter().map(|f| f.size).sum());
+            return;
+        }
         let (ready, how) = match part.id {
             "speech" => {
                 let ready = host.speech_ready();
@@ -271,7 +293,7 @@ impl Setup {
                 host.program(name).is_some(),
                 match name {
                     "engine" => {
-                        "Put sd-server from https://github.com/leejet/stable-diffusion.cpp/releases in the data folder under engine/, then check again."
+                        "The ready-made engine needs macOS 26 or newer on Apple silicon. Otherwise build https://github.com/leejet/stable-diffusion.cpp and start Sanggar with --engine."
                     }
                     "ffmpeg" => "Run: brew install ffmpeg",
                     "python" => "Run: brew install python",
@@ -297,6 +319,32 @@ impl Setup {
         let (id, have, total) = lock(&self.0.work).now?;
         let name = PARTS.iter().find(|p| p.0 == id)?.1;
         Some((name, have, total))
+    }
+
+    /// The engine on offer.
+    ///
+    /// # Complexity
+    /// O(n) in the size of its manifest.
+    fn engine(&self) -> Result<Manifest, String> {
+        parse(ENGINE)
+    }
+
+    /// Fetches the engine's archive and unpacks it where it is used from.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn fetch_engine(&self) -> Result<(), String> {
+        let folder = self
+            .0
+            .host
+            .engine_slot()
+            .ok_or("this machine cannot run the engine on offer")?;
+        self.fetch_files(&[(self.engine()?, folder.clone())])?;
+        let archive = folder.join("sd-server.zip");
+        self.0.host.unpack_engine(&archive, &folder)?;
+        // The archive has served; keeping it would only take room.
+        let _ = std::fs::remove_file(archive);
+        Ok(())
     }
 
     /// Asks for a part to be fetched; it waits its turn.
@@ -410,15 +458,25 @@ impl Setup {
         if id == "writer" {
             return host.pull(WRITER, &mut |have, total| self.note(have, total));
         }
+        if id == "engine" {
+            return self.fetch_engine();
+        }
         let files = self
             .0
             .files
             .iter()
             .find(|f| f.id == id)
             .ok_or("nothing by that name")?;
+        self.fetch_files(&files.sets)
+    }
+
+    /// Fetches what the manifests miss into their folders.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn fetch_files(&self, sets: &[(Manifest, PathBuf)]) -> Result<(), String> {
         let _one = lock(&self.0.downloads);
-        let missing: Vec<_> = files
-            .sets
+        let missing: Vec<_> = sets
             .iter()
             .flat_map(|(manifest, dir)| manifest.missing(dir).into_iter().map(move |f| (f, dir)))
             .collect();
@@ -546,6 +604,44 @@ mod tests {
         let broken = settled(&setup, "voice");
         assert!(!broken.ready && broken.error.unwrap().contains("try again"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_missing_engine_is_offered_only_where_it_can_run() {
+        struct NoEngine(Option<PathBuf>);
+        impl Host for NoEngine {
+            fn program(&self, _: &str) -> Option<PathBuf> {
+                None
+            }
+            fn writer(&self) -> Writer {
+                Writer::NoOllama
+            }
+            fn pull(&self, _: &str, _: &mut dyn FnMut(u64, u64) -> bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn speech_ready(&self) -> bool {
+                false
+            }
+            fn install_speech(&self, _: &Path, _: &dyn Fn() -> bool) -> Result<(), String> {
+                Ok(())
+            }
+            fn engine_slot(&self) -> Option<PathBuf> {
+                self.0.clone()
+            }
+            fn free(&self, _: &Path) -> Option<u64> {
+                None
+            }
+        }
+        let offered = Setup::new(
+            Vec::new(),
+            Box::new(NoEngine(Some("/x".into()))),
+            Arc::default(),
+        );
+        let engine = part(&offered, "engine");
+        assert!(engine.installable && engine.size == 48_012_805);
+        let refused = Setup::new(Vec::new(), Box::new(NoEngine(None)), Arc::default());
+        let engine = part(&refused, "engine");
+        assert!(!engine.installable && engine.how.contains("macOS 26"));
     }
 
     #[test]

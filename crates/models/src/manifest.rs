@@ -51,6 +51,9 @@ pub const Z_IMAGE_TURBO: &str = include_str!("../manifests/z-image-turbo.toml");
 /// Draft video, downloaded into its own folder when first asked for.
 pub const WAN_DRAFT_VIDEO: &str = include_str!("../manifests/wan21-draft-video.toml");
 
+/// The picture engine's program, as one archive.
+pub const ENGINE: &str = include_str!("../manifests/sd-server.toml");
+
 /// The voice that reads captions aloud.
 pub const VOICE: &str = include_str!("../manifests/voice.toml");
 
@@ -169,7 +172,14 @@ mod tests {
 
     #[test]
     fn every_shipped_manifest_is_sound() {
-        for text in [Z_IMAGE_TURBO, WAN_DRAFT_VIDEO, WAN_ANIMATE, VOICE, TIMING] {
+        for text in [
+            Z_IMAGE_TURBO,
+            WAN_DRAFT_VIDEO,
+            WAN_ANIMATE,
+            VOICE,
+            TIMING,
+            ENGINE,
+        ] {
             assert!(parse(text).is_ok_and(|m| !m.files.is_empty()));
         }
     }

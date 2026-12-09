@@ -167,6 +167,19 @@ fn python() -> Option<PathBuf> {
     })
 }
 
+/// The major version of macOS.
+///
+/// # Complexity
+/// O(1).
+fn macos() -> Option<u32> {
+    let told = Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()?;
+    let told = String::from_utf8(told.stdout).ok()?;
+    told.trim().split('.').next()?.parse().ok()
+}
+
 /// This computer, as setup sees it.
 pub struct Machine {
     /// The studio's programs.
@@ -322,6 +335,49 @@ impl Host for Machine {
         matches!(id, "voice" | "timing") && self.tools.voice.is_some()
     }
 
+    /// The data folder's `engine`, when that is where the studio looks and the system is new
+    /// enough for the build on offer.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the path.
+    fn engine_slot(&self) -> Option<PathBuf> {
+        let folder = self.tools.home.join("engine");
+        let looked_for = self.engine.get()? == &folder.join("sd-server");
+        (looked_for && cfg!(target_arch = "aarch64") && macos().is_some_and(|major| major >= 26))
+            .then_some(folder)
+    }
+
+    /// Unpacks beside the destination first and moves the program in last, so a half-done
+    /// unpacking is never taken for an engine.
+    ///
+    /// # Complexity
+    /// O(b) in the size of the archive.
+    fn unpack_engine(&self, archive: &Path, folder: &Path) -> Result<(), String> {
+        let fresh = folder.join(".unpacking");
+        let said = |e: std::io::Error| e.to_string();
+        if fresh.exists() {
+            std::fs::remove_dir_all(&fresh).map_err(said)?;
+        }
+        let unpacked = Command::new("/usr/bin/ditto")
+            .args(["-x", "-k"])
+            .args([archive, &fresh])
+            .status()
+            .map_err(said)?;
+        if !unpacked.success() || !fresh.join("sd-server").is_file() {
+            return Err("the archive did not unpack to an engine".to_owned());
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&fresh)
+            .map_err(said)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .collect();
+        names.sort_by_key(|name| name == "sd-server");
+        for name in names {
+            std::fs::rename(fresh.join(&name), folder.join(&name)).map_err(said)?;
+        }
+        std::fs::remove_dir_all(fresh).map_err(said)
+    }
+
     /// Asks `df` about the nearest folder that exists.
     ///
     /// # Complexity
@@ -378,5 +434,35 @@ mod tests {
         machine.tools.voice = Some(PathBuf::from("/somewhere/sanggar-tts"));
         assert!(machine.provided("voice") && machine.provided("timing"));
         assert!(!machine.provided("pictures"));
+    }
+
+    #[test]
+    fn an_engine_is_unpacked_only_when_the_archive_holds_one() {
+        let home = std::env::temp_dir().join(format!("sanggar-engine-{}", std::process::id()));
+        let from = home.join("from");
+        let into = home.join("engine");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&into).unwrap();
+        std::fs::write(from.join("sd-server"), "program").unwrap();
+        std::fs::write(from.join("lib.dylib"), "library").unwrap();
+        let archive = home.join("e.zip");
+        let zip = || {
+            Command::new("/usr/bin/ditto")
+                .args(["-c", "-k"])
+                .args([&from, &archive])
+                .status()
+                .unwrap()
+        };
+        let machine = Machine {
+            tools: SystemTools::default(),
+            engine: Arc::default(),
+        };
+        assert!(zip().success());
+        machine.unpack_engine(&archive, &into).unwrap();
+        assert!(into.join("sd-server").is_file() && into.join("lib.dylib").is_file());
+        std::fs::remove_file(from.join("sd-server")).unwrap();
+        assert!(zip().success());
+        assert!(machine.unpack_engine(&archive, &into).is_err());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
