@@ -100,6 +100,7 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 | Story video | up to 15 scenes, one line each, become a narrated anime or realistic film |
 | Explainer | a few lines in your language become an animated short with captions and a voice, drawn from code |
 | Agent | write only a topic; a local model writes the lines and picks 3D scenes ([Ollama](https://ollama.com)) |
+| Publish | schedule finished films to YouTube Shorts, or a story in connected parts, after you approve each one |
 | Setup | one screen lists what is missing, fetches it with a button and shows what is loading |
 | Download | video as 720p or 1080p (enlarged) MP4, optionally smoothed to 48 fps |
 | Local API and MCP | script it, or let an assistant drive it |
@@ -147,9 +148,10 @@ before you ask, downloads are checked and continue after a break, and a full dis
 before starting. `scripts/tts.sh` and `scripts/stage.sh` remain for using models or programs kept
 elsewhere.
 
-> **Not yet tried end to end:** the real download of the voice program (from PyPI), the voice and
-> timing models and the writing model through **Setup**. The engine download and the photo cutter
-> build were run for real; the others are covered by tests only.
+> **Not yet tried end to end:** a real upload to a YouTube channel (sign-in, upload and schedule
+> are tested against stand-ins), and the real download through **Setup** of the voice program
+> (PyPI), the voice and timing models and the writing model. The engine download, the photo cutter
+> build and the Wikipedia look-up were run for real; the rest is covered by tests only.
 
 One large model uses the memory at a time (picture engine, voice, writing agent or 3D); the engine
 is released when another needs the room, and the bar under the header says what is being loaded.
@@ -243,6 +245,32 @@ drawn over them by the studio, so any language works. Install
 [Blender](https://www.blender.org) (**Setup** shows whether it is found; `scripts/stage.sh` is
 only for a Blender kept elsewhere). Expect a few minutes of
 rendering for each minute of video (Apple M5, 720p).
+
+### Publish to YouTube Shorts
+
+**Publish** in the header sends finished explainer films to **your own** YouTube channel. Nothing
+is posted by itself: each film is added by you, or approved by you if the agent made it.
+
+1. **Connect once.** In your own Google Cloud project turn on *YouTube Data API v3*, set up the
+   consent screen, add yourself as a test user and create an OAuth client of type *Desktop app*.
+   Paste its id and secret into **Publish**, then press *Sign in with Google*. Only the
+   upload permission is asked for. The secret and the sign-in stay in `publish/youtube.json` in
+   the data folder, readable only by you.
+2. **Schedule a film.** Pick an explainer, a title and the time it should go public. It is sent
+   up to an hour before as a private video with a publish time, so YouTube turns it public on
+   the minute; `#Shorts` is added to the description. A failed try is repeated after 5 and 20
+   minutes, then waits for you.
+3. **Tell a story in parts.** Write who and where, and a title for each part. For each part the
+   agent is given the premise, a short account of every earlier part and where this one sits, so
+   the parts follow each other and the last one closes the story. Parts fall one period apart.
+   The finished film waits in the queue until you watch it and press *Approve*.
+4. **References.** *Look up* asks Wikipedia (only your search words are sent, only when you press
+   the button or write a part) and hands the extracts, with their links, to the agent as the only
+   facts it may add. It can still be wrong: watch each film.
+
+The studio must be running when a post is due. Google's rules can change: videos from a project
+that has not passed Google's audit may be kept private by YouTube, and a project in testing may
+ask you to sign in again after about a week. The queue shows what YouTube answered.
 
 ### Product ads
 
@@ -418,6 +446,7 @@ the queue with it.
 | `sanggar-media` | atomic writes, PNG and WAV, settings stored inside PNGs |
 | `sanggar-ad` | ad storyboard, compositing, camera moves, music (no I/O) |
 | `sanggar-app` | one instance per folder, background worker, cancel, resume; `room` (one large model at a time), `setup` (what is missing, installers), `machine` (finds tools, unpacks helpers), `director` (the agent's rules) |
+| `sanggar-publish` | what is posted and when (no I/O), series briefs, Google sign-in with PKCE, YouTube resumable upload, Wikipedia look-up |
 | `sanggar-api` | local HTTP, the web page, MCP |
 | `sanggar-cli` | `serve`, `mcp`, headless generation |
 
@@ -454,6 +483,7 @@ Tests need neither a model nor the engine.
 | Jobs are slow or the machine swaps | close other applications; use a smaller size |
 | A second studio will not start | one runs per data folder; stop the other one |
 | Download stopped | submit again; it resumes |
+| A post failed | the queue shows YouTube's reason; press *Try again*. *Sign in again* if it says the sign-in expired |
 
 ## Limits
 
@@ -478,6 +508,7 @@ Tests need neither a model nor the engine.
 | Voice-over for ads | in the application, Mac only |
 | Explainer from a topic (local agent) | done, drafts need reading before use |
 | Setup installs what is missing | engine and cutter tested; the rest not yet |
+| Publish to YouTube Shorts, scheduled series | built and tested against stand-ins; not yet with a real channel |
 | `.app` for people without Rust | not started (the Tauri bundle exists but is not the tested path) |
 | Linux and Windows with NVIDIA | not started; see [HARDWARE.md](docs/HARDWARE.md) |
 | Remote engines | to be decided |
