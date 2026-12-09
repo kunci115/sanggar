@@ -3,3 +3,4 @@
 *.gguf
 *.safetensors
 .env
+__pycache__/
