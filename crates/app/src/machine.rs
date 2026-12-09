@@ -400,6 +400,8 @@ impl Host for Machine {
             "ffmpeg" => self.tools.ffmpeg_path(),
             "cutter" => self.tools.vision_path(),
             "blender" => self.tools.blender().or_else(|| self.tools.stage.clone()),
+            "chrome" => self.tools.chrome_path(),
+            "node" => self.tools.node_path(),
             "python" => python().or_else(|| self.tools.voice.clone()),
             _ => None,
         }

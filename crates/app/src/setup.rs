@@ -183,7 +183,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The names, uses and importance of the parts, in the order they are shown.
-const PARTS: [(&str, &str, &str, bool); 13] = [
+const PARTS: [(&str, &str, &str, bool); 15] = [
     (
         "engine",
         "Picture engine (sd-server)",
@@ -221,6 +221,13 @@ const PARTS: [(&str, &str, &str, bool); 13] = [
     ),
     ("cutter", "Photo cutter", "product ads", false),
     ("blender", "Blender", "3D explainers", false),
+    (
+        "chrome",
+        "Google Chrome",
+        "the closing card of a story",
+        false,
+    ),
+    ("node", "Node", "the closing card of a story", false),
     (
         "writer",
         "Writing agent",
@@ -353,6 +360,8 @@ impl Setup {
                         "Run: xcode-select --install (Apple's developer tools), then check again."
                     }
                     "blender" => "Install Blender in Applications from https://www.blender.org",
+                    "chrome" => "Install Chrome in Applications from https://www.google.com/chrome",
+                    "node" => "Run: brew install node",
                     _ => "",
                 },
             ),
@@ -575,7 +584,7 @@ mod tests {
 
     impl Host for Fake {
         fn program(&self, name: &str) -> Option<PathBuf> {
-            (name != "blender").then(|| PathBuf::from(name))
+            (!["blender", "chrome"].contains(&name)).then(|| PathBuf::from(name))
         }
         fn writer(&self) -> Writer {
             if lock(&self.pulled).is_empty() {
@@ -640,6 +649,17 @@ mod tests {
     }
 
     #[test]
+    fn the_closing_card_parts_are_optional_and_say_how_to_get_them() {
+        let dir = std::env::temp_dir().join(format!("sanggar-setup-card-{}", std::process::id()));
+        let setup = Setup::new(voice(&dir, 7), Box::new(Fake::default()), Arc::default());
+        for name in ["chrome", "node"] {
+            let found = part(&setup, name);
+            assert!(!found.essential, "{name} is optional");
+        }
+        assert!(part(&setup, "chrome").how.contains("Chrome"));
+    }
+
+    #[test]
     fn says_what_is_there_and_how_to_get_the_rest() {
         let dir = std::env::temp_dir().join(format!("sanggar-setup-{}", std::process::id()));
         let setup = Setup::new(voice(&dir, 7), Box::new(Fake::default()), Arc::default());
@@ -651,6 +671,9 @@ mod tests {
         let model = part(&setup, "voice");
         assert!(model.installable && model.size == 7);
         assert!(setup.install("blender").is_err());
+        let chrome = part(&setup, "chrome");
+        assert!(!chrome.ready && !chrome.installable && chrome.how.contains("google.com/chrome"));
+        assert!(part(&setup, "node").ready);
         assert!(part(&setup, "timing").ready, "provided elsewhere");
         assert!(setup.install("nothing").is_err());
 
