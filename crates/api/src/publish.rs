@@ -8,7 +8,7 @@ use sanggar_publish::research;
 use sanggar_publish::series::{Part, Series, recap_of};
 use serde_json::{Value, json};
 
-use crate::ads::told;
+use crate::ads::{progress, told};
 use crate::routes::{Outgoing, parameter, refusal, reply};
 
 /// Answers a request under `/api/publish`.
@@ -29,6 +29,9 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("GET", ["research"]) => look_up(query),
         ("POST", ["posts"]) => add_post(studio, body),
         ("DELETE", ["posts", id]) => with_id(id, |id| studio.publisher().remove_post(id), studio),
+        ("POST", ["posts", id, "approve"]) => {
+            with_id(id, |id| studio.publisher().approve(id), studio)
+        }
         ("POST", ["posts", id, "retry"]) => {
             with_id(id, |id| studio.publisher().retry_post(id), studio)
         }
@@ -38,6 +41,10 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         }
         ("POST", ["series", id, "write"]) => match id.parse() {
             Ok(id) => write(studio, id, body),
+            Err(_) => Err(Error::Missing),
+        },
+        ("POST", ["series", id, "make"]) => match id.parse() {
+            Ok(id) => make(studio, id, body),
             Err(_) => Err(Error::Missing),
         },
         ("POST", ["series", id, "attach"]) => match id.parse() {
@@ -87,6 +94,12 @@ fn overview(studio: &Studio) -> Outgoing {
         posts,
         series,
     } = studio.publisher().overview();
+    // How the film of each part stands, by explainer number.
+    let making: serde_json::Map<String, Value> = series
+        .iter()
+        .flat_map(|s| s.parts.iter().filter_map(|p| p.explainer))
+        .map(|e| (e.to_string(), progress(studio.explainers().rendering(e))))
+        .collect();
     reply(
         200,
         &json!({
@@ -95,6 +108,7 @@ fn overview(studio: &Studio) -> Outgoing {
             "problem": problem,
             "posts": posts,
             "series": series,
+            "making": making,
             "now": publisher::now(),
         }),
     )
@@ -262,7 +276,73 @@ fn attach(studio: &Studio, id: u32, body: &[u8]) -> Result<Outgoing, Error> {
             &format!("explainers/{explainer}/film.mp4"),
             &recap,
             Some(explainer),
+            true,
         )
         .map_err(mapped)?;
     Ok(overview(studio))
+}
+
+/// Has the agent write part `part`, then makes its film. The film is scheduled by the
+/// publisher once it exists, and waits for a person to approve it.
+///
+/// # Complexity
+/// O(c) in the sizes involved; the model and the film dominate.
+fn make(studio: &Studio, id: u32, body: &[u8]) -> Result<Outgoing, Error> {
+    let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let part = asked
+        .get("part")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| Error::Invalid("`part` must be a number".to_owned()))?;
+    let written = write_part(studio, id, part, &asked)?;
+    let explainers = studio.explainers();
+    let name = studio
+        .publisher()
+        .overview()
+        .series
+        .iter()
+        .find(|s| s.id == id)
+        .map_or_else(String::new, |s| format!("{} · part {}", s.title, part + 1));
+    let made = explainers.create(&name.chars().take(100).collect::<String>())?;
+    let mut one = explainers.get(made)?;
+    one.template = "stage".to_owned();
+    one.labels = written.lines.iter().map(|_| "compose".to_owned()).collect();
+    one.lines = written.lines;
+    one.signs = written.signs;
+    one.shots = written.shots;
+    one.voice = true;
+    one.music = true;
+    one.language = "other".to_owned();
+    explainers.save(made, &one)?;
+    studio.publisher().making(id, part, made).map_err(mapped)?;
+    explainers.render(made)?;
+    Ok(overview(studio))
+}
+
+/// The agent's draft of one part, with references first if they were asked for.
+///
+/// # Complexity
+/// O(c) in the sizes involved; the model dominates.
+fn write_part(
+    studio: &Studio,
+    id: u32,
+    part: usize,
+    asked: &Value,
+) -> Result<sanggar_app::director::Draft, Error> {
+    let searched = asked
+        .get("research")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let lang = asked.get("lang").and_then(Value::as_str).unwrap_or("en");
+    let references = if searched.is_empty() {
+        Vec::new()
+    } else {
+        research::search(searched, lang).map_err(Error::Invalid)?
+    };
+    let brief = studio
+        .publisher()
+        .brief(id, part, &research::facts(&references))
+        .map_err(mapped)?;
+    studio.explainers().direct(&brief)
 }

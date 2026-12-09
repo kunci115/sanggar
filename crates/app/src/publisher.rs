@@ -397,6 +397,7 @@ impl Publisher {
             description: new.description,
             tags: new.tags,
             at: new.at,
+            approved: true,
             state: State::Waiting,
             not_before: 0,
             tries: 0,
@@ -522,6 +523,7 @@ impl Publisher {
         film: &str,
         recap: &str,
         explainer: Option<u32>,
+        approved: bool,
     ) -> Result<u32, Error> {
         self.film_path(film)?;
         let mut book = lock(&self.book);
@@ -566,6 +568,7 @@ impl Publisher {
             ),
             tags: vec![],
             at: when,
+            approved,
             state: State::Waiting,
             not_before: 0,
             tries: 0,
@@ -588,12 +591,89 @@ impl Publisher {
         Ok(number)
     }
 
+    /// Says a post may go out.
+    ///
+    /// # Complexity
+    /// O(n) for n posts.
+    pub fn approve(&self, id: u32) -> Result<(), Error> {
+        let mut book = lock(&self.book);
+        let post = book
+            .posts
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or(Error::Missing)?;
+        post.approved = true;
+        self.keep(&book)
+    }
+
+    /// Records which explainer is making part `index` of series `id`.
+    ///
+    /// # Complexity
+    /// O(n) for n series.
+    pub fn making(&self, id: u32, index: usize, explainer: u32) -> Result<(), Error> {
+        let mut book = lock(&self.book);
+        let part = book
+            .series
+            .iter_mut()
+            .find(|s| s.id == id)
+            .and_then(|s| s.parts.get_mut(index))
+            .ok_or(Error::Missing)?;
+        part.explainer = Some(explainer);
+        part.post = None;
+        self.keep(&book)
+    }
+
+    /// Schedules the parts whose film has been made since. Their posts wait for approval,
+    /// because nobody has watched what the agent wrote.
+    ///
+    /// # Complexity
+    /// O(p) for p parts, plus the files of those adopted.
+    pub fn adopt(&self) {
+        let ready: Vec<(u32, usize, u32)> = lock(&self.book)
+            .series
+            .iter()
+            .flat_map(|s| {
+                s.parts.iter().enumerate().filter_map(move |(at, part)| {
+                    part.explainer
+                        .filter(|_| part.post.is_none())
+                        .map(|e| (s.id, at, e))
+                })
+            })
+            .collect();
+        for (series, index, explainer) in ready {
+            let film = format!("explainers/{explainer}/film.mp4");
+            if self.film_path(&film).is_err() {
+                continue;
+            }
+            let recap = self.recap(explainer);
+            let _ = self.attach(series, index, &film, &recap, Some(explainer), false);
+        }
+    }
+
+    /// A short account of an explainer's lines, for the parts after it.
+    ///
+    /// # Complexity
+    /// O(s) in the size of its file.
+    fn recap(&self, explainer: u32) -> String {
+        let path = self
+            .home
+            .join(format!("explainers/{explainer}/explainer.json"));
+        let lines: Vec<String> = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|v| v.get("lines").cloned())
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        series::recap_of(&lines)
+    }
+
     /// Sends the post that is due, if there is one. Whether one was handled.
     ///
     /// # Complexity
     /// O(n + s) for n posts and a file of s bytes.
     pub fn tick(&self, now: u64) -> bool {
         let _one = lock(&self.sending);
+        self.adopt();
         if !self.sender.connected() {
             return false;
         }
@@ -914,10 +994,10 @@ mod tests {
         let (_dir, publisher, _) = setup(true);
         let id = publisher.add_series(story()).expect("series");
         let first = publisher
-            .attach(id, 0, "explainers/1/film.mp4", "She drills.", Some(1))
+            .attach(id, 0, "explainers/1/film.mp4", "She drills.", Some(1), true)
             .expect("one");
         let third = publisher
-            .attach(id, 2, "explainers/1/film.mp4", "", None)
+            .attach(id, 2, "explainers/1/film.mp4", "", None, true)
             .expect("three");
         let overview = publisher.overview();
         let at = |n: u32| overview.posts.iter().find(|p| p.id == n).map(|p| p.at);
@@ -928,7 +1008,7 @@ mod tests {
         assert!(publisher.brief(id, 3, "").is_err());
         // Doing it again moves the post instead of adding another.
         let again = publisher
-            .attach(id, 0, "explainers/1/film.mp4", "", None)
+            .attach(id, 0, "explainers/1/film.mp4", "", None, true)
             .expect("again");
         assert_eq!(again, first);
         assert_eq!(publisher.overview().posts.len(), 2);
@@ -939,10 +1019,10 @@ mod tests {
         let (_dir, publisher, _) = setup(true);
         let id = publisher.add_series(story()).expect("series");
         publisher
-            .attach(id, 0, "explainers/1/film.mp4", "", None)
+            .attach(id, 0, "explainers/1/film.mp4", "", None, true)
             .expect("one");
         publisher
-            .attach(id, 1, "explainers/1/film.mp4", "", None)
+            .attach(id, 1, "explainers/1/film.mp4", "", None, true)
             .expect("two");
         assert!(publisher.tick(2_000_000));
         publisher.remove_series(id).expect("remove");
@@ -956,7 +1036,7 @@ mod tests {
         let (dir, publisher, _) = setup(true);
         let id = publisher.add_series(story()).expect("series");
         publisher
-            .attach(id, 0, "explainers/1/film.mp4", "", None)
+            .attach(id, 0, "explainers/1/film.mp4", "", None, true)
             .expect("one");
         let account = Arc::new(Account::open(
             &dir.path().join("a.json"),
@@ -1069,5 +1149,42 @@ mod tests {
         assert!(account.connected(), "{:?}", account.problem());
         let saved = std::fs::read_to_string(dir.path().join("youtube.json")).expect("saved");
         assert!(saved.contains("\"refresh\": \"R\""));
+    }
+
+    #[test]
+    fn what_the_agent_made_waits_for_a_person_before_it_goes() {
+        let (dir, publisher, fake) = setup(true);
+        let id = publisher.add_series(story()).expect("series");
+        std::fs::write(
+            dir.path().join("explainers/1/explainer.json"),
+            r#"{"lines":["She drills.","She finds a trace."]}"#,
+        )
+        .expect("lines");
+        publisher.making(id, 0, 1).expect("making");
+        // Nothing is queued until the film exists; here it does.
+        assert!(
+            !publisher.tick(2_000_000),
+            "the post it makes is not approved"
+        );
+        let post = publisher.overview().posts.remove(0);
+        assert!(!post.approved);
+        assert_eq!(post.part, 1);
+        assert!(lock(&fake.sent).is_empty());
+        let recap = publisher.overview().series.remove(0).parts.remove(0).recap;
+        assert_eq!(recap, "She drills. She finds a trace.");
+        publisher.approve(post.id).expect("approve");
+        assert!(publisher.tick(2_000_000));
+        assert_eq!(lock(&fake.sent).len(), 1);
+        assert_eq!(publisher.approve(99), Err(Error::Missing));
+    }
+
+    #[test]
+    fn a_part_without_a_film_is_not_scheduled() {
+        let (_dir, publisher, _) = setup(true);
+        let id = publisher.add_series(story()).expect("series");
+        publisher.making(id, 1, 7).expect("making");
+        assert!(!publisher.tick(2_000_000));
+        assert!(publisher.overview().posts.is_empty());
+        assert_eq!(publisher.making(id, 9, 1), Err(Error::Missing));
     }
 }

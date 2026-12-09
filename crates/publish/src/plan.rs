@@ -50,6 +50,9 @@ pub struct Post {
     pub tags: Vec<String>,
     /// When it becomes public, in seconds since 1970.
     pub at: u64,
+    /// Whether a person has said it may go out. What an agent made waits for this.
+    #[serde(default = "yes")]
+    pub approved: bool,
     /// Where it stands.
     pub state: State,
     /// Not tried before this time (backoff after a failure).
@@ -64,6 +67,14 @@ pub struct Post {
     /// Why the last attempt failed.
     #[serde(default)]
     pub error: Option<String>,
+}
+
+/// The default of [`Post::approved`].
+///
+/// # Complexity
+/// O(1).
+fn yes() -> bool {
+    true
 }
 
 /// Why a post cannot be accepted.
@@ -133,7 +144,7 @@ pub fn slots(first: u64, every: u64, count: u32) -> Vec<u64> {
 pub fn due(posts: &[Post], now: u64) -> Option<u32> {
     posts
         .iter()
-        .filter(|p| p.state == State::Waiting)
+        .filter(|p| p.state == State::Waiting && p.approved)
         .filter(|p| p.not_before <= now && p.at.saturating_sub(LEAD) <= now)
         .min_by_key(|p| (p.at, p.id))
         .map(|p| p.id)
@@ -225,6 +236,7 @@ mod tests {
             description: String::new(),
             tags: vec![],
             at,
+            approved: true,
             state: State::Waiting,
             not_before: 0,
             tries: 0,
@@ -248,6 +260,15 @@ mod tests {
         assert_eq!(due(&posts, 4_000), Some(2), "one lead early");
         assert_eq!(due(&posts, 1_399), None, "nothing is within its lead yet");
         assert_eq!(due(&posts, 1_000_000), Some(2), "late ones go in order");
+    }
+
+    #[test]
+    fn what_nobody_approved_is_never_due() {
+        let mut waiting = post(1, 0);
+        waiting.approved = false;
+        assert_eq!(due(&[waiting.clone()], 100), None);
+        waiting.approved = true;
+        assert_eq!(due(&[waiting], 100), Some(1));
     }
 
     #[test]

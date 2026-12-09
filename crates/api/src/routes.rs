@@ -1037,6 +1037,12 @@ mod tests {
         );
         assert_eq!(status, 400);
         assert_eq!(server.call("DELETE", "/api/publish/series/1", "").0, 200);
+        assert_eq!(
+            server.call("POST", "/api/publish/posts/9/approve", "").0,
+            404
+        );
+        let (status, _) = server.call("POST", "/api/publish/series/9/make", r#"{"part":0}"#);
+        assert_eq!(status, 404, "a series that is not there is not written");
         assert_eq!(server.call("GET", "/api/publish/nothing", "").0, 404);
         assert_eq!(server.call("GET", "/api/publish/research?q=", "").0, 400);
     }
