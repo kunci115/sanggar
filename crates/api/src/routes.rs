@@ -809,6 +809,11 @@ mod tests {
     }
 
     #[test]
+    fn redrawing_every_picture_asks_twice_and_small_targets_are_44px_tall() {
+        has(&["Sure? Redraws ${drawn} pictures", "min-height:44px"]);
+    }
+
+    #[test]
     fn the_page_never_tells_a_marketer_to_run_a_script() {
         assert!(
             !PAGE.contains("scripts/tts.sh"),

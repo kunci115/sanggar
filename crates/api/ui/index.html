@@ -21,6 +21,9 @@ header{display:flex;align-items:center;gap:24px;padding:12px 32px;border-bottom:
 #steps button.now{color:var(--ink)} #steps button.now i{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 #steps button.done i{color:var(--ok);border-color:var(--ok)}
 #steps button:disabled{cursor:default;opacity:.6}
+#steps button,#close,label:has(>input[type=checkbox]){min-height:44px}
+label:has(>input[type=checkbox]){display:inline-flex;align-items:center;gap:8px}
+#close{display:inline-flex;align-items:center;padding:0 8px}
 main{max-width:1040px;margin:0 auto;padding:40px 32px}
 h1{font-size:40px;line-height:1.1;letter-spacing:-.025em;margin:0 0 12px;text-wrap:balance}
 h2{font-size:28px;line-height:1.2;letter-spacing:-.02em;margin:0 0 8px}
@@ -2309,7 +2312,18 @@ const story = {
       const text = element("p", `${number + 1}. ${scene.text}`);
       const parts = [this.art(job, false, "Not drawn yet"), text];
       if (number === 0) {
-        parts.push(button(anchor ? "Draw again (redoes all)" : "Draw", "btn", () => this.ask("anchor")));
+        // Drawing the first picture again throws away every other picture, so it asks twice.
+        const first = button(anchor ? "Draw again (redoes all)" : "Draw", "btn", () => {
+          const drawn = this.data.scenes.filter((s) => s.still).length;
+          if (anchor && drawn > 1 && !first.dataset.sure) {
+            first.dataset.sure = "1";
+            first.textContent = `Sure? Redraws ${drawn} pictures`;
+            setTimeout(() => { delete first.dataset.sure; first.textContent = "Draw again (redoes all)"; }, 5000);
+            return;
+          }
+          this.ask("anchor");
+        });
+        parts.push(first);
         return parts;
       }
       const change = element("select");
