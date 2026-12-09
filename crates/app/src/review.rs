@@ -37,7 +37,7 @@ pub struct Report {
 /// O(1).
 pub fn inspect_args(video: &std::path::Path) -> Vec<String> {
     let filter = "freezedetect=n=0.003:d=1.2,blackdetect=d=0.25:pix_th=0.1,\
-                  select='gt(scene,0.3)',showinfo";
+                  select='gt(scene,0.12)',showinfo";
     let mut args: Vec<String> = ["-hide_banner", "-nostats", "-i"]
         .map(str::to_owned)
         .to_vec();
@@ -203,6 +203,13 @@ mod tests {
             .collect();
         let text = format!("  Duration: 00:00:15.00, start: 0\n{cuts}    I:         -16.4 LUFS\n");
         assert_eq!(read(&text).issues, vec![]);
+    }
+
+    #[test]
+    fn cuts_between_pictures_of_one_look_are_found_at_a_low_threshold() {
+        // Measured on two cartoon films: 0.3 found none of their cuts, 0.12 found every one.
+        let args = inspect_args(std::path::Path::new("a.mp4")).join(" ");
+        assert!(args.contains("gt(scene,0.12)"), "{args}");
     }
 
     #[test]
