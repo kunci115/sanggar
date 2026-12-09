@@ -355,7 +355,7 @@ fn sound(tools: &dyn Tools, folder: &Path, one: &Explainer) -> Result<Sound, Str
     let times = if one.voice {
         let noted = folder.join("voice.times");
         let record = folder.join("voice.txt");
-        let how = manner(&one.tone);
+        let how = manner(&one.tone, "");
         // Speaking takes far longer than drawing, so it is done again only when the words
         // or the manner differ.
         let script = format!("{how}\n{}", one.lines.join("\n"));

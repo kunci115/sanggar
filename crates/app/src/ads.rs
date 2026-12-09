@@ -508,7 +508,7 @@ impl Work {
         let _ = std::fs::remove_file(&video);
         let total: u32 = self.scene.shots.iter().map(|s| s.frames).sum();
         let music = beat(total / FPS);
-        let voice = (self.voice.as_str(), manner(&self.style));
+        let voice = (self.voice.as_str(), manner(&self.style, ""));
         let sound = soundtrack(self.tools.as_ref(), &self.folder, &music, voice)?;
         let mut encoder = self.tools.encoder(self.output, FPS, &sound, &partial)?;
         let mut done = 0;
@@ -569,11 +569,15 @@ const MOST_SPOKEN: usize = 220;
 /// The ways a voice-over can be spoken.
 pub(crate) const STYLES: [&str; 3] = ["energetic", "friendly", "serious"];
 
+/// Who can be asked to speak; empty leaves it to the style.
+#[cfg(test)]
+pub(crate) const SPEAKERS: [&str; 2] = ["woman", "man"];
+
 /// The description of a voice given to the speech model.
 ///
 /// # Complexity
 /// O(1).
-pub(crate) fn manner(style: &str) -> &'static str {
+pub(crate) fn manner(style: &str, _speaker: &str) -> &'static str {
     match style {
         "energetic" => "A young man, energetic and excited advertising voice, fast pace",
         "serious" => "A middle-aged man, deep serious voice, confident, steady pace",
@@ -1016,5 +1020,18 @@ mod tests {
         bench.ads.render(id, bench.material()).unwrap();
         assert_eq!(bench.wait(id), Render::Failed("no space".into()));
         assert_eq!(bench.ads.video(id), None);
+    }
+
+    #[test]
+    fn the_speaker_chooses_a_woman_or_a_man() {
+        for style in STYLES.iter().copied().chain([""]) {
+            assert!(manner(style, "woman").contains("woman"), "{style}");
+            let man = manner(style, "man");
+            assert!(man.contains(" man,") && !man.contains("woman"), "{style}");
+        }
+        // Left open, each style keeps the voice it always had.
+        assert!(manner("friendly", "").contains("woman"));
+        assert!(manner("serious", "").contains(" man,"));
+        assert!(SPEAKERS.contains(&"woman") && !SPEAKERS.contains(&"robot"));
     }
 }

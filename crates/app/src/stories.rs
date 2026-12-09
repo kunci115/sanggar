@@ -299,7 +299,7 @@ fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> R
         vec![0; seconds as usize * RATE as usize]
     };
     let script = script(story);
-    let voice = (script.as_str(), manner(&story.tone));
+    let voice = (script.as_str(), manner(&story.tone, ""));
     let sound = soundtrack(tools, folder, &music, voice)?;
     let part = folder.join("film.part");
     let video = folder.join("film.mp4");
