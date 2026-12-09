@@ -274,7 +274,10 @@ Each line is one scene of about two seconds.
    anime, ink cartoon or realistic), upright or wide, 480p or 720p. *In every shot* keeps your subject the same; the
    camera movement and a guard rail against stray people and vehicles are under
    *Camera and guard rails*.
-2. **Pictures:** one picture first, to approve the style. The others start from it; say per
+2. **Pictures:** one picture first, to approve the style. You can give a picture of your own on the
+   first step; the first scene is then redrawn from it in the chosen look (it keeps the layout and
+   the colours, not every detail), and the other scenes follow. Tried once, with a frame of our own
+   ride film in the ink look. The others start from it; say per
    scene how far it may differ, and redraw any you dislike.
 3. **Motion:** say what moves in each scene. All clips are queued at once, so you can close the
    page; the studio must stay running and the Mac awake.
@@ -458,6 +461,7 @@ curl -s "http://127.0.0.1:$PORT/api/jobs" \
 | `POST /api/estimate` | how long a job would take |
 | `GET /api/loras` | LoRA files available |
 | `GET /api/status` | state of the studio |
+| `POST /api/stories/{id}/reference` | a PNG or JPEG (raw body, up to 8 MB) the first scene is redrawn from; an empty body takes it away |
 | `GET /api/stories/{id}/check`, `/sheet` | what is worth mending in the finished film (JSON); twelve moments of it as one PNG |
 | `POST /api/stories/direct` | the agent drafts the scenes of a story film from `{"topic"}`; nothing is saved |
 | `POST /api/ads`, `GET /api/ads` | new ad `{"name"}`; list |
