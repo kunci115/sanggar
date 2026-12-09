@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::entities::{
     DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, crowd, detect, dried,
-    resolve, sank, stood_in, wanted, weather,
+    matching, resolve, sank, stood_in, wanted, weather,
 };
 use crate::recipes::{Recipes, is_built};
 
@@ -471,6 +471,14 @@ pub fn read_open(
                 }
             })
             .collect();
+        // What a made thing stands for in the catalog, so the catalog's own is not added beside it.
+        let stands_for: Vec<(&str, &str)> = resolved
+            .iter()
+            .filter_map(|r| match &r.resolution {
+                Resolution::Custom(name) => Some((name.as_str(), matching(&r.entity)?)),
+                _ => None,
+            })
+            .collect();
         let mut things: Vec<Prop> = Vec::new();
         for one in &resolved {
             let name = match &one.resolution {
@@ -494,7 +502,8 @@ pub fn read_open(
         }
         // What the line itself mentions is shown too, even when the agent left it out.
         for asset in detect(&line) {
-            if things.len() < DRAWN_NOW && things.iter().all(|p| p.thing != asset) {
+            let replaced = stands_for.iter().any(|(_, stood)| *stood == asset);
+            if !replaced && things.len() < DRAWN_NOW && things.iter().all(|p| p.thing != asset) {
                 things.push(Prop {
                     thing: asset.to_owned(),
                     action: "appear".to_owned(),
@@ -527,7 +536,13 @@ pub fn read_open(
             .to_owned();
         // What sinks goes under, whatever the agent chose for it.
         if sank(&line) {
-            for prop in things.iter_mut().filter(|p| p.thing == "ship") {
+            let ships = |p: &Prop| {
+                p.thing == "ship"
+                    || stands_for
+                        .iter()
+                        .any(|(made, stood)| *made == p.thing && *stood == "ship")
+            };
+            for prop in things.iter_mut().filter(|p| ships(p)) {
                 "sink".clone_into(&mut prop.action);
             }
         }
@@ -795,6 +810,35 @@ mod tests {
         assert!(
             parts.contains("def graded") && parts.contains("GRADE = [1.0, 1.0]"),
             "toy is the plain grade"
+        );
+    }
+
+    #[test]
+    fn a_made_ship_stands_alone_and_sinks_when_the_line_says_so() {
+        let answer = json!({ "scenes": [
+            { "line": "Bahtera itu tenggelam di lautan.", "sign": "x", "place": "desert", "entities": [
+                { "name": "bahtera", "english": "ark", "kind": "object", "about": "",
+                  "count": 1, "role": "lead", "action": "still" }] },
+            { "line": "Orang menunggu.", "sign": "y", "place": "desert", "entities": [
+                { "name": "orang", "english": "man", "kind": "creature", "about": "",
+                  "count": 1, "role": "lead", "action": "still" }] },
+            { "line": "Hari berlalu.", "sign": "z", "place": "desert", "entities": [
+                { "name": "pohon", "english": "tree", "kind": "plant", "about": "",
+                  "count": 1, "role": "lead", "action": "still" }] },
+            { "line": "Selesai.", "sign": "w", "place": "desert", "entities": [
+                { "name": "pohon", "english": "tree", "kind": "plant", "about": "",
+                  "count": 1, "role": "lead", "action": "still" }] }] });
+        let built = |e: &Entity| (e.name == "bahtera").then(|| "c_ark".to_owned());
+        let draft = read_open(&answer.to_string(), &Policy::standard(), &built).unwrap();
+        let seen: Vec<_> = draft.shots[0]
+            .things
+            .iter()
+            .map(|p| (p.thing.as_str(), p.action.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [("c_ark", "sink")],
+            "no catalog ship beside it, and it goes under"
         );
     }
 

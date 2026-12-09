@@ -292,7 +292,7 @@ const ALIASES: [(&str, &str); 60] = [
 ///
 /// # Complexity
 /// O(a t) for the 60 assets' aliases and t words of the entity.
-fn matching(entity: &Entity) -> Option<&'static str> {
+pub(crate) fn matching(entity: &Entity) -> Option<&'static str> {
     let words: Vec<String> = tokens(&entity.english)
         .into_iter()
         .chain(tokens(&entity.name))
