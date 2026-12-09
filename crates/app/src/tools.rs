@@ -92,6 +92,20 @@ pub trait Tools: Send + Sync {
     ) -> Result<(), String> {
         Err("no captions here".to_owned())
     }
+    /// What `ffmpeg` says when it watches `video` for dead stretches, cuts and loudness.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn inspect(&self, _video: &Path) -> Result<String, String> {
+        Err("no film check here".to_owned())
+    }
+    /// Draws a contact sheet of about twelve moments of `video` into the PNG `out`.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn sheet(&self, _video: &Path, _seconds: f64, _out: &Path) -> Result<(), String> {
+        Err("no contact sheet here".to_owned())
+    }
     /// Speaks `lines` one after another into `out`; when each starts and ends in it.
     ///
     /// # Complexity
@@ -499,6 +513,34 @@ impl Tools for SystemTools {
             .output()
             .map_err(|e| e.to_string())?;
         if output.status.success() {
+            Ok(())
+        } else {
+            Err(complaint("ffmpeg", &output))
+        }
+    }
+
+    /// Runs `ffmpeg` over the film and returns everything it printed.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn inspect(&self, video: &Path) -> Result<String, String> {
+        let output = Command::new(self.video_tool()?)
+            .args(crate::review::inspect_args(video))
+            .output()
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+    }
+
+    /// Lets `ffmpeg` tile evenly spread frames into one picture.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn sheet(&self, video: &Path, seconds: f64, out: &Path) -> Result<(), String> {
+        let output = Command::new(self.video_tool()?)
+            .args(crate::review::sheet_args(video, seconds, out))
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() && out.is_file() {
             Ok(())
         } else {
             Err(complaint("ffmpeg", &output))

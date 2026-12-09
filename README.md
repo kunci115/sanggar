@@ -101,6 +101,7 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 | Explainer | a few lines in your language become an animated short with captions and a voice, drawn from code |
 | 3D things on demand | an object the film needs that is not in the catalogue is painted, turned into a 3D shape and kept for later films |
 | Agent | write only a topic; a local model writes the lines and picks 3D scenes ([Ollama](https://ollama.com)) |
+| Film check | after a story film is made, one button lists dead stretches, black frames, slow cutting and loudness, each with a fix, and shows a contact sheet of twelve moments |
 | Publish | schedule finished films to YouTube Shorts, or a story in connected parts, after you approve each one |
 | Setup | one screen lists what is missing, fetches it with a button and shows what is loading |
 | Download | video as 720p or 1080p (enlarged) MP4, optionally smoothed to 48 fps |
@@ -207,6 +208,12 @@ Each line is one scene of about two seconds.
 4. **Video:** write what the narrator says as each scene starts, pick a voice and an optional
    beat, then join. The narration is also burned in as yellow captions of one to three words.
    Scenes cut quickly from one to the next rather than dissolving. Download at 720p or 1080p, optionally at 48 fps.
+
+After the film is made, **Check the film** watches it with `ffmpeg` and reports a black or
+frozen stretch, an empty first frame, a cut slower than every 3 s, and loudness away from
+-16 LUFS. It finds faults; it does not judge whether the film is good. The idea comes from the
+`check` and `snapshot` commands of [givemotion](https://github.com/givemotion/givemotion) (MIT);
+what else we take from it, and what we do not, is in [`docs/PLAN-givemotion.md`](docs/PLAN-givemotion.md).
 
 The ink-cartoon look asks for bold black brush lines, flat colour and blue shadows against warm
 light. It was tuned by eye against a published study of a popular animation channel, not copied
@@ -373,6 +380,7 @@ curl -s "http://127.0.0.1:$PORT/api/jobs" \
 | `POST /api/estimate` | how long a job would take |
 | `GET /api/loras` | LoRA files available |
 | `GET /api/status` | state of the studio |
+| `GET /api/stories/{id}/check`, `/sheet` | what is worth mending in the finished film (JSON); twelve moments of it as one PNG |
 | `POST /api/stories/direct` | the agent drafts the scenes of a story film from `{"topic"}`; nothing is saved |
 | `POST /api/ads`, `GET /api/ads` | new ad `{"name"}`; list |
 | `GET/PUT /api/ads/{id}` | settings, render state |

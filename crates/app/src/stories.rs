@@ -365,6 +365,27 @@ impl Stories {
         path.is_file().then_some(path)
     }
 
+    /// Looks over a finished film and lists what is worth mending.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    pub fn check(&self, id: u32) -> Result<crate::review::Report, String> {
+        let video = self.video(id).ok_or("the film is not made yet")?;
+        Ok(crate::review::read(&self.tools.inspect(&video)?))
+    }
+
+    /// A contact sheet of a finished film, drawn when asked for and kept beside it.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    pub fn sheet(&self, id: u32) -> Result<PathBuf, String> {
+        let video = self.video(id).ok_or("the film is not made yet")?;
+        let out = self.folder(id).join("sheet.png");
+        let seconds = self.check(id).map(|r| r.seconds).unwrap_or(0.0);
+        self.tools.sheet(&video, seconds, &out)?;
+        Ok(out)
+    }
+
     /// Where a project keeps its files.
     ///
     /// # Complexity

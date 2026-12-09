@@ -103,6 +103,14 @@ fn one(
                 None => Ok(refusal(409, "every scene needs its clip first")),
             }
         }
+        ("GET", ["check"]) => Ok(match stories.check(id) {
+            Ok(report) => reply(200, &json!(report)),
+            Err(why) => refusal(409, &why),
+        }),
+        ("GET", ["sheet"]) => Ok(match stories.sheet(id) {
+            Ok(path) => sent("image/png", path),
+            Err(why) => refusal(409, &why),
+        }),
         ("GET", ["video"]) => Ok(sent("video/mp4", stories.video(id).ok_or(Error::Missing)?)),
         ("GET", ["export"]) => {
             let size = parameter(query, "size").and_then(|v| v.parse().ok());
@@ -559,6 +567,14 @@ mod tests {
         // At 80 a later scene came out as a copy of the first; at 90 it followed its text and
         // kept the same characters.
         assert!((85..=92).contains(&USUAL_CHANGE), "{USUAL_CHANGE}");
+    }
+
+    #[test]
+    fn a_film_that_is_not_made_cannot_be_checked_or_sheeted() {
+        let bench = Bench::new("unchecked");
+        bench.started();
+        assert_eq!(bench.call("GET", "1/check", &json!(null)).0, 409);
+        assert_eq!(bench.call("GET", "1/sheet", &json!(null)).0, 409);
     }
 
     #[test]

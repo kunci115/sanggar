@@ -582,6 +582,9 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
         <a class="btn" id="film1080" download="story-1080p.mp4" hidden>MP4 1080p (enlarged)</a>
       </div>
       <p><label><input type="checkbox" id="filmSmooth"> Smoother motion (48 fps) in the download</label></p>
+      <div class="row"><button type="button" class="btn" id="filmCheck" hidden>Check the film</button></div>
+      <div id="filmReport" role="status"></div>
+      <img id="filmSheet" alt="Twelve moments of the film, in order" hidden style="max-width:100%;border-radius:8px">
     </div>
   </div>
 </section>
@@ -2388,11 +2391,40 @@ const story = {
     $("filmBox").style.aspectRatio = d.tall ? "9/16" : "16/9";
     if (video && !$("film").src) $("film").src = `/api/stories/${this.id}/video?${secret()}&v=${Date.now()}`;
     if (!video) $("film").removeAttribute("src");
+    $("filmCheck").hidden = !video;
+    $("filmCheck").onclick = () => this.review().catch(tell);
     const smooth = $("filmSmooth").checked ? "&smooth=1" : "";
     for (const size of [720, 1080]) {
       const link = $("film" + size);
       link.hidden = !video;
       link.href = `/api/stories/${this.id}/export?size=${size}&${secret()}${smooth}`;
+    }
+  },
+
+  // Watches the finished film for dead stretches, black frames, cuts and loudness, and says
+  // what to mend; the contact sheet shows twelve moments of it at once.
+  async review() {
+    const box = $("filmReport");
+    $("filmCheck").disabled = true;
+    box.textContent = "Watching the film…";
+    try {
+      const report = await api("GET", `/api/stories/${this.id}/check`);
+      box.textContent = "";
+      const lead = document.createElement("p");
+      lead.className = "note";
+      lead.textContent = `${report.seconds.toFixed(1)} s, ${report.cuts.length + 1} shots`
+        + (report.loudness == null ? "" : `, ${report.loudness.toFixed(1)} LUFS`)
+        + (report.issues.length ? "" : ". Nothing to mend.");
+      box.append(lead);
+      for (const issue of report.issues) {
+        const item = document.createElement("p");
+        item.append(Object.assign(document.createElement("strong"), { textContent: issue.message + ". " }), issue.fix + ".");
+        box.append(item);
+      }
+      $("filmSheet").src = `/api/stories/${this.id}/sheet?${secret()}&v=${Date.now()}`;
+      $("filmSheet").hidden = false;
+    } finally {
+      $("filmCheck").disabled = false;
     }
   },
 
