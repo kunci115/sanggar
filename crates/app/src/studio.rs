@@ -4,7 +4,7 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sanggar_ad::frame::{MASTER, OUTPUT};
 use sanggar_core::estimate::{Sample, estimate};
@@ -18,7 +18,7 @@ use sanggar_models::manifest::{Manifest, SHAPE, TIMING, VOICE, parse};
 use sanggar_store::queue::{Job, SqliteQueue};
 
 use crate::ads::Ads;
-use crate::explainers::Explainers;
+use crate::explainers::{Drawer, Explainers};
 use crate::layout::Layout;
 use crate::machine::{Machine, unpack};
 use crate::publisher::{Account, Publisher};
@@ -161,6 +161,49 @@ fn model_files(layout: &Layout, catalog: &Catalog) -> Result<ModelFiles, Error> 
     ])
 }
 
+/// Pictures for things the films need, drawn by queueing a still like any other and waiting
+/// for the worker to finish it.
+///
+/// # Complexity
+/// O(1) to set up.
+fn picture_drawer(layout: &Layout, shared: &Arc<Shared>) -> Result<Drawer, Error> {
+    let kept = Mutex::new(SqliteQueue::open(&layout.database()).map_err(database)?);
+    let (layout, shared) = (layout.clone(), Arc::clone(shared));
+    Ok(Arc::new(move |prompt: &str| {
+        let request = Request {
+            prompt: prompt.to_owned(),
+            width: 768,
+            height: 768,
+            steps: 8,
+            seed: 7,
+            init: None,
+            loras: Vec::new(),
+            frames: 1,
+        };
+        let queue = || kept.lock().unwrap_or_else(PoisonError::into_inner);
+        request.check().map_err(str::to_owned)?;
+        let id = queue().submit(&request).map_err(|e| format!("{e:?}"))?;
+        shared.wake.notify_all();
+        let began = Instant::now();
+        loop {
+            let state = queue()
+                .job(id)
+                .map_err(|e| format!("{e:?}"))?
+                .map(|job| job.state);
+            match state {
+                Some(State::Done) => return Ok(output_path(&layout, id, 1)),
+                Some(s) if s.is_terminal() => return Err("the picture was not drawn".to_owned()),
+                None => return Err("the picture job vanished".to_owned()),
+                _ => {}
+            }
+            if began.elapsed() > Duration::from_secs(900) {
+                return Err("the picture took too long".to_owned());
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }))
+}
+
 /// Jobs that inform an estimate.
 const HISTORY: u32 = 50;
 
@@ -219,7 +262,8 @@ impl Studio {
             &layout.root().join("explainers"),
             Arc::new(tools.clone()),
             (720, 1280),
-        );
+        )
+        .drawing_with(picture_drawer(&layout, &shared)?);
         let account = Arc::new(Account::open(
             &layout.root().join("publish").join("youtube.json"),
             sanggar_publish::youtube::Youtube::default(),

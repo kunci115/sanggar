@@ -53,6 +53,14 @@ pub trait Tools: Send + Sync {
     /// # Complexity
     /// O(f p) for f frames of p pixels.
     fn resize(&self, source: &Path, short: u32, smooth: bool, out: &Path) -> Result<(), String>;
+    /// Makes a 3D mesh (a PLY file at `out`) of the one thing standing alone on a plain
+    /// background in `picture`. Fails when the shape program is not installed.
+    ///
+    /// # Complexity
+    /// O(1) in the picture: the model works on a fixed grid.
+    fn shape(&self, _picture: &Path, _out: &Path) -> Result<(), String> {
+        Err("making shapes is not available here".to_owned())
+    }
     /// Speaks `text` the way `manner` describes, over `music`, into the sound file `out`.
     ///
     /// # Complexity
@@ -493,6 +501,15 @@ impl Tools for SystemTools {
         } else {
             Err(format!("the 3D program failed: {said}"))
         }
+    }
+
+    /// Runs the shape program, holding the room while it does.
+    ///
+    /// # Complexity
+    /// O(1) in the picture.
+    fn shape(&self, picture: &Path, out: &Path) -> Result<(), String> {
+        let _turn = self.room.take("Making a 3D shape from a picture");
+        self.mesh_from(picture, out)
     }
 
     /// Asks Ollama, which unloads the model again once it has answered.

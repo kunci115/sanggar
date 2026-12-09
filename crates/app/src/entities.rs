@@ -60,6 +60,9 @@ pub struct Entity {
     /// One sentence about how it looks.
     #[serde(default)]
     pub about: String,
+    /// How long its longest side is in real life, in centimetres; 0 when not told.
+    #[serde(default)]
+    pub size_cm: u32,
     /// How many copies.
     pub count: u32,
     /// How much it matters.
@@ -114,6 +117,8 @@ pub struct Wanted {
     pub kind: String,
     /// How it should look.
     pub about: String,
+    /// Its longest side in real life, in centimetres; 0 when not told.
+    pub size_cm: u32,
     /// The scenes that wanted it, from 1.
     pub scenes: Vec<usize>,
 }
@@ -467,6 +472,7 @@ pub fn wanted(scenes: &[Vec<Resolved>]) -> Vec<Wanted> {
                 english: one.entity.english.clone(),
                 kind: one.entity.kind.clone(),
                 about: one.entity.about.clone(),
+                size_cm: one.entity.size_cm,
                 scenes: Vec::new(),
             });
             if entry.scenes.last() != Some(&(number + 1)) {
@@ -487,6 +493,7 @@ mod tests {
             english: english.into(),
             kind: "object".into(),
             about: String::new(),
+            size_cm: 0,
             count: 1,
             role,
             action: "appear".into(),

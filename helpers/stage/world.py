@@ -5,9 +5,11 @@ name that is unknown is replaced by something harmless. Where things stand is de
 they never pile up or leave the picture. Building is O(parts); a moment costs O(things).
 """
 import math
+import os
 import random
+import re
 
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 import parts
 from parts import *
@@ -648,9 +650,57 @@ def person_at(x, y, size, action, begin, rise=None):
     return move
 
 
+MESH_LONGEST = 1.3  # metres: the longest side of a mesh made from a picture, before the scene scales it
+
+
+def meshed(file, size_cm=0):
+    """A mesh made from a picture (a PLY kept by the studio), stood upright on the ground and
+    scaled to a common size. Anything unreadable gives None and the thing is drawn another way."""
+    if not re.fullmatch(r"c_[a-z0-9_]{1,21}\.ply", file or ""):
+        return None
+    path = os.path.join(os.environ.get("SANGGAR_ASSETS", ""), file)
+    if not os.path.isfile(path):
+        return None
+    try:
+        before = set(bpy.data.objects)
+        bpy.ops.wm.ply_import(filepath=path)
+        made = [o for o in bpy.data.objects if o not in before and o.type == "MESH"]
+        if not made:
+            return None
+        o = made[0]
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+        mesh = o.data
+        xs = [v.co.x for v in mesh.vertices]
+        ys = [v.co.y for v in mesh.vertices]
+        zs = [v.co.z for v in mesh.vertices]
+        longest = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)) or 1.0
+        k = (size_cm / 100 if size_cm else MESH_LONGEST) / longest
+        mesh.transform(Matrix.Translation(Vector((-(max(xs) + min(xs)) / 2, -(max(ys) + min(ys)) / 2, -min(zs)))))
+        mesh.transform(Matrix.Scale(k, 4))
+        for poly in mesh.polygons:
+            poly.use_smooth = True
+        m = bpy.data.materials.new("mesh")
+        m.use_nodes = True
+        node = m.node_tree.nodes["Principled BSDF"]
+        if mesh.color_attributes:
+            look = m.node_tree.nodes.new("ShaderNodeVertexColor")
+            look.layer_name = mesh.color_attributes[0].name
+            m.node_tree.links.new(look.outputs[0], node.inputs["Base Color"])
+        node.inputs["Roughness"].default_value = 0.75
+        mesh.materials.append(m)
+        return link(o)
+    except Exception:
+        return None
+
+
 def built(recipe):
     """Parts for a thing the agent described as data: shapes, centimetres and colours. Each part is
     bounded by the studio before it gets here; one that is still wrong is left out."""
+    if recipe.get("mesh"):
+        one = meshed(recipe["mesh"], int(recipe.get("size_cm") or 0))
+        if one is not None:
+            return [one]
     made = []
     for p in recipe.get("parts", [])[:24]:
         try:

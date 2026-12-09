@@ -183,7 +183,7 @@ impl SystemTools {
     ///
     /// # Complexity
     /// O(1) in the picture: the model works on a fixed grid.
-    pub fn shape(&self, picture: &Path, out: &Path) -> Result<(), String> {
+    pub fn mesh_from(&self, picture: &Path, out: &Path) -> Result<(), String> {
         let runtime = self.shape_folder();
         let model = self.home.join("models/shape");
         if !runtime.join(".ready").is_file() || !complete(SHAPE, &model) {
@@ -244,6 +244,7 @@ impl SystemTools {
         }
         let mut command = Command::new(self.blender()?);
         command
+            .env("SANGGAR_ASSETS", self.home.join("assets"))
             .args(["-b", "--factory-startup", "--python-exit-code", "1", "-P"])
             .arg(self.home.join("helpers/stage/stage.py"))
             .arg("--");
@@ -616,7 +617,7 @@ mod tests {
             home: home.clone(),
             ..SystemTools::default()
         };
-        let said = tools.shape(&home.join("a.png"), &home.join("a.ply"));
+        let said = tools.mesh_from(&home.join("a.png"), &home.join("a.ply"));
         assert!(said.unwrap_err().contains("Setup"));
         let machine = Machine {
             tools,

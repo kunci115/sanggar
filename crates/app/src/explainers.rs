@@ -16,7 +16,7 @@ use crate::ads::{Error, Render, SPEAKERS, STYLES, manner};
 use crate::director::{
     Draft, Shot, instructions, instructions_open, read, read_open, schema, schema_open,
 };
-use crate::entities::{Entity, Policy, Wanted};
+use crate::entities::{Entity, Policy, Wanted, tokens};
 use crate::paint::{Ruler, over, over_png, pixels, png};
 use crate::recipes;
 use crate::recipes::{Library, NEW_PER_DRAFT, Recipes, is_built, name_for};
@@ -79,10 +79,26 @@ pub struct Explainers {
     posing: Mutex<()>,
     /// Held while the agent writes, so only one model is loaded for it.
     thinking: Mutex<()>,
+    /// Draws a picture of what the words say and gives its file; absent where no picture
+    /// engine is wired in.
+    drawer: Option<Drawer>,
     board: Arc<Mutex<BTreeMap<u32, Render>>>,
 }
 
+/// Draws a picture from words, waiting for the picture engine, and gives the file.
+pub type Drawer = Arc<dyn Fn(&str) -> Result<PathBuf, String> + Send + Sync>;
+
 impl Explainers {
+    /// The same explainers, with pictures to be had from `drawer`.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn drawing_with(mut self, drawer: Drawer) -> Self {
+        self.drawer = Some(drawer);
+        self
+    }
+
     /// Explainers kept under `root`, drawn `size` large.
     ///
     /// # Complexity
@@ -95,6 +111,7 @@ impl Explainers {
             writing: Mutex::new(()),
             posing: Mutex::new(()),
             thinking: Mutex::new(()),
+            drawer: None,
             board: Arc::default(),
         }
     }
@@ -286,6 +303,38 @@ impl Explainers {
             .collect()
     }
 
+    /// Has a picture drawn of `want` and made into a 3D mesh, kept as `name`. Whether it was.
+    /// Without the picture engine or the shape program nothing is tried.
+    ///
+    /// # Complexity
+    /// O(1) in the picture; the models dominate.
+    fn shape(&self, library: &Library, name: &str, want: &Wanted) -> bool {
+        let Some(draw) = &self.drawer else {
+            return false;
+        };
+        let prompt = format!(
+            "{}, {}, single object, product photo, centered, plain pure white background, soft studio light",
+            want.english, want.about
+        );
+        let Ok(picture) = draw(&prompt) else {
+            return false;
+        };
+        let mesh =
+            std::env::temp_dir().join(format!("sanggar-shape-{}-{name}.ply", std::process::id()));
+        let made = self.tools.shape(&picture, &mesh).is_ok();
+        let kept = made
+            && library
+                .put_mesh(
+                    name,
+                    tokens(&format!("{} {}", want.english, want.name)),
+                    want.size_cm,
+                    &mesh,
+                )
+                .is_ok();
+        let _ = std::fs::remove_file(mesh);
+        kept
+    }
+
     /// Has the agent build `want` from shapes and keeps it. Whether it did.
     ///
     /// # Complexity
@@ -301,6 +350,9 @@ impl Explainers {
             return false;
         };
         if library.get(&name).is_some() {
+            return true;
+        }
+        if self.shape(library, &name, want) {
             return true;
         }
         let about = format!(
@@ -791,7 +843,9 @@ fn check(one: &Explainer) -> Result<(), Error> {
         needs.labels
     };
     let sane = |(name, recipe): (&String, &recipes::Recipe)| {
-        is_built(name) && recipe.clone().cleaned() == *recipe && !recipe.parts.is_empty()
+        is_built(name)
+            && recipe.clone().cleaned() == *recipe
+            && (!recipe.parts.is_empty() || recipe.mesh.is_some())
     };
     if one.recipes.len() > 16 || !one.recipes.iter().all(sane) {
         return refuse("a built thing needs a plain name and parts inside the limits");
@@ -1046,6 +1100,10 @@ mod tests {
         fn narrate(&self, _: &str, _: &str, _: &Path, _: &Path) -> Result<(), String> {
             Err("not here".into())
         }
+        fn shape(&self, picture: &Path, out: &Path) -> Result<(), String> {
+            assert!(picture.is_file(), "the picture was drawn first");
+            std::fs::write(out, "ply\n").map_err(|e| e.to_string())
+        }
         fn join(&self, _: &[PathBuf], _: &Path, _: &Path) -> Result<(), String> {
             Err("not here".into())
         }
@@ -1223,6 +1281,32 @@ mod tests {
             explainers.save(id, &asked).unwrap();
             assert!(matches!(explainers.render(id), Err(Error::Invalid(_))));
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_thing_is_made_from_a_drawn_picture_when_pictures_can_be_had() {
+        let root = home("shaped");
+        let picture = root.join("picture.png");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&picture, "png").unwrap();
+        let fake = Fake::default();
+        let explainers =
+            Explainers::new(&root.join("explainers"), Arc::new(fake.clone()), (72, 128))
+                .drawing_with(Arc::new(move |_| Ok(picture.clone())));
+        let draft = explainers.direct("PALUTEST hammer story").unwrap();
+        let made = &draft.recipes["c_lantern"];
+        assert_eq!(made.mesh.as_deref(), Some("c_lantern.ply"));
+        assert!(made.parts.is_empty(), "a mesh stands in for parts");
+        assert!(root.join("assets/c_lantern.ply").is_file());
+        let asked = fake
+            .0
+            .lock()
+            .unwrap()
+            .told
+            .iter()
+            .any(|(s, _)| s.contains("3D model out of basic shapes"));
+        assert!(!asked, "the agent is not asked to build it from shapes");
         let _ = std::fs::remove_dir_all(root);
     }
 

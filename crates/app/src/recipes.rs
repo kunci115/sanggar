@@ -5,7 +5,7 @@
 //! recipe compares and saves exactly.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -105,6 +105,20 @@ pub struct Recipe {
     /// What it is made of.
     #[serde(default)]
     pub parts: Vec<Part>,
+    /// The file of a 3D mesh made from a picture, in the library's folder, instead of parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<String>,
+    /// How long a mesh's longest side is in real life, in centimetres; 0 when not known.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub size_cm: u32,
+}
+
+/// Whether a number is zero, so a size nobody told is not written.
+///
+/// # Complexity
+/// O(1).
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// The things of one film, by name.
@@ -135,8 +149,21 @@ impl Recipe {
             }
         }
         self.words.truncate(8);
+        let kept = self.mesh.take().filter(|file| is_mesh_file(file));
+        self.mesh = kept;
+        if self.size_cm != 0 {
+            self.size_cm = self.size_cm.clamp(3, 3000);
+        }
         self
     }
+}
+
+/// Whether `file` is the name of a kept mesh: a built thing's name and `.ply`.
+///
+/// # Complexity
+/// O(n) in the length of the name.
+pub fn is_mesh_file(file: &str) -> bool {
+    file.strip_suffix(".ply").is_some_and(is_built)
 }
 
 /// Whether `name` is the name of a built thing: `c_` and up to 21 letters, digits or `_`.
@@ -338,7 +365,13 @@ pub fn read(answer: &str, name: &str, english: &str) -> Result<Recipe, String> {
         return Err("the agent drew too little of it".to_owned());
     }
     let words: Vec<String> = tokens(english).into_iter().chain(tokens(name)).collect();
-    Ok(Recipe { words, parts }.cleaned())
+    Ok(Recipe {
+        words,
+        parts,
+        mesh: None,
+        size_cm: 0,
+    }
+    .cleaned())
 }
 
 /// The things built so far, kept as one file each.
@@ -385,6 +418,33 @@ impl Library {
         let text = serde_json::to_vec(recipe).map_err(|e| e.to_string())?;
         sanggar_media::file::write_atomically(&self.dir.join(format!("{name}.json")), &text)
             .map_err(|e| e.to_string())
+    }
+
+    /// Keeps the mesh at `ply` as the thing `name`, which `words` name.
+    ///
+    /// # Complexity
+    /// O(b) in the size of the mesh.
+    pub fn put_mesh(
+        &self,
+        name: &str,
+        words: Vec<String>,
+        size_cm: u32,
+        ply: &Path,
+    ) -> Result<(), String> {
+        if !is_built(name) {
+            return Err("that name cannot be kept".to_owned());
+        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let file = format!("{name}.ply");
+        std::fs::copy(ply, self.dir.join(&file)).map_err(|e| e.to_string())?;
+        let recipe = Recipe {
+            words,
+            parts: Vec::new(),
+            mesh: Some(file),
+            size_cm,
+        }
+        .cleaned();
+        self.put(name, &recipe)
     }
 
     /// The names of kept things that `text` mentions, in the order of the files.
@@ -527,5 +587,33 @@ mod tests {
     fn the_agent_is_told_how_to_build_and_what_shape_to_answer_with() {
         assert!(instructions().contains("centimetres"));
         assert!(schema().to_string().contains("cylinder"));
+    }
+
+    #[test]
+    fn a_kept_mesh_is_a_recipe_with_a_file_and_only_plain_file_names_pass() {
+        let dir = std::env::temp_dir().join(format!("sanggar-mesh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ply = dir.join("in.ply");
+        std::fs::write(&ply, "ply\n").unwrap();
+        let library = Library::new(dir.join("assets"));
+        library
+            .put_mesh("c_unta", vec!["unta".into()], 220, &ply)
+            .unwrap();
+        let kept = library.get("c_unta").unwrap();
+        assert_eq!(kept.mesh.as_deref(), Some("c_unta.ply"));
+        assert_eq!(kept.size_cm, 220);
+        assert!(dir.join("assets/c_unta.ply").is_file());
+        assert!(is_mesh_file("c_unta.ply"));
+        for bad in ["../c_unta.ply", "c_unta.png", "unta.ply", "/etc/passwd.ply"] {
+            assert!(!is_mesh_file(bad), "{bad}");
+        }
+        let wild = Recipe {
+            mesh: Some("../../secret.ply".into()),
+            size_cm: 99_999,
+            ..Recipe::default()
+        }
+        .cleaned();
+        assert_eq!((wild.mesh, wild.size_cm), (None, 3000));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

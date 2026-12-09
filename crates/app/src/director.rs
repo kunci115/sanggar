@@ -339,7 +339,8 @@ pub fn instructions_open(skills: &Path) -> String {
     format!(
         "{head}\n\nEach entity has: 'name' (in the language of the request), 'english' (the same \
          in English, one or two words), 'kind' (object, creature, plant, building, symbol or \
-         feature), 'about' (one short sentence on how it looks), 'count' (how many), 'role' \
+         feature), 'about' (one short sentence on how it looks), 'size_cm' (how long its longest side is in real \
+         life, in centimetres: a hammer 30, a camel 220, a boat 600), 'count' (how many), 'role' \
          (lead for what the line is about, support, or background) and 'action'. Name what the \
          line truly needs, even when it is not on the list below: a thing that is not on the list \
          is shown as a written label, and a wrong picture is worse than a label. Never use a \
@@ -366,6 +367,7 @@ pub fn schema_open() -> Value {
             "name": { "type": "string" }, "english": { "type": "string" },
             "kind": { "enum": ["object", "creature", "plant", "building", "symbol", "feature"] },
             "about": { "type": "string" },
+            "size_cm": { "type": "integer", "minimum": 3, "maximum": 3000 },
             "count": { "type": "integer", "minimum": 1, "maximum": 50 },
             "role": { "enum": ["lead", "support", "background"] },
             "action": { "enum": ACTIONS } } });
@@ -395,6 +397,11 @@ fn entity_in(value: &Value) -> Option<Entity> {
         english: text("english"),
         kind: text("kind"),
         about: tidy(&text("about"), 160),
+        size_cm: value
+            .get("size_cm")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .map_or(0, |n| n.clamp(3, 3000)),
         count: value
             .get("count")
             .and_then(Value::as_u64)
