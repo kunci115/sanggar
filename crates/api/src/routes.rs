@@ -790,10 +790,21 @@ mod tests {
         has(&[
             "Step ${step}: ${label}",
             "does not judge the story or the captions",
+            "Camera or subject move",
+            "Next: sound and video",
         ]);
         assert!(
             !PAGE.contains("Nothing to mend"),
             "a clean check must not read as a verdict on the film"
+        );
+    }
+
+    #[test]
+    fn the_motion_step_names_what_its_fields_hold() {
+        has(&["Camera or subject move", "Next: sound and video"]);
+        assert!(
+            !PAGE.contains("\"Next: sound\""),
+            "the step is called Video"
         );
     }
 

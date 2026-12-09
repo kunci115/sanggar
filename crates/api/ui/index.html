@@ -556,7 +556,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 
 <section data-screen="story3" hidden>
   <h2>Make them move</h2>
-  <p class="lead">Say what moves in each scene, or leave it empty for gentle motion. The Mac keeps working if you close this page.</p>
+  <p class="lead">Say how the camera or the subject moves in each scene, for example “push in” or “the mouse runs”, or leave it empty for gentle motion. The Mac keeps working if you close this page.</p>
   <p class="note" id="clipState" role="status"></p>
   <div class="shots" id="clipList"></div>
 </section>
@@ -2331,7 +2331,7 @@ const story = {
       const moves = element("input");
       moves.value = scene.moves;
       moves.maxLength = 300;
-      moves.placeholder = "What moves";
+      moves.placeholder = "Camera or subject move";
       moves.setAttribute("aria-label", `What moves in scene ${number + 1}`);
       moves.onchange = () => {
         scene.moves = moves.value;
@@ -2456,7 +2456,7 @@ const story = {
       const missing = d.scenes.filter((s) => !this.done(s.clip)).length;
       if (waiting) act("Stop", () => this.ask("stop"));
       else if (missing) act(`Make ${missing} scene${missing > 1 ? "s" : ""} move (about ${Math.ceil(missing * MINUTES[d.hd ? 1 : ""][1])} min)`, () => this.ask("clips"));
-      else act("Next: sound", () => this.go(4));
+      else act("Next: sound and video", () => this.go(4));
     }
   },
 
