@@ -345,7 +345,7 @@ fn check(story: &Story) -> Result<(), Error> {
         return refuse("the name has 1 to 60 characters");
     }
     if look(&story.look).is_none() {
-        return refuse("the look is film, tv, retro or real");
+        return refuse("the look is film, tv, retro, ink or real");
     }
     if story.scenes.len() > MOST_SCENES {
         return refuse("at most 15 scenes");
