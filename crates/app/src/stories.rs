@@ -109,7 +109,7 @@ pub fn instructions() -> String {
      face with an extreme expression, the place and what is happening, never a list of \
      events; 'moves', how the camera or the subject moves (the camera always moves: push in, \
      track sideways, crane up, whip pan); and 'say', what the narrator says as the scene \
-     starts: one short sentence of at most 12 words, in exactly the language the request is \
+     starts: a very short sentence of at most 6 words, because a scene lasts only two seconds and speech runs at about two and a half words a second, in exactly the language the request is \
      written in and never another. The first scene is the most dramatic moment of the story \
      and the last one is the twist or the lesson. Name places and things plainly so they can \
      be drawn."
@@ -894,5 +894,12 @@ mod tests {
             told.contains("never write the words person, people or human"),
             "{told}"
         );
+    }
+
+    #[test]
+    fn the_agent_is_asked_for_narration_that_fits_a_two_second_scene() {
+        let told = instructions();
+        assert!(told.contains("at most 6 words"), "{told}");
+        assert!(!told.contains("at most 12 words"), "{told}");
     }
 }
