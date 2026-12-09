@@ -529,7 +529,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     </div>
     <div class="agent">
       <p class="field"><label for="storyTopic">Or tell the agent the story <small>optional</small></label>
-        <textarea id="storyTopic" maxlength="500" dir="auto" placeholder="How two bicycle makers built the first airplane"></textarea></p>
+        <textarea id="storyTopic" rows="3" maxlength="500" dir="auto" placeholder="How two bicycle makers built the first airplane"></textarea></p>
       <div class="row"><button type="button" class="btn" id="storyWrite">Let the agent write the scenes</button><span class="meta" id="storyWriting"></span></div>
     </div>
     <p class="field"><label for="scenesText">Scenes, one per line <small id="sceneCount"></small></label>
@@ -2493,6 +2493,8 @@ $("storyWrite").onclick = async () => {
     Object.assign(story.data, {
       name: story.data.name || topic.slice(0, 40),
       always: draft.always,
+      // The agent named the whole cast, so nobody else is invited into a scene.
+      alone: true,
       scenes: draft.scenes.map(({ text, moves, say }) => ({ text, moves, say, change: 0 })),
     });
     story.form();

@@ -97,8 +97,9 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 | Settings travel | each PNG carries the settings that made it |
 | Product ad | 15 s vertical video from your own product photos, with text, music and optional voice-over |
 | Anime look | redraw a picture as anime, then set it in motion |
-| Story video | up to 15 scenes, one line each, become a narrated anime or realistic film |
+| Story video | up to 15 scenes become a narrated film with yellow captions, in an anime, ink-cartoon or realistic look; the agent can write the scenes from a story idea |
 | Explainer | a few lines in your language become an animated short with captions and a voice, drawn from code |
+| 3D things on demand | an object the film needs that is not in the catalogue is painted, turned into a 3D shape and kept for later films |
 | Agent | write only a topic; a local model writes the lines and picks 3D scenes ([Ollama](https://ollama.com)) |
 | Publish | schedule finished films to YouTube Shorts, or a story in connected parts, after you approve each one |
 | Setup | one screen lists what is missing, fetches it with a button and shows what is loading |
@@ -194,8 +195,9 @@ what is installed and what is not. Prompts work best in English.
 Turns a list of scenes into a film like the [proof of concept](#proof-of-concept-a-27-s-motorcycle-vlog).
 Each line is one scene of about two seconds.
 
-1. **Story:** write up to 15 scenes and pick a look (anime film, TV anime, 90s anime or
-   realistic), upright or wide, 480p or 720p. *In every shot* keeps your subject the same; the
+1. **Story:** write up to 15 scenes, or give the agent a story idea and let it write them
+   (read and change them first; it can be wrong), and pick a look (anime film, TV anime, 90s
+   anime, ink cartoon or realistic), upright or wide, 480p or 720p. *In every shot* keeps your subject the same; the
    camera movement and a guard rail against stray people and vehicles are under
    *Camera and guard rails*.
 2. **Pictures:** one picture first, to approve the style. The others start from it; say per
@@ -203,7 +205,12 @@ Each line is one scene of about two seconds.
 3. **Motion:** say what moves in each scene. All clips are queued at once, so you can close the
    page; the studio must stay running and the Mac awake.
 4. **Video:** write what the narrator says as each scene starts, pick a voice and an optional
-   beat, then join. Download at 720p or 1080p, optionally at 48 fps.
+   beat, then join. The narration is also burned in as yellow captions of one to three words.
+   Scenes cut quickly from one to the next rather than dissolving. Download at 720p or 1080p, optionally at 48 fps.
+
+The ink-cartoon look asks for bold black brush lines, flat colour and blue shadows against warm
+light. It was tuned by eye against a published study of a popular animation channel, not copied
+from it; the study's images are not part of this repository.
 
 On the M5 a scene takes about 3 minutes at 480p, and about 6 at 720p. Faces, hands and details
 can still change between scenes: only the starting picture is shared.
@@ -238,7 +245,12 @@ minutes. The voice, if ticked, is the only slow part.
 For f frames of p pixels the work is O(f p), shared among up to 6 threads; only the frames
 being painted are held in memory.
 
-**3D scenes.** This template renders each line in a ready-made 3D scene with Blender:
+**3D scenes.** This template renders each line in a 3D scene with Blender, set in one of 14
+places (park, city, room, office, night, desert, studio, sea, beach, forest, mountain, snow,
+space, underwater). Things the topic needs are taken from the catalogue when it has them; when
+it has not, the studio paints the thing, turns the picture into a 3D shape with TripoSR (from
+**Setup**) and keeps it, so the next film reuses it. People stay simple figures, and thin or
+flat things such as wings come out poorly. Ready-made scenes:
 someone walking, ground cut open, a river, sample rows, a scanning plane, a drilling rig, a pump
 jack, a block model, a balance, a pit. The scenes hold no words; captions and an optional sign are
 drawn over them by the studio, so any language works. Install
@@ -310,6 +322,7 @@ LoRAs usually need their trigger words in the prompt.
 | Images | Z-Image Turbo Q4_K, Qwen3-4B text encoder, VAE | 6.7 GB |
 | Draft video | Wan 2.1 T2V 1.3B Q4, umt5-xxl encoder, self-forcing LoRA, TAEHV | 4.8 GB |
 | Animate a picture | Wan 2.2 TI2V 5B Q4, Turbo LoRA, TAEHV (shares the encoder above) | 3.8 GB more |
+| 3D shape from a picture | TripoSR (MIT) and a Python environment for it, set up by **Setup** | about 2.8 GB |
 
 Exact files, sources, sizes and checksums are in
 [`crates/models/manifests`](crates/models/manifests). Models are not part of this repository and
@@ -360,6 +373,7 @@ curl -s "http://127.0.0.1:$PORT/api/jobs" \
 | `POST /api/estimate` | how long a job would take |
 | `GET /api/loras` | LoRA files available |
 | `GET /api/status` | state of the studio |
+| `POST /api/stories/direct` | the agent drafts the scenes of a story film from `{"topic"}`; nothing is saved |
 | `POST /api/ads`, `GET /api/ads` | new ad `{"name"}`; list |
 | `GET/PUT /api/ads/{id}` | settings, render state |
 | `POST /api/ads/{id}/photos` | add a photo (raw PNG, JPEG or HEIC) |
@@ -488,6 +502,10 @@ Tests need neither a model nor the engine.
 ## Limits
 
 - Video is a draft: motion can be too small, or smear when the subject moves far.
+- In a story film only the first picture is shared between scenes. Set a later scene to differ
+  a lot, or it comes out as a copy of the first.
+- A 3D shape made from one picture has no back: it is guessed. Expect it to be rough, and
+  unusable for a product that must look exact.
 - Text and logos inside a generated video are redrawn and come out wrong. If a product must
   stay exact, composite the real picture over the video instead.
 - Product ads have one fixed 7-shot layout. Cutting was tried on a metal can and a bicycle; on the
