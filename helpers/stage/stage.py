@@ -18,6 +18,12 @@ import bpy
 sys.path.insert(0, str(Path(__file__).parent))
 from parts import cloud, into, link, sky_and_sun
 from scenes import SCENES
+from world import compose
+
+
+def key_of(cut):
+    """What makes two scenes the same set."""
+    return json.dumps([cut["kind"], cut.get("place"), cut.get("things")])
 
 
 def main() -> None:
@@ -27,21 +33,21 @@ def main() -> None:
     scene = bpy.context.scene
     sky_and_sun()
 
-    # One set for each kind used, however often it is used.
+    # One set for each different scene, however often it is used.
     sets = {}
-    for kind in dict.fromkeys(s["kind"] for s in job["scenes"]):
-        collection = bpy.data.collections.new(kind)
+    for cut in job["scenes"]:
+        key = key_of(cut)
+        if key in sets:
+            continue
+        collection = bpy.data.collections.new(str(len(sets)))
         scene.collection.children.link(collection)
         into(collection)
-        random.seed(kind)
-        move, look = SCENES[kind](0.0)
-        clouds = [(cloud((x, y, z)), x) for x, y, z in ((-3.2, 16, 6.8), (2.6, 20, 9.0), (0.4, 24, 5.2))]
-        # The model stands in a dark room, where a sky would not belong.
-        sets[kind] = (collection, move, look, [] if kind == "model" else clouds)
-        if kind == "model":
-            for one, _ in clouds:
-                for part in one.children:
-                    part.hide_render = True
+        random.seed(key)
+        move, look = compose(cut) if cut["kind"] == "compose" else SCENES[cut["kind"]](0.0)
+        # A sky has no place indoors or in the model's dark room.
+        indoors = cut["kind"] == "model" or cut.get("place") in ("room", "office", "night", "studio")
+        clouds = [] if indoors else [(cloud((x, y, z)), x) for x, y, z in ((-3.2, 16, 6.8), (2.6, 20, 9.0), (0.4, 24, 5.2))]
+        sets[key] = (collection, move, look, clouds)
         into(None)
 
     camera = link(bpy.data.objects.new("camera", bpy.data.cameras.new("camera")))
@@ -62,7 +68,7 @@ def main() -> None:
     for n in job["frames"]:
         t = n / job["fps"]
         cut = job["scenes"][max(bisect_right(starts, t) - 1, 0)]
-        collection, move, look, clouds = sets[cut["kind"]]
+        collection, move, look, clouds = sets[key_of(cut)]
         if collection is not shown:
             for other, *_ in sets.values():
                 other.hide_render = other.hide_viewport = other is not collection
