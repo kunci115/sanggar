@@ -120,8 +120,15 @@ fn overview(studio: &Studio) -> Outgoing {
 /// O(1).
 fn client(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
     let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    // The file Google offers to download wraps the client in "installed" (or "web").
+    if asked.get("web").is_some() {
+        return Err(Error::Invalid(
+            "that is a Web client: create one of type Desktop app instead".to_owned(),
+        ));
+    }
+    let inner = asked.get("installed").unwrap_or(&asked);
     let text = |name: &str| {
-        asked
+        inner
             .get(name)
             .and_then(Value::as_str)
             .unwrap_or("")

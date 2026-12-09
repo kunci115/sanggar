@@ -1012,6 +1012,12 @@ mod tests {
         );
         assert_eq!((status, shown["client"].clone()), (200, json!(true)));
         assert!(!shown.to_string().contains("TOPSECRET"), "never sent back");
+        // The file Google lets you download is accepted as it is; a Web client is not.
+        let web = r#"{"web":{"client_id":"w.apps","client_secret":"x"}}"#;
+        assert_eq!(server.call("PUT", "/api/publish/client", web).0, 400);
+        let file = r#"{"installed":{"client_id":"file.apps","client_secret":"S","auth_uri":"https://accounts.google.com/o/oauth2/auth"}}"#;
+        let (status, shown) = server.call("PUT", "/api/publish/client", file);
+        assert_eq!((status, shown["client"].clone()), (200, json!(true)));
         // A film that does not exist cannot be queued.
         let post = r#"{"film":"explainers/1/film.mp4","title":"T","at":5}"#;
         assert_eq!(server.call("POST", "/api/publish/posts", post).0, 400);
@@ -1063,5 +1069,24 @@ mod tests {
         // Nothing is queued by merely opening the studio.
         let (_, shown) = server.call("GET", "/api/publish", "");
         assert_eq!(shown["posts"], json!([]));
+    }
+
+    #[test]
+    fn the_page_links_each_google_step_so_setup_is_one_click_each() {
+        let server = Server::new("google-links");
+        let page = server.send(&get("/", "127.0.0.1:7000", ""));
+        let html = String::from_utf8_lossy(&page.body).into_owned();
+        for link in [
+            "https://console.cloud.google.com/projectcreate",
+            "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+            "https://console.cloud.google.com/auth/overview",
+            "https://console.cloud.google.com/auth/clients/create",
+        ] {
+            assert!(html.contains(link), "{link}");
+        }
+        assert!(
+            html.contains("noopener noreferrer"),
+            "outside links must not see the page"
+        );
     }
 }

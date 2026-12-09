@@ -144,6 +144,11 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 #needs{margin-bottom:16px}
 #openSetup+#close{margin-left:0}
 .part a{color:var(--accent);font-weight:600}
+.setupSteps{list-style:none;counter-reset:step;padding:0;margin:12px 0}
+.setupSteps li{counter-increment:step;margin:10px 0;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.setupSteps li::before{content:counter(step);flex:0 0 26px;height:26px;border-radius:50%;background:var(--accent);color:var(--on);font-weight:700;font-size:13px;display:grid;place-items:center}
+.setupSteps li>span{flex:1 1 320px}
+.setupSteps a.btn{min-height:36px;padding:4px 14px;font-size:14px}
 #openPublish{margin-left:auto}
 #openPublish+#openSetup{margin-left:0}
 .pubgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:12px}
@@ -2806,7 +2811,8 @@ const publish = {
   account() {
     const i = this.info;
     const box = $("pubAccount");
-    const mark = JSON.stringify([i.client, i.connected, i.problem]);
+    const waiting = !i.connected && !i.problem && !!this.waiting && Date.now() - this.waiting < 300000;
+    const mark = JSON.stringify([i.client, i.connected, i.problem, waiting]);
     if (box.dataset.mark === mark) return;
     box.dataset.mark = mark;
     if (i.connected) {
@@ -2817,10 +2823,13 @@ const publish = {
       const note = element("div", undefined, "note");
       note.append(element("p", "Your Google client is saved. Sign in once to let Sanggar upload to your channel; it can do nothing else."));
       if (i.problem) note.append(element("p", i.problem, "meta"));
+      if (waiting) note.append(element("p", "Waiting for Google: finish in the tab that opened. This page updates by itself.", "meta"));
       note.append(button("Sign in with Google", "btn primary", async () => {
         try {
           const { url } = await api("POST", "/api/publish/connect");
           window.open(url, "_blank", "noopener");
+          $("pubAccount").dataset.mark = "";
+          this.waiting = Date.now();
         } catch (error) {
           tell(error);
         }
@@ -2828,23 +2837,48 @@ const publish = {
       box.replaceChildren(note);
     } else {
       const note = element("div", undefined, "note");
-      note.append(element("p", "Set up once, in your own Google account (about 10 minutes):"));
-      const steps = element("ol");
-      for (const text of [
-        "In Google Cloud Console, create a project and turn on YouTube Data API v3.",
-        "Set up the OAuth consent screen (External) and add your own Google account as a test user.",
-        "Create an OAuth client ID of type Desktop app, then paste its id and secret here.",
-      ]) steps.append(element("li", text));
-      note.append(steps, element("p", "They stay in a private file on this Mac. While Google counts the app as a test, it may ask you to sign in again after about a week. A video can also be kept private by YouTube if the project has not passed Google's audit: the queue shows it if that happens.", "meta"));
+      note.append(element("p", "Set up once, in your own Google account. Each button opens the right Google page in a new tab:"));
+      const steps = element("ol", undefined, "setupSteps");
+      const link = (text, url) => {
+        const a = element("a", text + " ↗", "btn");
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        return a;
+      };
+      for (const [text, label, url] of [
+        ["Make a project (any name).", "Create project", "https://console.cloud.google.com/projectcreate"],
+        ["Turn on the YouTube Data API v3 in that project.", "Open the API page", "https://console.cloud.google.com/apis/library/youtube.googleapis.com"],
+        ["Set up the consent screen: choose External, fill the name and your email, then add your own Google account under Audience as a test user.", "Open consent screen", "https://console.cloud.google.com/auth/overview"],
+        ["Create a client: choose Desktop app as the type, then press Download JSON.", "Create client", "https://console.cloud.google.com/auth/clients/create"],
+      ]) {
+        const li = element("li");
+        li.append(element("span", text), link(label, url));
+        steps.append(li);
+      }
+      const done = element("li");
+      done.append(element("span", "Give the downloaded file here (or paste its two values below). It stays in a private file on this Mac."));
+      const file = element("input");
+      file.type = "file";
+      file.accept = ".json,application/json";
+      file.setAttribute("aria-label", "Downloaded client JSON file");
+      file.onchange = async () => {
+        const chosen = file.files[0];
+        if (chosen && chosen.size < 20000) await this.act("PUT", "/api/publish/client", JSON.parse(await chosen.text().catch(() => "null") || "null") || {});
+      };
+      done.append(file);
+      steps.append(done);
+      note.append(steps);
       const grid = element("div", undefined, "pubgrid");
       const id = element("input");
       const secret = element("input");
-      id.placeholder = "Client ID";
+      id.placeholder = "Client ID (ends in .apps.googleusercontent.com)";
       secret.placeholder = "Client secret";
       secret.type = "password";
       secret.autocomplete = "off";
       grid.append(id, secret);
-      note.append(grid, button("Save", "btn", () => this.act("PUT", "/api/publish/client", { client_id: id.value, client_secret: secret.value })));
+      note.append(grid, button("Save these two", "btn", () => this.act("PUT", "/api/publish/client", { client_id: id.value, client_secret: secret.value })));
+      note.append(element("p", "While Google counts the app as a test it may ask you to sign in again after about a week, and Google may show an 'unverified app' warning: choose Continue, it is your own app. YouTube can keep videos private if the project has not passed Google's audit; the queue shows it if that happens.", "meta"));
       box.replaceChildren(note);
     }
   },
