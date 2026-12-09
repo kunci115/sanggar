@@ -2,6 +2,7 @@
 
 pub mod ads;
 pub mod director;
+pub mod entities;
 pub mod explainers;
 pub mod export;
 pub mod layout;
