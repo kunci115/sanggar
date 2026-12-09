@@ -19,10 +19,12 @@ pub const LOOKS: [(&str, &str); 5] = [
     ),
     (
         "ink",
-        "Hand-inked 2D cartoon, scratchy black brush outlines with short hatching strokes, \
-         flat colour fills, caricature characters with big heads and large noses, round blush \
-         on the cheeks, small freckle dots, salmon-pink skin, deep blue shadows and warm \
-         pink-orange light, painted background, subtle film grain, not a photograph",
+        "Flat 2D cartoon animation frame, thick bold black brush-ink outlines of varying weight, \
+         short ink hatching on faces, solid flat colour fills with no pencil or crayon texture, \
+         caricature characters with huge heads, large noses and extreme expressions, round pink \
+         blush on the cheeks, salmon-pink skin, deep cobalt-blue shadows against warm pink and \
+         orange light, one strong colour key, dramatic camera angle, painted background, fine \
+         film grain, not a photograph",
     ),
     (
         "real",
@@ -222,7 +224,12 @@ mod tests {
     #[test]
     fn the_ink_look_asks_for_brush_lines_and_flat_fills_never_a_photograph() {
         let made = picture_prompt("ink", "", "a sailor on a raft", false);
-        for word in ["brush outlines", "flat colour", "not a photograph"] {
+        for word in [
+            "brush-ink outlines",
+            "flat colour",
+            "cobalt-blue",
+            "not a photograph",
+        ] {
             assert!(made.contains(word), "{made}");
         }
     }
