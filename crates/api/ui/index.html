@@ -234,6 +234,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
           <button type="button" class="chip" data-voice="friendly">Friendly</button>
           <button type="button" class="chip" data-voice="serious">Serious</button>
         </div>
+        <label>Speaker <select id="adSpeaker"><option value="">Match the tone</option><option value="woman">Woman</option><option value="man">Man</option></select></label>
         <span class="meta" id="noVoice" hidden>The voice program is not installed (run scripts/tts.sh).</span>
       </div></details>
       <details><summary>Edit every caption</summary><div id="shotList"></div></details>
@@ -372,6 +373,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       <p class="note" id="sayState" role="status"></p>
       <div class="row">
         <label>Voice <select id="tone"><option value="friendly">Friendly</option><option value="energetic">Energetic</option><option value="serious">Serious</option></select></label>
+        <label>Speaker <select id="storySpeaker"><option value="">Match the tone</option><option value="woman">Woman</option><option value="man">Man</option></select></label>
         <label><input type="checkbox" id="storyMusic"> Beat underneath</label>
       </div>
       <p class="note" id="filmState" role="status"></p>
@@ -420,6 +422,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       <div class="row">
         <label><input type="checkbox" id="explainVoice"> Read the lines aloud</label>
         <label>Voice <select id="explainTone"><option value="friendly">Friendly</option><option value="energetic">Energetic</option><option value="serious">Serious</option></select></label>
+        <label>Speaker <select id="explainSpeaker"><option value="">Match the tone</option><option value="woman">Woman</option><option value="man">Man</option></select></label>
         <label><input type="checkbox" id="explainMusic"> Beat underneath</label>
         <label><input type="checkbox" id="explainHd"> 1080p</label>
       </div>
@@ -1356,11 +1359,13 @@ function setLine(index, at, value) {
 function voice() {
   const style = ad.style || "friendly";
   $("fVoice").value = ad.voice || "";
+  $("adSpeaker").value = ad.speaker || "";
   $("voiceCount").textContent = `${$("fVoice").value.length}/220`;
   document.querySelectorAll("[data-voice]").forEach((node) => node.setAttribute("aria-pressed", String(node.dataset.voice === style)));
 }
 $("fVoice").oninput = () => ($("voiceCount").textContent = `${$("fVoice").value.length}/220`);
 $("fVoice").onchange = () => { ad.voice = $("fVoice").value.trim(); keep().catch(tell); };
+$("adSpeaker").onchange = () => { ad.speaker = $("adSpeaker").value; keep().catch(tell); };
 document.querySelectorAll("[data-voice]").forEach((node) => {
   node.onclick = () => { ad.style = node.dataset.voice; voice(); keep().catch(tell); };
 });
@@ -2012,6 +2017,7 @@ const story = {
     }
     this.warn();
     $("tone").value = d.tone || "friendly";
+    $("storySpeaker").value = d.speaker || "";
     $("storyMusic").checked = d.music;
     const render = this.has.render;
     const working = render?.state === "working";
@@ -2115,6 +2121,7 @@ $("example").onclick = () => {
   footer();
 };
 $("tone").onchange = () => { story.data.tone = $("tone").value; story.keep().catch(tell); };
+$("storySpeaker").onchange = () => { story.data.speaker = $("storySpeaker").value; story.keep().catch(tell); };
 $("storyMusic").onchange = () => { story.data.music = $("storyMusic").checked; story.keep().catch(tell); };
 $("filmSmooth").onchange = () => story.sound();
 $("join").onclick = () => {
@@ -2314,6 +2321,7 @@ const explain = {
     [...$("explainLooks").children].forEach((node, n) => node.setAttribute("aria-pressed", String(n === this.shown)));
     $("explainVoice").checked = d.voice;
     $("explainTone").value = d.tone || "friendly";
+    $("explainSpeaker").value = d.speaker || "";
     $("explainTone").disabled = !d.voice;
     $("explainMusic").checked = d.music;
     $("explainHd").checked = d.hd;
@@ -2321,6 +2329,7 @@ const explain = {
     const working = render?.state === "working";
     for (const id of ["explainVoice", "explainMusic", "explainHd"]) $(id).disabled = working;
     $("explainTone").disabled = working || !d.voice;
+    $("explainSpeaker").disabled = working || !d.voice;
     $("explainMake").disabled = working;
     $("explainMake").textContent = working ? "Making it…" : this.has.video ? "Make the video again" : "Make the video";
     $("explainState").textContent = render?.state === "failed" ? "That did not work: " + render.error
@@ -2437,6 +2446,7 @@ $("addLine").onclick = () => {
 };
 $("explainVoice").onchange = () => explain.choose({ voice: $("explainVoice").checked });
 $("explainTone").onchange = () => explain.choose({ tone: $("explainTone").value });
+$("explainSpeaker").onchange = () => explain.choose({ speaker: $("explainSpeaker").value });
 $("explainMusic").onchange = () => explain.choose({ music: $("explainMusic").checked });
 $("explainHd").onchange = () => explain.choose({ hd: $("explainHd").checked });
 $("explainMake").onclick = () => explain.make();

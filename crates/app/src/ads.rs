@@ -65,6 +65,9 @@ pub struct Ad {
     /// How they are spoken: `energetic`, `friendly` or `serious`; empty means friendly.
     #[serde(default)]
     pub style: String,
+    /// `woman` or `man`; empty leaves it to the style.
+    #[serde(default)]
+    pub speaker: String,
 }
 
 /// Why something about an ad was refused.
@@ -160,6 +163,7 @@ impl Ads {
             captions: Vec::new(),
             voice: String::new(),
             style: String::new(),
+            speaker: String::new(),
         };
         check(&ad)?;
         let _held = lock(&self.writing);
@@ -377,6 +381,7 @@ impl Ads {
             output: self.output,
             voice: ad.voice.trim().to_owned(),
             style: ad.style.clone(),
+            speaker: ad.speaker.clone(),
         })
     }
 
@@ -495,6 +500,7 @@ struct Work {
     output: (u32, u32),
     voice: String,
     style: String,
+    speaker: String,
 }
 
 impl Work {
@@ -508,7 +514,7 @@ impl Work {
         let _ = std::fs::remove_file(&video);
         let total: u32 = self.scene.shots.iter().map(|s| s.frames).sum();
         let music = beat(total / FPS);
-        let voice = (self.voice.as_str(), manner(&self.style, ""));
+        let voice = (self.voice.as_str(), manner(&self.style, &self.speaker));
         let sound = soundtrack(self.tools.as_ref(), &self.folder, &music, voice)?;
         let mut encoder = self.tools.encoder(self.output, FPS, &sound, &partial)?;
         let mut done = 0;
@@ -570,17 +576,21 @@ const MOST_SPOKEN: usize = 220;
 pub(crate) const STYLES: [&str; 3] = ["energetic", "friendly", "serious"];
 
 /// Who can be asked to speak; empty leaves it to the style.
-#[cfg(test)]
 pub(crate) const SPEAKERS: [&str; 2] = ["woman", "man"];
 
 /// The description of a voice given to the speech model.
 ///
 /// # Complexity
 /// O(1).
-pub(crate) fn manner(style: &str, _speaker: &str) -> &'static str {
-    match style {
-        "energetic" => "A young man, energetic and excited advertising voice, fast pace",
-        "serious" => "A middle-aged man, deep serious voice, confident, steady pace",
+pub(crate) fn manner(style: &str, speaker: &str) -> &'static str {
+    match (style, speaker) {
+        ("energetic", "woman") => {
+            "A young woman, energetic and excited advertising voice, fast pace"
+        }
+        ("energetic", _) => "A young man, energetic and excited advertising voice, fast pace",
+        ("serious", "woman") => "A middle-aged woman, calm serious voice, confident, steady pace",
+        ("serious", _) => "A middle-aged man, deep serious voice, confident, steady pace",
+        (_, "man") => "A young man, friendly and warm voice, relaxed natural pace",
         _ => "A young woman, friendly and warm voice, relaxed natural pace",
     }
 }
@@ -611,6 +621,9 @@ fn check(ad: &Ad) -> Result<(), Error> {
     }
     if ad.voice.chars().count() > MOST_SPOKEN {
         return invalid("the voice-over is limited to 220 characters");
+    }
+    if !(ad.speaker.is_empty() || SPEAKERS.contains(&ad.speaker.as_str())) {
+        return invalid("the speaker is a woman or a man");
     }
     if !(ad.style.is_empty() || STYLES.contains(&ad.style.as_str())) {
         return invalid("the voice is energetic, friendly or serious");

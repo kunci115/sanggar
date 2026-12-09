@@ -10,7 +10,7 @@ use sanggar_media::file::write_atomically;
 use sanggar_media::wav;
 use serde::{Deserialize, Serialize};
 
-use crate::ads::{Error, Render, STYLES, manner};
+use crate::ads::{Error, Render, SPEAKERS, STYLES, manner};
 use crate::paint::{Ruler, over, over_png, pixels, png};
 use crate::tools::{Encoder, Tools, VOICE_DELAY, read_marks, read_times};
 
@@ -40,6 +40,9 @@ pub struct Explainer {
     /// How they are spoken; empty means friendly.
     #[serde(default)]
     pub tone: String,
+    /// `woman` or `man`; empty leaves it to the tone.
+    #[serde(default)]
+    pub speaker: String,
     /// For `stage`, a few words over each line's scene.
     #[serde(default)]
     pub signs: Vec<String>,
@@ -290,6 +293,9 @@ impl Explainers {
     }
 }
 
+/// Changed when the voice program says things differently, so kept voices are made again.
+const SPOKEN: u32 = 2;
+
 /// Changed when the scenes change, so that kept stills are rendered again.
 const STILLS: u32 = 1;
 
@@ -355,10 +361,10 @@ fn sound(tools: &dyn Tools, folder: &Path, one: &Explainer) -> Result<Sound, Str
     let times = if one.voice {
         let noted = folder.join("voice.times");
         let record = folder.join("voice.txt");
-        let how = manner(&one.tone, "");
+        let how = manner(&one.tone, &one.speaker);
         // Speaking takes far longer than drawing, so it is done again only when the words
         // or the manner differ.
-        let script = format!("{how}\n{}", one.lines.join("\n"));
+        let script = format!("{SPOKEN}\n{how}\n{}", one.lines.join("\n"));
         let kept = std::fs::read_to_string(&record)
             .is_ok_and(|old| old == script)
             .then(|| std::fs::read_to_string(&noted).ok())
@@ -601,6 +607,9 @@ fn check(one: &Explainer) -> Result<(), Error> {
     }
     if one.language.chars().count() > 20 {
         return refuse("the language name is too long");
+    }
+    if !(one.speaker.is_empty() || SPEAKERS.contains(&one.speaker.as_str())) {
+        return refuse("the speaker is a woman or a man");
     }
     if !(one.tone.is_empty() || STYLES.contains(&one.tone.as_str())) {
         return refuse("the voice is energetic, friendly or serious");

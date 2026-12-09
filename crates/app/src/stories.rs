@@ -11,7 +11,7 @@ use sanggar_core::story::look;
 use sanggar_media::file::write_atomically;
 use serde::{Deserialize, Serialize};
 
-use crate::ads::{Error, Render, STYLES, manner, soundtrack};
+use crate::ads::{Error, Render, SPEAKERS, STYLES, manner, soundtrack};
 use crate::tools::{CLIP_SECONDS, FADE, Tools};
 
 /// The most scenes a film holds.
@@ -74,6 +74,9 @@ pub struct Story {
     /// How they are spoken; empty means friendly.
     #[serde(default)]
     pub tone: String,
+    /// `woman` or `man`; empty leaves it to the tone.
+    #[serde(default)]
+    pub speaker: String,
     /// Whether a beat plays under it.
     #[serde(default)]
     pub music: bool,
@@ -299,7 +302,7 @@ fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> R
         vec![0; seconds as usize * RATE as usize]
     };
     let script = script(story);
-    let voice = (script.as_str(), manner(&story.tone, ""));
+    let voice = (script.as_str(), manner(&story.tone, &story.speaker));
     let sound = soundtrack(tools, folder, &music, voice)?;
     let part = folder.join("film.part");
     let video = folder.join("film.mp4");
@@ -368,6 +371,9 @@ fn check(story: &Story) -> Result<(), Error> {
         return refuse("a scene needs words");
     }
 
+    if !(story.speaker.is_empty() || SPEAKERS.contains(&story.speaker.as_str())) {
+        return refuse("the speaker is a woman or a man");
+    }
     if !(story.tone.is_empty() || STYLES.contains(&story.tone.as_str())) {
         return refuse("the voice is energetic, friendly or serious");
     }

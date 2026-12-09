@@ -201,8 +201,10 @@ minutes. The voice, if ticked, is the only slow part.
 - Write in any language. The words are laid out with the fonts of your Mac; Japanese and
   Arabic were checked by eye. The voice model lists 30 languages; Indonesian, English and
   Japanese have been run, and Japanese was not listened to.
-- Captions follow the words as they are heard when a Whisper model is installed with the voice
-  (third argument of `scripts/tts.sh`); without it, timing inside a line is estimated.
+- With a Whisper model installed beside the voice (third argument of `scripts/tts.sh`) all lines
+  are spoken in one take and captions follow the words as they are heard; without it the lines
+  are spoken one by one and timing inside a line is estimated.
+- The speaker can be a woman or a man, in a friendly, energetic or serious tone.
 - 720x1280, or 1080x1920 drawn at full size.
 - New looks mean new templates, written in `crates/core/src/explain.rs`.
 
