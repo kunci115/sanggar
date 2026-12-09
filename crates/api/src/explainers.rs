@@ -1,6 +1,7 @@
 //! Routes of explainer videos.
 
 use sanggar_app::ads::Error;
+use sanggar_app::director::{ACTIONS, PLACES, THINGS};
 use sanggar_app::explainers::Explainer;
 use sanggar_app::studio::Studio;
 use serde_json::{Value, json};
@@ -16,6 +17,8 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
     let outcome = match (method, rest) {
         ("GET", []) => list(studio),
         ("POST", []) => create(studio, body),
+        ("GET", ["vocabulary"]) => Ok(vocabulary()),
+        ("POST", ["direct"]) => direct(studio, body),
         (_, [id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, id, rest, query, body),
             Err(_) => Err(Error::Missing),
@@ -95,6 +98,35 @@ fn create(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
         .ok_or_else(|| Error::Invalid("`name` must be a string".to_owned()))?;
     let id = studio.explainers().create(name)?;
     Ok(reply(201, &json!({ "id": id })))
+}
+
+/// What a scene can be made of, for the page to offer.
+///
+/// # Complexity
+/// O(t) for t things.
+fn vocabulary() -> Outgoing {
+    let things: Vec<Value> = THINGS
+        .iter()
+        .map(|(name, means)| json!([name, means]))
+        .collect();
+    reply(
+        200,
+        &json!({ "places": PLACES, "things": things, "actions": ACTIONS }),
+    )
+}
+
+/// Has the agent draft a video about the topic asked.
+///
+/// # Complexity
+/// O(n) in the sizes involved; the model dominates.
+fn direct(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
+    let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let topic = asked
+        .get("topic")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Invalid("`topic` must be a string".to_owned()))?;
+    let draft = studio.explainers().direct(topic)?;
+    Ok(reply(200, &json!(draft)))
 }
 
 /// A project, how its film stands and what this machine can do.
@@ -243,6 +275,20 @@ mod tests {
                 .raw("GET", "1/preview", "line=40", &json!(null))
                 .status,
             404
+        );
+    }
+
+    #[test]
+    fn the_page_learns_what_scenes_are_made_of_and_a_topic_is_asked_for() {
+        let bench = Bench::new("vocabulary");
+        let (status, found) = bench.call("GET", "/vocabulary", &Value::Null);
+        assert_eq!(status, 200);
+        assert_eq!(found["things"].as_array().map(Vec::len), Some(THINGS.len()));
+        assert_eq!(found["places"][0], "park");
+        assert_eq!(bench.call("POST", "/direct", &json!({})).0, 400);
+        assert_eq!(
+            bench.call("POST", "/direct", &json!({ "topic": "x" })).0,
+            400
         );
     }
 }

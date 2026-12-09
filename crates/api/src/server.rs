@@ -179,7 +179,7 @@ fn span(range: &str, length: u64) -> Span {
 /// O(n) in the length of the address.
 fn slow(url: &str) -> bool {
     let path = url.split_once('?').map_or(url, |(path, _)| path);
-    path.ends_with("/export")
+    path.ends_with("/export") || path.ends_with("/explainers/direct")
 }
 
 /// A response that reads `path` as it is sent: all of it, or the part `range` asks for.

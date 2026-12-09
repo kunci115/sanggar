@@ -136,7 +136,11 @@ class Man:
             self.legs.append(hip); self.knees.append(knee); self.arms.append(arm)
             parts += [hip, arm]
         parts += [box((0.46, 0.24, 0.6), (x, y, z + 0.97), shirt, bevel=0.1), ball(0.19, (x, y, z + 1.5), SKIN),
-                  tube(0.27, 0.035, (x, y, z + 1.64), hat), ball(0.17, (x, y, z + 1.66), hat)]
+                  ]
+        if hat:
+            parts += [tube(0.27, 0.035, (x, y, z + 1.64), hat), ball(0.17, (x, y, z + 1.66), hat)]
+        else:
+            parts += [ball(0.18, (x, y + 0.04, z + 1.58), (58, 42, 34))]  # hair
         parts += [ball(0.024, (x + side * 0.065, y - 0.178, z + 1.52), (30, 24, 22)) for side in (-1, 1)]
         self.root = group(parts, at)
 

@@ -571,14 +571,14 @@ def acting(action, k, t):
     elif action == "shake":
         off.x, lean = 0.1 * math.sin(t * 32) * ease(k * 3), 0.07 * math.sin(t * 27)
     elif action == "spin":
-        turn = math.tau * 1.5 * ease(k)
+        turn = math.tau * ease(k)  # a whole turn, so it ends facing the viewer
     elif action == "bounce":
         off.z = 0.7 * abs(math.sin(t * 5))
     return off, size, turn, lean
 
 
 def person_at(x, y, size, action, begin):
-    man = Man((0.0, 0.0, 0.0))
+    man = Man((0.0, 0.0, 0.0), hat=None)
     man.root.location, man.root.scale = (x, y, 0.0), (size * 1.2,) * 3
 
     def move(t, d):

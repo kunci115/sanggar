@@ -3,8 +3,10 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use sanggar_ad::raster::Picture;
+use serde_json::{Value, json};
 
 /// Where encoded frames go.
 pub trait Encoder {
@@ -83,6 +85,14 @@ pub trait Tools: Send + Sync {
     ) -> Result<(), String> {
         Err("no 3D here".to_owned())
     }
+    /// Asks a language model on this machine, told `skill`, about `topic`; its answer is
+    /// JSON of the shape `schema`.
+    ///
+    /// # Complexity
+    /// O(n) in the sizes of request and answer; the model dominates.
+    fn write(&self, _skill: &str, _topic: &str, _schema: &Value) -> Result<String, String> {
+        Err("no writer here".to_owned())
+    }
     /// Lays `voice` over `music` into `out`, the voice starting [`VOICE_DELAY`] seconds in.
     ///
     /// # Complexity
@@ -94,6 +104,28 @@ pub trait Tools: Send + Sync {
 
 /// How far into a mix the voice starts, in seconds.
 pub const VOICE_DELAY: f64 = 0.5;
+
+/// Where Ollama listens.
+const OLLAMA: &str = "http://127.0.0.1:11434";
+
+/// The model that writes: the largest installed one that still leaves the machine room,
+/// passing over those that only turn text into numbers.
+///
+/// # Complexity
+/// O(m) for m installed models.
+pub fn writer_model(listed: &str) -> Option<String> {
+    let listed: Value = serde_json::from_str(listed).ok()?;
+    listed
+        .get("models")?
+        .as_array()?
+        .iter()
+        .filter_map(|m| Some((m.get("name")?.as_str()?, m.get("size")?.as_u64()?)))
+        .filter(|(name, size)| {
+            !name.contains("embed") && !name.contains("bge") && *size <= 12_000_000_000
+        })
+        .max_by_key(|(_, size)| *size)
+        .map(|(name, _)| name.to_owned())
+}
 
 /// Gives `frame` the file of every "FRAME <path>" line; the last other line said.
 ///
@@ -445,6 +477,49 @@ impl Tools for SystemTools {
         }
     }
 
+    /// Asks Ollama, which unloads the model again once it has answered.
+    ///
+    /// # Complexity
+    /// O(n) in the sizes of request and answer; the model dominates.
+    fn write(&self, skill: &str, topic: &str, schema: &Value) -> Result<String, String> {
+        let absent = "the agent needs Ollama running on this machine with a model pulled";
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(600)))
+            .proxy(None)
+            .build()
+            .into();
+        let model = if let Ok(named) = std::env::var("SANGGAR_DIRECTOR_MODEL") {
+            named
+        } else {
+            let listed = agent
+                .get(format!("{OLLAMA}/api/tags"))
+                .call()
+                .and_then(|mut r| r.body_mut().read_to_string())
+                .map_err(|_| absent)?;
+            writer_model(&listed).ok_or(absent)?
+        };
+        let request = json!({
+            "model": model, "stream": false, "think": false, "keep_alive": 0, "format": schema,
+            "options": { "temperature": 0.4, "num_ctx": 8192 },
+            "messages": [
+                { "role": "system", "content": skill },
+                { "role": "user", "content": topic },
+            ],
+        });
+        let answer = agent
+            .post(format!("{OLLAMA}/api/chat"))
+            .header("Content-Type", "application/json")
+            .send(request.to_string())
+            .and_then(|mut r| r.body_mut().read_to_string())
+            .map_err(|e| format!("the agent could not answer: {e}"))?;
+        let answer: Value = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
+        answer
+            .pointer("/message/content")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| "the agent answered nothing".to_owned())
+    }
+
     /// Lays the voice over the music with `ffmpeg`.
     ///
     /// # Complexity
@@ -618,5 +693,17 @@ mod tests {
         let found = first_file([PathBuf::from("/no/such"), here.clone(), PathBuf::from("/")]);
         assert_eq!(found, Some(here));
         assert_eq!(first_file([PathBuf::from("/")]), None);
+    }
+
+    #[test]
+    fn the_largest_model_that_fits_writes() {
+        let listed = r#"{"models":[
+            {"name":"tiny:1b","size":500000000},
+            {"name":"mid:12b","size":7600000000},
+            {"name":"huge:70b","size":40000000000},
+            {"name":"nomic-embed-text","size":9000000000}]}"#;
+        assert_eq!(writer_model(listed).as_deref(), Some("mid:12b"));
+        assert_eq!(writer_model(r#"{"models":[]}"#), None);
+        assert_eq!(writer_model("nonsense"), None);
     }
 }

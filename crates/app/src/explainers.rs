@@ -1,6 +1,7 @@
 //! Explainer videos: projects kept as files, drawn from code on their own thread.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -9,8 +10,10 @@ use sanggar_core::explain::{EARLY, Piece, SCENES, estimate_times, frame, length,
 use sanggar_media::file::write_atomically;
 use sanggar_media::wav;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::ads::{Error, Render, SPEAKERS, STYLES, manner};
+use crate::director::{Draft, Shot, instructions, read, schema};
 use crate::paint::{Ruler, over, over_png, pixels, png};
 use crate::tools::{Encoder, Tools, VOICE_DELAY, read_marks, read_times};
 
@@ -46,6 +49,9 @@ pub struct Explainer {
     /// For `stage`, a few words over each line's scene.
     #[serde(default)]
     pub signs: Vec<String>,
+    /// For `stage` lines whose label is `compose`, what is seen; by line.
+    #[serde(default)]
+    pub shots: Vec<Shot>,
     /// Whether a beat plays under it.
     #[serde(default)]
     pub music: bool,
@@ -62,6 +68,8 @@ pub struct Explainers {
     writing: Mutex<()>,
     /// Held while a still is rendered, so only one 3D program runs for stills at a time.
     posing: Mutex<()>,
+    /// Held while the agent writes, so only one model is loaded for it.
+    thinking: Mutex<()>,
     board: Arc<Mutex<BTreeMap<u32, Render>>>,
 }
 
@@ -77,6 +85,7 @@ impl Explainers {
             size,
             writing: Mutex::new(()),
             posing: Mutex::new(()),
+            thinking: Mutex::new(()),
             board: Arc::default(),
         }
     }
@@ -152,6 +161,34 @@ impl Explainers {
         self.write(id, asked)
     }
 
+    /// Has the agent write and picture a video about `topic`. Nothing is saved: the person
+    /// reads and changes it first.
+    ///
+    /// # Complexity
+    /// O(s + n) in the sizes of the skills and the answer; the model dominates.
+    pub fn direct(&self, topic: &str) -> Result<Draft, Error> {
+        let topic = topic.trim();
+        if !(3..=500).contains(&topic.chars().count()) {
+            return Err(Error::Invalid(
+                "say what the video is about, in 3 to 500 characters".to_owned(),
+            ));
+        }
+        // The model and the 3D program would not fit in memory together.
+        if lock(&self.board)
+            .values()
+            .any(|r| matches!(r, Render::Working(..)))
+        {
+            return Err(Error::Busy);
+        }
+        let skills = self.root.parent().unwrap_or(&self.root).join("skills");
+        let _held = lock(&self.thinking);
+        let answer = self
+            .tools
+            .write(&instructions(&skills), topic, &schema())
+            .map_err(Error::Tool)?;
+        read(&answer).map_err(Error::Tool)
+    }
+
     /// A PNG of how the film looks while line `line` is shown.
     ///
     /// # Complexity
@@ -172,29 +209,30 @@ impl Explainers {
         if one.template != "stage" {
             return png(&svg, small).map_err(Error::Storage);
         }
-        let under = self.still(one.labels.get(line).map_or("", String::as_str), small)?;
+        let under = self.still(&scene_of(&one, line)?, small)?;
         over_png(&svg, &under, small).map_err(Error::Storage)
     }
 
     /// A picture of a 3D scene without words, rendered the first time it is asked for.
     ///
     /// # Complexity
-    /// O(p) for p pixels; O(1) once kept.
-    fn still(&self, kind: &str, size: (u32, u32)) -> Result<PathBuf, Error> {
-        if !SCENES.contains(&kind) {
-            return Err(Error::Invalid("choose a scene for this line".to_owned()));
-        }
-        let kept = self
-            .root
-            .join("stills")
-            .join(format!("{kind}-{}x{}-{STILLS}.png", size.0, size.1));
+    /// O(p) for p pixels; O(s) once kept, for a scene described in s bytes.
+    fn still(&self, scene: &Value, size: (u32, u32)) -> Result<PathBuf, Error> {
+        let mut name = DefaultHasher::new();
+        scene.to_string().hash(&mut name);
+        let kept = self.root.join("stills").join(format!(
+            "{:016x}-{}x{}-{STILLS}.png",
+            name.finish(),
+            size.0,
+            size.1
+        ));
         let _held = lock(&self.posing);
         if kept.is_file() {
             return Ok(kept);
         }
         let folder = self.root.join("stills").join("work");
         std::fs::create_dir_all(&folder).map_err(storage)?;
-        let job = job(&[(kind, 0.0, 3.0)], &[FPS * 2], size);
+        let job = job(&[timed(scene.clone(), 0.0, 3.0)], &[FPS * 2], size);
         let made = self.tools.stage(&job, &folder, &mut |picture| {
             std::fs::rename(picture, &kept).map_err(|e| e.to_string())
         });
@@ -303,30 +341,54 @@ const STILLS: u32 = 1;
 ///
 /// # Complexity
 /// O(s + f) for s scenes and f frames.
-fn job(scenes: &[(&str, f64, f64)], frames: &[u32], size: (u32, u32)) -> String {
-    let scenes: Vec<serde_json::Value> = scenes
-        .iter()
-        .map(|&(kind, start, end)| serde_json::json!({ "kind": kind, "start": start, "end": end }))
-        .collect();
-    serde_json::json!({ "fps": FPS, "size": [size.0, size.1], "scenes": scenes, "frames": frames })
-        .to_string()
+fn job(scenes: &[Value], frames: &[u32], size: (u32, u32)) -> String {
+    json!({ "fps": FPS, "size": [size.0, size.1], "scenes": scenes, "frames": frames }).to_string()
+}
+
+/// What is seen while line `line` is shown: a ready-made scene or one made of parts.
+///
+/// # Complexity
+/// O(t) for t things.
+fn scene_of(one: &Explainer, line: usize) -> Result<Value, Error> {
+    let kind = one.labels.get(line).map_or("", String::as_str);
+    if SCENES.contains(&kind) {
+        return Ok(json!({ "kind": kind }));
+    }
+    one.shots
+        .get(line)
+        .filter(|shot| kind == "compose" && shot.drawable())
+        .map(|shot| json!({ "kind": kind, "place": shot.place, "things": shot.things }))
+        .ok_or_else(|| Error::Invalid("every line needs a scene".to_owned()))
+}
+
+/// A scene with the seconds it is on screen.
+///
+/// # Complexity
+/// O(1).
+fn timed(mut scene: Value, start: f64, end: f64) -> Value {
+    if let Some(fields) = scene.as_object_mut() {
+        fields.insert("start".to_owned(), start.into());
+        fields.insert("end".to_owned(), end.into());
+    }
+    scene
 }
 
 /// Each line's scene, changing at the same moment as the words over it.
 ///
 /// # Complexity
 /// O(n) lines.
-fn cuts<'a>(kinds: &'a [String], times: &[(f64, f64)]) -> Vec<(&'a str, f64, f64)> {
+fn cuts(one: &Explainer, times: &[(f64, f64)]) -> Result<Vec<Value>, Error> {
     let starts: Vec<f64> = times
         .iter()
         .enumerate()
         .map(|(n, &(at, _))| if n == 0 { 0.0 } else { (at - EARLY).max(0.0) })
         .collect();
     let ends = starts.iter().skip(1).copied().chain([length(times)]);
-    kinds
+    starts
         .iter()
-        .zip(starts.iter().zip(ends))
-        .map(|(kind, (&start, end))| (kind.as_str(), start, end))
+        .zip(ends)
+        .enumerate()
+        .map(|(n, (&start, end))| Ok(timed(scene_of(one, n)?, start, end)))
         .collect()
 }
 
@@ -517,7 +579,8 @@ fn on_stage(
 ) -> Result<(), String> {
     let frames = words.frames();
     let all: Vec<u32> = (0..frames as u32).collect();
-    let job = job(&cuts(&words.one.labels, words.times), &all, size);
+    let scenes = cuts(words.one, words.times).map_err(|_| "every line needs a scene")?;
+    let job = job(&scenes, &all, size);
     let work = folder.join("stage");
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let mut ruler = Ruler::default();
@@ -596,6 +659,18 @@ fn check(one: &Explainer) -> Result<(), Error> {
     if one.signs.len() > needs.most || one.signs.iter().any(|s| s.chars().count() > 24) {
         return refuse("a line's sign is limited to 24 characters");
     }
+    let crowded = |shot: &Shot| {
+        let long = |text: &String| text.len() > 24;
+        shot.things.len() > 3
+            || long(&shot.place)
+            || shot
+                .things
+                .iter()
+                .any(|p| long(&p.thing) || long(&p.action))
+    };
+    if one.shots.len() > needs.most || one.shots.iter().any(crowded) {
+        return refuse("a scene holds at most three things");
+    }
     if one.lines.len() > needs.most || one.labels.len() > slots {
         return refuse("more lines or labels than this template holds");
     }
@@ -628,8 +703,10 @@ fn complete(one: &Explainer) -> Result<(), Error> {
         let labels = if stage { one.lines.len() } else { needs.labels };
         one.lines.len() >= needs.fewest && one.labels.len() == labels
     });
-    if stage && one.labels.iter().any(|l| !SCENES.contains(&l.as_str())) {
-        return Err(Error::Invalid("every line needs a scene".to_owned()));
+    if stage {
+        for line in 0..one.lines.len() {
+            scene_of(one, line)?;
+        }
     }
     if !whole || one.lines.iter().any(blank) || one.labels.iter().any(blank) {
         return Err(Error::Invalid(
@@ -674,6 +751,7 @@ mod tests {
         frames: usize,
         bytes: usize,
         jobs: Vec<String>,
+        told: Vec<(String, String)>,
         corner: Vec<u8>,
         left: usize,
     }
@@ -759,6 +837,14 @@ mod tests {
                 }
             }
             Ok(())
+        }
+        fn write(&self, skill: &str, topic: &str, _: &Value) -> Result<String, String> {
+            let told = (skill.to_owned(), topic.to_owned());
+            self.0.lock().unwrap().told.push(told);
+            Ok(r#"{"scenes":[
+                {"line":"Gaji habis?","sign":"Gaji","place":"room","things":[{"thing":"wallet","action":"shrink"}]},
+                {"line":"Catat dulu.","sign":"Catat","place":"office","things":[{"thing":"book","action":"appear"}]}]}"#
+                .to_owned())
         }
         fn mix(&self, _: &Path, _: &Path, out: &Path) -> Result<(), String> {
             self.0.lock().unwrap().mixed += 1;
@@ -869,6 +955,44 @@ mod tests {
             explainers.save(id, &asked).unwrap();
             assert!(matches!(explainers.render(id), Err(Error::Invalid(_))));
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_agent_drafts_a_film_that_can_be_made() {
+        let root = home("direct");
+        let fake = Fake::default();
+        let explainers =
+            Explainers::new(&root.join("explainers"), Arc::new(fake.clone()), (72, 128));
+        std::fs::create_dir_all(root.join("skills")).unwrap();
+        std::fs::write(root.join("skills/mine.md"), "ALWAYS MENTION CATS").unwrap();
+        assert!(matches!(explainers.direct("x"), Err(Error::Invalid(_))));
+        let draft = explainers.direct(" kenapa gaji cepat habis ").unwrap();
+        let id = explainers.create("Gaji").unwrap();
+        let film = Explainer {
+            name: "Gaji".into(),
+            template: "stage".into(),
+            labels: vec!["compose".into(), "compose".into()],
+            lines: draft.lines.clone(),
+            signs: draft.signs.clone(),
+            shots: draft.shots.clone(),
+            ..Explainer::default()
+        };
+        explainers.save(id, &film).unwrap();
+        // Two scenes made of different parts have two different stills.
+        explainers.preview(id, 0).unwrap();
+        explainers.preview(id, 1).unwrap();
+        assert_eq!(fake.0.lock().unwrap().jobs.len(), 2);
+        explainers.render(id).unwrap();
+        assert_eq!(finished(&explainers, id), Render::Done);
+        let seen = fake.0.lock().unwrap();
+        let (skill, topic) = seen.told.first().unwrap();
+        assert!(skill.contains("ALWAYS MENTION CATS"));
+        assert_eq!(topic, "kenapa gaji cepat habis");
+        let job: Value = serde_json::from_str(seen.jobs.last().unwrap()).unwrap();
+        assert_eq!(job["scenes"][0]["place"], "room");
+        assert_eq!(job["scenes"][1]["things"][0]["thing"], "book");
+        drop(seen);
         let _ = std::fs::remove_dir_all(root);
     }
 

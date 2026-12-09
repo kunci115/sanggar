@@ -205,6 +205,11 @@ minutes. The voice, if ticked, is the only slow part.
   are spoken in one take and captions follow the words as they are heard; without it the lines
   are spoken one by one and timing inside a line is estimated.
 - The speaker can be a woman or a man, in a friendly, energetic or serious tone.
+- With 3D scenes you can write only the topic: an agent on your machine (any
+  [Ollama](https://ollama.com) model; `SANGGAR_DIRECTOR_MODEL` chooses one) writes the lines and
+  picks a place, up to three things and what they do for each. Read and change it before making
+  the video. It follows [`helpers/director/SKILL.md`](helpers/director/SKILL.md); add your own
+  `.md` files in the `skills` folder of the data folder.
 - 720x1280, or 1080x1920 drawn at full size.
 - New looks mean new templates, written in `crates/core/src/explain.rs`.
 
@@ -563,3 +568,8 @@ licenses.
 Sanggar stands on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) and
 [ggml](https://github.com/ggml-org/ggml) for inference, and on the model authors named above.
 Its feature behaviour is modelled on [Wan2GP](https://github.com/deepbeepmeep/Wan2GP).
+
+The agent's video skill is distilled, in our own words, from
+[motion-skills](https://github.com/iart-ai/motion-skills),
+[skillcraft](https://github.com/craftlab-ai/skillcraft) and
+[documentary-video-skill](https://github.com/developer-shanawar/documentary-video-skill) (all MIT).
