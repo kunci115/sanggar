@@ -1065,6 +1065,16 @@ mod tests {
     }
 
     #[test]
+    fn the_page_lets_the_agent_write_the_next_line_from_the_lines_so_far() {
+        let page = include_str!("../ui/index.html");
+        assert!(page.contains("id=\"addAgentLine\"") && page.contains("/api/explainers/next"));
+        assert!(
+            page.contains("Add an empty line"),
+            "typing by hand is still possible"
+        );
+    }
+
+    #[test]
     fn the_page_offers_publishing_and_never_posts_unasked() {
         let server = Server::new("publish-page");
         let page = server.send(&get("/", "127.0.0.1:7000", ""));

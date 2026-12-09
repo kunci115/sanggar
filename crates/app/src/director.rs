@@ -211,6 +211,24 @@ fn tidy(text: &str, most: usize) -> String {
     }
 }
 
+impl Draft {
+    /// The first `count` scenes only; the wants of later scenes are dropped.
+    ///
+    /// # Complexity
+    /// O(n) in the size of the draft.
+    #[must_use]
+    pub fn first(mut self, count: usize) -> Self {
+        self.lines.truncate(count);
+        self.signs.truncate(count);
+        self.shots.truncate(count);
+        for want in &mut self.wanted {
+            want.scenes.retain(|n| *n <= count);
+        }
+        self.wanted.retain(|want| !want.scenes.is_empty());
+        self
+    }
+}
+
 /// The place for the next scene: the one asked for, unless two scenes in a row already stood
 /// there, which would look stuck.
 ///
@@ -543,6 +561,29 @@ mod tests {
             2
         );
         assert!(read_open("nope", &Policy::standard()).is_err());
+    }
+
+    #[test]
+    fn a_draft_can_be_cut_to_its_first_scenes() {
+        let entity = |name: &str| {
+            json!({ "name": name, "english": name, "kind": "object",
+            "about": "", "count": 1, "role": "lead", "action": "appear" })
+        };
+        let scene = |line: &str, name: &str| {
+            json!({ "line": line, "sign": "s", "place": "room",
+            "entities": [entity(name)] })
+        };
+        let answer =
+            json!({ "scenes": [scene("A", "unta"), scene("B", "keledai"), scene("C", "unta")] });
+        let draft = read_open(&answer.to_string(), &Policy::standard()).unwrap();
+        assert_eq!(draft.wanted.len(), 2);
+        let cut = draft.first(1);
+        assert_eq!(
+            (cut.lines.len(), cut.signs.len(), cut.shots.len()),
+            (1, 1, 1)
+        );
+        assert_eq!(cut.wanted.len(), 1, "only what scene 1 wanted");
+        assert_eq!(cut.wanted.first().map(|w| w.scenes.clone()), Some(vec![1]));
     }
 
     #[test]

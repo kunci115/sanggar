@@ -495,7 +495,11 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       <p class="note" id="agentState" role="status"></p>
     </div>
     <div id="explainLines"></div>
-    <p id="moreLines"><button type="button" class="link" id="addLine">Add a line</button></p>
+    <div id="moreLines" class="row">
+      <button type="button" class="btn" id="addAgentLine">Write the next line</button>
+      <button type="button" class="link" id="addLine">Add an empty line</button>
+      <span class="note" id="nextState" role="status"></span>
+    </div>
     <div class="pick" id="explainLabels"></div>
   </div>
 </section>
@@ -2528,6 +2532,7 @@ const explain = {
     $("explainLabels").replaceChildren(...shape.labels.map((label, n) =>
       field(label, d.labels[n] || "", 24, (value) => (d.labels[n] = value))));
     $("agentBox").hidden = d.template !== "stage";
+    $("addAgentLine").hidden = d.template !== "stage";
     $("moreLines").hidden = d.template === "weight" || d.lines.length >= MOST[d.template];
   },
 
@@ -2752,6 +2757,40 @@ for (const key of ["template", "language"]) {
     };
   });
 }
+// The agent reads the lines so far and writes the one that follows, with its sign and scene.
+$("addAgentLine").onclick = async () => {
+  const d = explain.data;
+  const said = d.lines.filter((line) => line.trim());
+  if (!said.length) {
+    $("nextState").textContent = "Write the first line, or let the agent write the whole video above.";
+    return;
+  }
+  $("addAgentLine").disabled = true;
+  $("nextState").textContent = "The agent is reading what you have. About half a minute.";
+  try {
+    const more = await api("POST", "/api/explainers/next", { lines: d.lines, count: 1 });
+    if (d.template === "stage") {
+      d.signs ||= [];
+      while (d.signs.length < d.lines.length) d.signs.push("");
+      d.shots ||= [];
+      while (d.shots.length < d.lines.length) d.shots.push({ place: "park", things: [{ thing: "question", action: "appear" }] });
+      d.labels.push("compose");
+      d.signs.push(more.signs[0] || "");
+      d.shots.push(more.shots[0]);
+    }
+    d.lines.push(more.lines[0] || "");
+    const missing = (more.wanted || []).map((w) => w.name);
+    $("nextState").textContent = missing.length
+      ? `Added line ${d.lines.length}. Shown as words, not pictures: ${missing.join(", ")}.`
+      : `Added line ${d.lines.length}. Read it and change what you like.`;
+    explain.form();
+    footer();
+  } catch (error) {
+    $("nextState").textContent = "";
+    tell(error);
+  }
+  $("addAgentLine").disabled = false;
+};
 $("addLine").onclick = () => {
   const d = explain.data;
   if (d.template === "stage") {

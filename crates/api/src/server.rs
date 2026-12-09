@@ -184,6 +184,7 @@ fn slow(url: &str) -> bool {
     let path = url.split_once('?').map_or(url, |(path, _)| path);
     path.ends_with("/export")
         || path.ends_with("/explainers/direct")
+        || path.ends_with("/explainers/next")
         || (path.starts_with("/api/publish/")
             && (path.ends_with("/write") || path.ends_with("/research")))
 }

@@ -19,6 +19,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("POST", []) => create(studio, body),
         ("GET", ["vocabulary"]) => Ok(vocabulary()),
         ("POST", ["direct"]) => direct(studio, body),
+        ("POST", ["next"]) => next(studio, body),
         (_, [id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, id, rest, query, body),
             Err(_) => Err(Error::Missing),
@@ -126,6 +127,28 @@ fn direct(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
         .and_then(Value::as_str)
         .ok_or_else(|| Error::Invalid("`topic` must be a string".to_owned()))?;
     let draft = studio.explainers().direct(topic)?;
+    Ok(reply(200, &json!(draft)))
+}
+
+/// The next lines of a video, written by the agent from the lines so far.
+///
+/// # Complexity
+/// O(l + n) for l lines so far; the model dominates.
+fn next(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
+    let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let lines: Vec<String> = asked
+        .get("lines")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Error::Invalid("`lines` must be a list".to_owned()))?
+        .iter()
+        .filter_map(|l| l.as_str().map(str::to_owned))
+        .collect();
+    let count = asked
+        .get("count")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(1);
+    let draft = studio.explainers().next_lines(&lines, count)?;
     Ok(reply(200, &json!(draft)))
 }
 
@@ -288,6 +311,14 @@ mod tests {
         assert_eq!(bench.call("POST", "/direct", &json!({})).0, 400);
         assert_eq!(
             bench.call("POST", "/direct", &json!({ "topic": "x" })).0,
+            400
+        );
+        assert_eq!(bench.call("POST", "/next", &json!({})).0, 400);
+        assert_eq!(bench.call("POST", "/next", &json!({ "lines": [] })).0, 400);
+        assert_eq!(
+            bench
+                .call("POST", "/next", &json!({ "lines": ["Hai."], "count": 9 }))
+                .0,
             400
         );
     }

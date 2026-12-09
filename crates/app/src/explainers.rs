@@ -192,6 +192,20 @@ impl Explainers {
         self.write_for(brief)
     }
 
+    /// Has the agent write the next `count` lines of a video, given the lines so far, so the
+    /// person need not type them. The scenes follow on from the last line.
+    ///
+    /// # Complexity
+    /// O(l + s + n) for l lines so far; the model dominates.
+    pub fn next_lines(&self, lines: &[String], count: usize) -> Result<Draft, Error> {
+        if !(1..=3).contains(&count) {
+            return Err(Error::Invalid("ask for 1 to 3 lines".to_owned()));
+        }
+        let brief = continuation(lines, count)
+            .ok_or_else(|| Error::Invalid("write at least one line first".to_owned()))?;
+        Ok(self.write_for(&brief)?.first(count))
+    }
+
     /// The agent's draft for `topic`, after the checks of the caller.
     ///
     /// # Complexity
@@ -772,6 +786,44 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The most earlier lines a continuation is told about.
+const SO_FAR: usize = 20;
+
+/// What the agent is told to continue a video: the lines so far, newest last, and how many to
+/// add. None when no line has any words.
+///
+/// # Complexity
+/// O(l) for l lines.
+fn continuation(lines: &[String], count: usize) -> Option<String> {
+    let said: Vec<&str> = lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let from = said.len().saturating_sub(SO_FAR);
+    let shown: Vec<String> = said
+        .iter()
+        .skip(from)
+        .enumerate()
+        .map(|(n, line)| {
+            format!(
+                "{}. {}",
+                from + n + 1,
+                line.chars().take(120).collect::<String>()
+            )
+        })
+        .collect();
+    if shown.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Continue this short video. Here are its lines so far, in order:\n{}\n\nWrite the {count} \
+         next scene(s) that follow straight on from the last line, in the same language, tone and \
+         story. Do not repeat or summarise what is already said. Write only new scenes.",
+        shown.join("\n")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -783,6 +835,48 @@ mod tests {
 
     use super::*;
     use crate::tools::{read_marks, read_times};
+
+    #[test]
+    fn a_continuation_tells_the_agent_the_lines_so_far_and_how_many_to_add() {
+        let lines: Vec<String> = ["Satu.", "  ", "Dua.", &"x".repeat(300)]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let told = continuation(&lines, 2).unwrap();
+        assert!(
+            told.contains("1. Satu.\n2. Dua.\n3. xxx"),
+            "blank lines skipped, in order"
+        );
+        assert!(told.contains("Write the 2 next"));
+        assert!(!told.contains(&"x".repeat(121)), "a long line is cut");
+        assert!(continuation(&["  ".to_owned()], 1).is_none());
+        let many: Vec<String> = (1..=30).map(|n| format!("line {n}.")).collect();
+        let told = continuation(&many, 1).unwrap();
+        assert!(told.contains("11. line 11.") && !told.contains("10. line 10."));
+        assert!(
+            told.chars().count() < 3000,
+            "fits what the agent may be sent"
+        );
+    }
+
+    #[test]
+    fn asking_for_the_next_lines_needs_words_and_a_sensible_count() {
+        let root = home("next-lines");
+        let explainers = Explainers::new(&root, Arc::new(Fake::default()), (72, 128));
+        let said = ["Halo.".to_owned()];
+        assert!(matches!(
+            explainers.next_lines(&said, 0),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            explainers.next_lines(&said, 4),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            explainers.next_lines(&[], 1),
+            Err(Error::Invalid(_))
+        ));
+    }
 
     #[derive(Default)]
     struct Seen {
