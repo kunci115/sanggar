@@ -62,6 +62,9 @@ pub struct Story {
     /// Keep people and vehicles out of scenes that mention none.
     #[serde(default)]
     pub alone: bool,
+    /// Words set as an animated card after the last scene; empty for none.
+    #[serde(default)]
+    pub card: String,
     /// The scenes in order.
     #[serde(default)]
     pub scenes: Vec<Scene>,
@@ -442,6 +445,7 @@ fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> R
     let made = tools
         .join(clips, &sound, &part)
         .and_then(|()| burn_captions(tools, story, &part))
+        .and_then(|()| add_card(tools, story, &part))
         .and_then(|()| std::fs::rename(&part, &video).map_err(|e| e.to_string()));
     if made.is_err() {
         // A half-made file is of no use; it may not even exist.
@@ -480,6 +484,27 @@ fn burn_captions(tools: &dyn Tools, story: &Story, film: &Path) -> Result<(), St
     let _ = std::fs::remove_file(&captioned);
     Ok(())
 }
+
+/// Sets the story's closing words as an animated card after the film. A film that cannot be
+/// given one (no Chrome, no Node) stays as it is.
+///
+/// # Complexity
+/// O(f p) for f frames of p pixels.
+fn add_card(tools: &dyn Tools, story: &Story, film: &Path) -> Result<(), String> {
+    let words: String = story.card.chars().take(MOST_CARD).collect();
+    if words.trim().is_empty() {
+        return Ok(());
+    }
+    let carded = film.with_extension("carded");
+    if tools.end_card(film, words.trim(), &carded).is_ok() {
+        std::fs::rename(&carded, film).map_err(|e| e.to_string())?;
+    }
+    let _ = std::fs::remove_file(&carded);
+    Ok(())
+}
+
+/// The most characters an end card carries.
+pub const MOST_CARD: usize = 80;
 
 /// What the voice program is given: a line for each scene that has words, with the second
 /// its scene starts.
@@ -576,6 +601,7 @@ mod tests {
     struct Fake {
         joined: Mutex<Vec<(usize, u64)>>,
         spoken: Mutex<Vec<String>>,
+        carded: Mutex<Vec<String>>,
     }
 
     impl Tools for Fake {
@@ -600,6 +626,12 @@ mod tests {
         fn narrate(&self, words: &str, _: &str, _: &Path, out: &Path) -> Result<(), String> {
             self.spoken.lock().unwrap().push(words.to_owned());
             std::fs::write(out, b"voice").map_err(|e| e.to_string())
+        }
+        fn end_card(&self, film: &Path, words: &str, out: &Path) -> Result<(), String> {
+            self.carded.lock().unwrap().push(words.to_owned());
+            std::fs::copy(film, out)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         }
         fn join(&self, clips: &[PathBuf], sound: &Path, out: &Path) -> Result<(), String> {
             let size = std::fs::metadata(sound).map_err(|e| e.to_string())?.len();
@@ -795,6 +827,29 @@ mod tests {
         assert_eq!(
             *tools.spoken.lock().unwrap(),
             vec!["@1.96 hello".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_closing_card_is_added_only_when_the_story_has_words_for_one() {
+        let (stories, tools) = stories("card");
+        let id = drawn(&stories);
+        for words in ["", "No act of kindness is ever wasted"] {
+            stories
+                .record(id, |story| story.card = words.into())
+                .unwrap();
+            stories
+                .render(id, vec!["a.webm".into(), "b.webm".into()])
+                .unwrap();
+            let start = Instant::now();
+            while stories.rendering(id) != Some(Render::Done) {
+                assert!(start.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(
+            *tools.carded.lock().unwrap(),
+            vec!["No act of kindness is ever wasted".to_owned()]
         );
     }
 

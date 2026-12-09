@@ -92,6 +92,14 @@ pub trait Tools: Send + Sync {
     ) -> Result<(), String> {
         Err("no captions here".to_owned())
     }
+    /// Sets `words` as an animated end card after `film`, writing `out`. Fails when Chrome or Node
+    /// is missing.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn end_card(&self, _film: &Path, _words: &str, _out: &Path) -> Result<(), String> {
+        Err("no end card here".to_owned())
+    }
     /// What `ffmpeg` says when it watches `video` for dead stretches, cuts and loudness.
     ///
     /// # Complexity
@@ -318,6 +326,53 @@ pub fn frame_size(report: &str) -> Option<(u32, u32)> {
     })
 }
 
+/// How long an end card shows, in seconds.
+pub const CARD_SECONDS: f64 = 2.4;
+
+/// The card page with `words` put in, safe to sit inside a script.
+///
+/// # Complexity
+/// O(n) in the length of the text.
+pub fn card_page(template: &str, words: &str) -> String {
+    let list: Vec<&str> = words.split_whitespace().collect();
+    let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_owned());
+    template.replace("__WORDS__", &json.replace('<', "\\u003c"))
+}
+
+/// The arguments that make `ffmpeg` turn the frames of a card into a silent-sounding MP4.
+///
+/// # Complexity
+/// O(1).
+pub fn card_encode_args(frames: &Path, fps: u32, out: &Path) -> Vec<String> {
+    let line = format!(
+        "-v error -y -framerate {fps} -i {}/f%04d.png -f lavfi -i anullsrc=r=44100:cl=stereo \
+         -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac {}",
+        frames.display(),
+        out.display()
+    );
+    line.split_whitespace().map(str::to_owned).collect()
+}
+
+/// The arguments that make `ffmpeg` play `card` straight after `film`.
+///
+/// # Complexity
+/// O(1).
+pub fn append_args(film: &Path, card: &Path, out: &Path) -> Vec<String> {
+    let graph = "[0:v]fps=24,setsar=1,format=yuv420p[a];[1:v]fps=24,setsar=1,format=yuv420p[b];\
+                 [0:a]aresample=44100[x];[1:a]aresample=44100[y];\
+                 [a][x][b][y]concat=n=2:v=1:a=1[v][o]";
+    let mut args: Vec<String> = ["-v", "error", "-y", "-i"].map(str::to_owned).to_vec();
+    args.push(film.display().to_string());
+    args.push("-i".to_owned());
+    args.push(card.display().to_string());
+    args.extend(["-filter_complex", graph, "-map", "[v]", "-map", "[o]"].map(str::to_owned));
+    args.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"].map(str::to_owned));
+    // The output is named for what it is, not as an MP4, so say what it is.
+    args.extend(["-f", "mp4"].map(str::to_owned));
+    args.push(out.display().to_string());
+    args
+}
+
 /// How long a clip from a picture lasts: 49 frames at 24 a second.
 pub const CLIP_SECONDS: f64 = 49.0 / 24.0;
 
@@ -517,6 +572,69 @@ impl Tools for SystemTools {
         } else {
             Err(complaint("ffmpeg", &output))
         }
+    }
+
+    /// Draws the card in Chrome, one screenshot a frame, and joins it to the end of the film.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn end_card(&self, film: &Path, words: &str, out: &Path) -> Result<(), String> {
+        let ffmpeg = self.video_tool()?;
+        let node = self.node_path().ok_or("Node is needed for the end card")?;
+        let chrome = self
+            .chrome_path()
+            .ok_or("Chrome is needed for the end card")?;
+        let probe = Command::new(&ffmpeg)
+            .arg("-i")
+            .arg(film)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let (w, h) =
+            frame_size(&String::from_utf8_lossy(&probe.stderr)).ok_or("the film has no size")?;
+        let work = out.with_extension("card");
+        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        let template = include_str!("../../../helpers/html/card.html");
+        let page = work.join("card.html");
+        std::fs::write(&page, card_page(template, words)).map_err(|e| e.to_string())?;
+        let script = self.home.join("helpers/html/card.mjs");
+        let frames = work.join("frames");
+        let shot = Command::new(node)
+            .arg(script)
+            .args([&page, &frames])
+            .args([
+                &CARD_SECONDS.to_string(),
+                "24",
+                &w.to_string(),
+                &h.to_string(),
+            ])
+            .env("CHROME", chrome)
+            .output()
+            .map_err(|e| e.to_string());
+        let made = shot.and_then(|o| {
+            if o.status.success() {
+                let card = work.join("card.mp4");
+                let encoded = Command::new(&ffmpeg)
+                    .args(card_encode_args(&frames, 24, &card))
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                if !encoded.status.success() {
+                    return Err(complaint("ffmpeg", &encoded));
+                }
+                let joined = Command::new(&ffmpeg)
+                    .args(append_args(film, &card, out))
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                if joined.status.success() {
+                    Ok(())
+                } else {
+                    Err(complaint("ffmpeg", &joined))
+                }
+            } else {
+                Err(complaint("node", &o))
+            }
+        });
+        let _ = std::fs::remove_dir_all(&work);
+        made
     }
 
     /// Runs `ffmpeg` over the film and returns everything it printed.
@@ -926,5 +1044,32 @@ mod tests {
             "  Stream #0:0: Video: h264 (High), yuv420p(progressive), 480x832 [SAR 1:1], 24 fps\n";
         assert_eq!(frame_size(report), Some((480, 832)));
         assert_eq!(frame_size("no video here"), None);
+    }
+
+    #[test]
+    fn card_words_go_into_the_page_without_breaking_out_of_the_script() {
+        let page = card_page("const words = __WORDS__;", "No act </script> of kindness");
+        assert_eq!(
+            page,
+            r#"const words = ["No","act","\u003c/script>","of","kindness"];"#
+        );
+    }
+
+    #[test]
+    fn a_card_is_encoded_with_a_silent_track_and_joined_after_the_film() {
+        let frames = card_encode_args(Path::new("/w/frames"), 24, Path::new("/w/card.mp4"));
+        let line = frames.join(" ");
+        assert!(
+            line.contains("-framerate 24 -i /w/frames/f%04d.png"),
+            "{line}"
+        );
+        assert!(
+            line.contains("anullsrc") && line.contains("-shortest"),
+            "{line}"
+        );
+        let joined = append_args(Path::new("f.mp4"), Path::new("c.mp4"), Path::new("o.mp4"));
+        assert!(joined.join(" ").contains("concat=n=2:v=1:a=1"));
+        assert!(joined.join(" ").contains("-f mp4"));
+        assert_eq!(joined.last().map(String::as_str), Some("o.mp4"));
     }
 }

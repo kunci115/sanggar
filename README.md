@@ -255,6 +255,11 @@ Each line is one scene of about two seconds.
    beat, then join. The narration is also burned in as yellow captions of one to three words.
    Scenes cut quickly from one to the next rather than dissolving. Download at 720p or 1080p, optionally at 48 fps.
 
+A **closing card** (at most 80 characters, for example the moral) can be set after the last scene
+as animated words. It is drawn as a web page in headless Chrome, one screenshot per frame, so the
+text is exact in any language; it needs Chrome and Node, and without them the film is made without it.
+Measured on the M5: 42 ms a frame and about 680 MB, see [`docs/PLAN-givemotion.md`](docs/PLAN-givemotion.md).
+
 After the film is made, **Check the film** watches it with `ffmpeg` and reports a black or
 frozen stretch, an empty first frame, a cut slower than every 3 s, and loudness away from
 -16 LUFS. It finds faults; it does not judge whether the film is good. The idea comes from the

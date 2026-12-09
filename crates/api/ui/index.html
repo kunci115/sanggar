@@ -575,6 +575,8 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
         <label>Speaker <select id="storySpeaker"><option value="">Match the tone</option><option value="woman">Woman</option><option value="man">Man</option></select></label>
         <label><input type="checkbox" id="storyMusic"> Beat underneath</label>
       </div>
+      <label class="field">Closing card <span class="note">optional, at most 80 characters. Needs Chrome and Node; without them the film is made without it.</span>
+        <input type="text" id="storyCard" maxlength="80" placeholder="No act of kindness is ever wasted"></label>
       <p class="note" id="filmState" role="status"></p>
       <div class="row">
         <button type="button" class="btn primary" id="join">Make the film</button>
@@ -2378,6 +2380,7 @@ const story = {
     $("tone").value = d.tone || "friendly";
     $("storySpeaker").value = d.speaker || "";
     $("storyMusic").checked = d.music;
+    $("storyCard").value = d.card || "";
     const render = this.has.render;
     const working = render?.state === "working";
     $("join").disabled = working;
@@ -2541,6 +2544,7 @@ $("storyWrite").onclick = async () => {
 };
 $("tone").onchange = () => { story.data.tone = $("tone").value; story.keep().catch(tell); };
 $("storySpeaker").onchange = () => { story.data.speaker = $("storySpeaker").value; story.keep().catch(tell); };
+$("storyCard").onchange = () => { story.data.card = $("storyCard").value.trim(); story.keep().catch(tell); };
 $("storyMusic").onchange = () => { story.data.music = $("storyMusic").checked; story.keep().catch(tell); };
 $("filmSmooth").onchange = () => story.sound();
 $("join").onclick = () => {

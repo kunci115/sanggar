@@ -33,7 +33,15 @@ const SHAPE_PACKAGES: [&str; 9] = [
 ];
 
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 18] = [
+const HELPERS: [(&str, &str); 20] = [
+    (
+        "html/card.html",
+        include_str!("../../../helpers/html/card.html"),
+    ),
+    (
+        "html/card.mjs",
+        include_str!("../../../helpers/html/card.mjs"),
+    ),
     (
         "vision/main.swift",
         include_str!("../../../helpers/vision/main.swift"),
@@ -140,6 +148,22 @@ impl SystemTools {
         self.ffmpeg
             .clone()
             .or_else(|| usual(&["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]))
+    }
+
+    /// Node, which drives Chrome for the end card.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn node_path(&self) -> Option<PathBuf> {
+        usual(&["/opt/homebrew/bin/node", "/usr/local/bin/node"])
+    }
+
+    /// Chrome, where macOS applications live.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn chrome_path(&self) -> Option<PathBuf> {
+        usual(&["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"])
     }
 
     /// Blender, where macOS applications live.
