@@ -17,7 +17,7 @@ pub struct Needs {
 /// What is drawn.
 #[derive(Debug, Clone, Copy)]
 pub struct Piece<'a> {
-    /// `weight` or `number`.
+    /// `weight`, `number` or `stage`.
     pub template: &'a str,
     /// What is said, one line for each beat.
     pub lines: &'a [String],
@@ -35,6 +35,9 @@ pub const SCENES: [&str; 12] = [
     "walk", "doubt", "reveal", "map", "river", "survey", "scan", "drill", "pump", "model",
     "balance", "dig",
 ];
+
+/// How long before it is said a line's words, and its scene, appear.
+pub const EARLY: f64 = 0.05;
 
 /// Quiet before the first line, between two lines and after the last, in seconds.
 const LEAD: f64 = 0.2;
@@ -64,6 +67,8 @@ pub fn needs(template: &str) -> Option<Needs> {
     match template {
         "weight" => Some(of(6, 6, 5)),
         "number" => Some(of(2, 8, 1)),
+        // Its labels are the scenes, one a line, so there is no fixed number of them.
+        "stage" => Some(of(2, 12, 0)),
         _ => None,
     }
 }
@@ -242,6 +247,23 @@ impl Canvas<'_> {
         self.add(format_args!(
             r#"<text x="{x:.1}" y="{y:.1}" font-size="{size:.1}" fill="{fill}" text-anchor="middle" dominant-baseline="central">{safe}</text>"#
         ));
+    }
+
+    /// A few words on white at the top, if there are any.
+    ///
+    /// # Complexity
+    /// O(n) in their length.
+    fn sign(&mut self, words: &str) {
+        if words.trim().is_empty() {
+            return;
+        }
+        let half = (self.measure)(words, 40.0).min(620.0) / 2.0;
+        self.add(format_args!(
+            r##"<rect x="{:.1}" y="108" width="{:.1}" height="68" rx="20" fill="#ffffff"/>"##,
+            360.0 - half - 24.0,
+            half * 2.0 + 48.0
+        ));
+        self.words(words, (360.0, 142.0), 40.0, 620.0, "#1e2026");
     }
 
     /// The group of `line` that belongs to this moment, on green, in one or two rows.
@@ -511,20 +533,26 @@ pub fn frame(
         measure,
     };
     canvas.add(format_args!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280" font-family="{FONTS}" font-weight="bold"><rect width="720" height="1280" fill="{BG}"/>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280" font-family="{FONTS}" font-weight="bold">"#
     ));
-    if piece.template == "number" {
-        let label = piece.labels.first().map_or("", String::as_str);
-        canvas.number(label, t, length(times));
-    } else {
-        canvas.weight(piece.labels, times, t);
+    // A stage is painted over a rendered picture, so it gets no background of its own.
+    if piece.template != "stage" {
+        canvas.add(format_args!(
+            r#"<rect width="720" height="1280" fill="{BG}"/>"#
+        ));
+        if piece.template == "number" {
+            let label = piece.labels.first().map_or("", String::as_str);
+            canvas.number(label, t, length(times));
+        } else {
+            canvas.weight(piece.labels, times, t);
+        }
     }
     let spoken = times
         .iter()
         .zip(piece.lines)
         .enumerate()
         .rev()
-        .find(|(_, ((start, _), _))| t >= start - 0.05);
+        .find(|(_, ((start, _), _))| t >= start - EARLY);
     if let Some((n, (&(start, end), line))) = spoken {
         let heard = piece.marks.get(n).filter(|marks| !marks.is_empty());
         let said = match heard {
@@ -535,6 +563,9 @@ pub fn frame(
                 .map_or(0.0, |&(_, share)| share),
             None => (t - start) / (end - start).max(0.01),
         };
+        if piece.template == "stage" {
+            canvas.sign(piece.signs.get(n).map_or("", String::as_str));
+        }
         canvas.caption(line, said);
     }
     canvas.add(format_args!("</svg>"));

@@ -5,14 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sanggar_ad::music::{RATE, beat};
-use sanggar_core::explain::{Piece, estimate_times, frame, length, needs};
+use sanggar_core::explain::{EARLY, Piece, SCENES, estimate_times, frame, length, needs};
 use sanggar_media::file::write_atomically;
 use sanggar_media::wav;
 use serde::{Deserialize, Serialize};
 
 use crate::ads::{Error, Render, STYLES, manner};
-use crate::paint::{Ruler, pixels, png};
-use crate::tools::{Tools, VOICE_DELAY, read_marks, read_times};
+use crate::paint::{Ruler, over, over_png, pixels, png};
+use crate::tools::{Encoder, Tools, VOICE_DELAY, read_marks, read_times};
 
 /// Frames in a second of film.
 const FPS: u32 = 30;
@@ -57,6 +57,8 @@ pub struct Explainers {
     tools: Arc<dyn Tools>,
     size: (u32, u32),
     writing: Mutex<()>,
+    /// Held while a still is rendered, so only one 3D program runs for stills at a time.
+    posing: Mutex<()>,
     board: Arc<Mutex<BTreeMap<u32, Render>>>,
 }
 
@@ -71,6 +73,7 @@ impl Explainers {
             tools,
             size,
             writing: Mutex::new(()),
+            posing: Mutex::new(()),
             board: Arc::default(),
         }
     }
@@ -163,7 +166,42 @@ impl Explainers {
         );
         // A third of the film's size is plenty to judge the look.
         let small = (self.size.0.div_ceil(2), self.size.1.div_ceil(2));
-        png(&svg, small).map_err(Error::Storage)
+        if one.template != "stage" {
+            return png(&svg, small).map_err(Error::Storage);
+        }
+        let under = self.still(one.labels.get(line).map_or("", String::as_str), small)?;
+        over_png(&svg, &under, small).map_err(Error::Storage)
+    }
+
+    /// A picture of a 3D scene without words, rendered the first time it is asked for.
+    ///
+    /// # Complexity
+    /// O(p) for p pixels; O(1) once kept.
+    fn still(&self, kind: &str, size: (u32, u32)) -> Result<PathBuf, Error> {
+        if !SCENES.contains(&kind) {
+            return Err(Error::Invalid("choose a scene for this line".to_owned()));
+        }
+        let kept = self
+            .root
+            .join("stills")
+            .join(format!("{kind}-{}x{}-{STILLS}.png", size.0, size.1));
+        let _held = lock(&self.posing);
+        if kept.is_file() {
+            return Ok(kept);
+        }
+        let folder = self.root.join("stills").join("work");
+        std::fs::create_dir_all(&folder).map_err(storage)?;
+        let job = job(&[(kind, 0.0, 3.0)], &[FPS * 2], size);
+        let made = self.tools.stage(&job, &folder, &mut |picture| {
+            std::fs::rename(picture, &kept).map_err(|e| e.to_string())
+        });
+        let _ = std::fs::remove_dir_all(&folder);
+        made.map_err(Error::Storage)?;
+        if kept.is_file() {
+            Ok(kept)
+        } else {
+            Err(Error::Storage("the 3D program made no picture".to_owned()))
+        }
     }
 
     /// Starts making the film on another thread.
@@ -250,6 +288,40 @@ impl Explainers {
         let bytes = serde_json::to_vec_pretty(one).map_err(|e| Error::Storage(e.to_string()))?;
         write_atomically(&self.folder(id).join("explainer.json"), &bytes).map_err(storage)
     }
+}
+
+/// Changed when the scenes change, so that kept stills are rendered again.
+const STILLS: u32 = 1;
+
+/// What the 3D program is asked for: the scenes with their seconds, and which frames.
+///
+/// # Complexity
+/// O(s + f) for s scenes and f frames.
+fn job(scenes: &[(&str, f64, f64)], frames: &[u32], size: (u32, u32)) -> String {
+    let scenes: Vec<serde_json::Value> = scenes
+        .iter()
+        .map(|&(kind, start, end)| serde_json::json!({ "kind": kind, "start": start, "end": end }))
+        .collect();
+    serde_json::json!({ "fps": FPS, "size": [size.0, size.1], "scenes": scenes, "frames": frames })
+        .to_string()
+}
+
+/// Each line's scene, changing at the same moment as the words over it.
+///
+/// # Complexity
+/// O(n) lines.
+fn cuts<'a>(kinds: &'a [String], times: &[(f64, f64)]) -> Vec<(&'a str, f64, f64)> {
+    let starts: Vec<f64> = times
+        .iter()
+        .enumerate()
+        .map(|(n, &(at, _))| if n == 0 { 0.0 } else { (at - EARLY).max(0.0) })
+        .collect();
+    let ends = starts.iter().skip(1).copied().chain([length(times)]);
+    kinds
+        .iter()
+        .zip(starts.iter().zip(ends))
+        .map(|(kind, (&start, end))| (kind.as_str(), start, end))
+        .collect()
 }
 
 /// What the templates draw from a project and from what was heard of its voice.
@@ -354,6 +426,114 @@ fn sound(tools: &dyn Tools, folder: &Path, one: &Explainer) -> Result<Sound, Str
     })
 }
 
+/// What is written over the pictures of one film.
+struct Words<'a> {
+    one: &'a Explainer,
+    times: &'a [(f64, f64)],
+    marks: &'a [Vec<(f64, f64)>],
+}
+
+impl Words<'_> {
+    /// How many frames the film has.
+    ///
+    /// # Complexity
+    /// O(n) lines.
+    fn frames(&self) -> usize {
+        (length(self.times) * f64::from(FPS) + 1e-6).floor() as usize
+    }
+
+    /// The drawing of frame `n`.
+    ///
+    /// # Complexity
+    /// O(s) in the size of the piece.
+    fn at(&self, n: usize, ruler: &mut Ruler) -> String {
+        frame(
+            piece(self.one, self.marks),
+            self.times,
+            n as f64 / f64::from(FPS),
+            &mut |text, size| ruler.width(text, size),
+        )
+    }
+}
+
+/// Paints a film drawn wholly from code, a few frames at a time.
+///
+/// # Complexity
+/// O(f (s + p)) time shared among k threads; O(k p) memory.
+fn drawn(
+    words: &Words<'_>,
+    size: (u32, u32),
+    encoder: &mut dyn Encoder,
+    progress: &dyn Fn(u32, u32),
+) -> Result<(), String> {
+    let frames = words.frames();
+    let mut ruler = Ruler::default();
+    let together = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
+    let mut next = 0;
+    while next < frames {
+        let drawings: Vec<String> = (next..frames.min(next + together))
+            .map(|n| words.at(n, &mut ruler))
+            .collect();
+        // Only this batch is ever held, and it leaves in order.
+        let painted: Vec<Result<Vec<u8>, String>> = std::thread::scope(|scope| {
+            let working: Vec<_> = drawings
+                .iter()
+                .map(|svg| scope.spawn(move || pixels(svg, size)))
+                .collect();
+            working
+                .into_iter()
+                .map(|w| {
+                    w.join()
+                        .unwrap_or_else(|_| Err("painting failed".to_owned()))
+                })
+                .collect()
+        });
+        for rgba in painted {
+            encoder.frame(&rgba?)?;
+        }
+        next += drawings.len();
+        progress(next as u32, frames as u32);
+    }
+    Ok(())
+}
+
+/// Lays the words over each 3D frame as it arrives, then removes the frame.
+///
+/// # Complexity
+/// O(f (s + p)) time; O(p) memory, and the disk holds only frames not yet used.
+fn on_stage(
+    tools: &dyn Tools,
+    folder: &Path,
+    words: &Words<'_>,
+    size: (u32, u32),
+    encoder: &mut dyn Encoder,
+    progress: &dyn Fn(u32, u32),
+) -> Result<(), String> {
+    let frames = words.frames();
+    let all: Vec<u32> = (0..frames as u32).collect();
+    let job = job(&cuts(&words.one.labels, words.times), &all, size);
+    let work = folder.join("stage");
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let mut ruler = Ruler::default();
+    let mut done = 0;
+    let made = tools.stage(&job, &work, &mut |picture| {
+        encoder.frame(&over(&words.at(done, &mut ruler), picture, size)?)?;
+        std::fs::remove_file(picture).map_err(|e| e.to_string())?;
+        done += 1;
+        progress(done as u32, frames as u32);
+        Ok(())
+    });
+    let _ = std::fs::remove_dir_all(&work);
+    made?;
+    if done == frames {
+        Ok(())
+    } else {
+        Err(format!(
+            "the 3D program stopped at frame {done} of {frames}"
+        ))
+    }
+}
+
 /// Makes the film: the sound first, then every frame, handed on as soon as it is painted.
 ///
 /// # Complexity
@@ -366,44 +546,19 @@ fn film(
     progress: &dyn Fn(u32, u32),
 ) -> Result<(), String> {
     let Sound { path, times, marks } = sound(tools, folder, one)?;
-    let frames = (length(&times) * f64::from(FPS) + 1e-6).floor() as usize;
     let part = folder.join("film.part");
     let video = folder.join("film.mp4");
     let made = (|| {
         let mut encoder = tools.encoder(size, FPS, &path, &part)?;
-        let mut ruler = Ruler::default();
-        let together = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
-        let mut next = 0;
-        while next < frames {
-            let drawings: Vec<String> = (next..frames.min(next + together))
-                .map(|n| {
-                    frame(
-                        piece(one, &marks),
-                        &times,
-                        n as f64 / f64::from(FPS),
-                        &mut |text, at| ruler.width(text, at),
-                    )
-                })
-                .collect();
-            // Only this batch is ever held, and it leaves in order.
-            let painted: Vec<Result<Vec<u8>, String>> = std::thread::scope(|scope| {
-                let working: Vec<_> = drawings
-                    .iter()
-                    .map(|svg| scope.spawn(move || pixels(svg, size)))
-                    .collect();
-                working
-                    .into_iter()
-                    .map(|w| {
-                        w.join()
-                            .unwrap_or_else(|_| Err("painting failed".to_owned()))
-                    })
-                    .collect()
-            });
-            for rgba in painted {
-                encoder.frame(&rgba?)?;
-            }
-            next += drawings.len();
-            progress(next as u32, frames as u32);
+        let words = Words {
+            one,
+            times: &times,
+            marks: &marks,
+        };
+        if one.template == "stage" {
+            on_stage(tools, folder, &words, size, encoder.as_mut(), progress)?;
+        } else {
+            drawn(&words, size, encoder.as_mut(), progress)?;
         }
         encoder.finish()?;
         std::fs::rename(&part, &video).map_err(|e| e.to_string())
@@ -425,9 +580,17 @@ fn check(one: &Explainer) -> Result<(), Error> {
         return refuse("the name has 1 to 60 characters");
     }
     let Some(needs) = needs(&one.template) else {
-        return refuse("the template is weight or number");
+        return refuse("the template is weight, number or stage");
     };
-    if one.lines.len() > needs.most || one.labels.len() > needs.labels {
+    let slots = if one.template == "stage" {
+        needs.most
+    } else {
+        needs.labels
+    };
+    if one.signs.len() > needs.most || one.signs.iter().any(|s| s.chars().count() > 24) {
+        return refuse("a line's sign is limited to 24 characters");
+    }
+    if one.lines.len() > needs.most || one.labels.len() > slots {
         return refuse("more lines or labels than this template holds");
     }
     if one.lines.iter().any(|line| line.chars().count() > 120) {
@@ -451,8 +614,14 @@ fn check(one: &Explainer) -> Result<(), Error> {
 /// O(s) in the size of the project.
 fn complete(one: &Explainer) -> Result<(), Error> {
     let blank = |text: &String| text.trim().is_empty() || text.contains(['\n', '\r']);
-    let whole = needs(&one.template)
-        .is_some_and(|needs| one.lines.len() >= needs.fewest && one.labels.len() == needs.labels);
+    let stage = one.template == "stage";
+    let whole = needs(&one.template).is_some_and(|needs| {
+        let labels = if stage { one.lines.len() } else { needs.labels };
+        one.lines.len() >= needs.fewest && one.labels.len() == labels
+    });
+    if stage && one.labels.iter().any(|l| !SCENES.contains(&l.as_str())) {
+        return Err(Error::Invalid("every line needs a scene".to_owned()));
+    }
     if !whole || one.lines.iter().any(blank) || one.labels.iter().any(blank) {
         return Err(Error::Invalid(
             "every line and label needs its words first".to_owned(),
@@ -487,7 +656,7 @@ mod tests {
     use sanggar_ad::raster::Picture;
 
     use super::*;
-    use crate::tools::{Encoder, read_marks, read_times};
+    use crate::tools::{read_marks, read_times};
 
     #[derive(Default)]
     struct Seen {

@@ -1,6 +1,6 @@
 //! The programs an ad needs beside the engine: a cutter for photos and `ffmpeg` for video.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -71,7 +71,7 @@ pub trait Tools: Send + Sync {
         Err("no voice here".to_owned())
     }
     /// Renders the 3D frames `job` asks for into `folder`, handing each to `frame` as it
-    /// is ready and removing it afterwards.
+    /// is ready. `frame` takes the file away once it has used it.
     ///
     /// # Complexity
     /// O(f p) for f frames of p pixels.
@@ -94,6 +94,27 @@ pub trait Tools: Send + Sync {
 
 /// How far into a mix the voice starts, in seconds.
 pub const VOICE_DELAY: f64 = 0.5;
+
+/// Gives `frame` the file of every "FRAME <path>" line; the last other line said.
+///
+/// # Complexity
+/// O(n) in the output, plus what `frame` costs.
+fn hand_on(
+    output: impl BufRead,
+    frame: &mut dyn FnMut(&Path) -> Result<(), String>,
+) -> Result<String, String> {
+    let mut said = String::new();
+    for line in output.split(b'\n') {
+        let line = line.map_err(|e| e.to_string())?;
+        let line = String::from_utf8_lossy(&line);
+        match line.strip_prefix("FRAME ") {
+            Some(path) => frame(Path::new(path.trim_end()))?,
+            None if line.trim().is_empty() => {}
+            None => said = line.chars().take(300).collect(),
+        }
+    }
+    Ok(said)
+}
 
 /// What the voice program heard of each line: the "second:share" pairs after its times.
 ///
@@ -247,6 +268,8 @@ pub struct SystemTools {
     pub ffmpeg: Option<PathBuf>,
     /// The speech program, `sanggar-tts`.
     pub voice: Option<PathBuf>,
+    /// The 3D program, `sanggar-stage`.
+    pub stage: Option<PathBuf>,
 }
 
 impl SystemTools {
@@ -276,6 +299,7 @@ impl SystemTools {
             .chain(near("sanggar-tts"));
         Self {
             voice: first_file(voice.flatten()),
+            stage: first_file(near("sanggar-stage").into_iter().flatten()),
             vision: first_file(vision.flatten()),
             ffmpeg: first_file(ffmpeg.flatten()),
         }
@@ -380,6 +404,45 @@ impl Tools for SystemTools {
         read_times(&noted)
             .filter(|times| times.len() == lines.len())
             .ok_or_else(|| "the voice program's times do not fit the lines".to_owned())
+    }
+
+    /// Runs the 3D program, which names each frame on its output as it saves it.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn stage(
+        &self,
+        job: &str,
+        folder: &Path,
+        frame: &mut dyn FnMut(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let program = self
+            .stage
+            .as_deref()
+            .ok_or("3D needs Blender: install it, then run scripts/stage.sh")?;
+        let asked = folder.join("job.json");
+        std::fs::write(&asked, job).map_err(|e| e.to_string())?;
+        let mut child = Command::new(program)
+            .arg(&asked)
+            .arg(folder)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("the 3D program did not start: {e}"))?;
+        let output = child.stdout.take().ok_or("the 3D program says nothing")?;
+        let handed = hand_on(BufReader::new(output), frame);
+        if handed.is_err() {
+            // Nothing more of it is wanted; it may have ended by itself already.
+            let _ = child.kill();
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
+        let said = handed?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("the 3D program failed: {said}"))
+        }
     }
 
     /// Lays the voice over the music with `ffmpeg`.

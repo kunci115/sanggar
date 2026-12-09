@@ -111,7 +111,11 @@ fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
             "explainer": explainers.get(id)?,
             "render": progress(explainers.rendering(id)),
             "video": explainers.video(id).is_some(),
-            "tools": { "voice": tools.voice.is_some(), "ffmpeg": tools.ffmpeg.is_some() },
+            "tools": {
+                "voice": tools.voice.is_some(),
+                "ffmpeg": tools.ffmpeg.is_some(),
+                "stage": tools.stage.is_some(),
+            },
         }),
     ))
 }

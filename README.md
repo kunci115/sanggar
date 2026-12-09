@@ -209,6 +209,13 @@ minutes. The voice, if ticked, is the only slow part.
 For f frames of p pixels the work is O(f p), shared among up to 6 threads; only the frames
 being painted are held in memory.
 
+**3D scenes.** A third template renders each line in a ready-made 3D scene with Blender:
+someone walking, ground cut open, a river, sample rows, a scanning plane, a drilling rig, a pump
+jack, a block model, a balance, a pit. The scenes hold no words; captions and an optional sign are
+drawn over them by the studio, so any language works. Install
+[Blender](https://www.blender.org), then run `scripts/stage.sh`. Expect a few minutes of
+rendering for each minute of video (Apple M5, 720p).
+
 ### Product ads
 
 Turns photos of a real product into a 15 second 1080x1920 video. The model only draws the

@@ -1,6 +1,7 @@
 //! Turning SVG into pixels with the fonts of this machine.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::LazyLock;
 
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -47,6 +48,43 @@ pub fn pixels(svg: &str, size: (u32, u32)) -> Result<Vec<u8>, String> {
 /// O(s + p).
 pub fn png(svg: &str, size: (u32, u32)) -> Result<Vec<u8>, String> {
     painted(svg, size)?.encode_png().map_err(|e| e.to_string())
+}
+
+/// The drawing laid over the PNG `under`, which must be `size` large.
+///
+/// # Complexity
+/// O(s + p).
+fn laid(svg: &str, under: &Path, size: (u32, u32)) -> Result<Pixmap, String> {
+    let mut picture = Pixmap::load_png(under).map_err(|e| e.to_string())?;
+    if (picture.width(), picture.height()) != size {
+        return Err("the rendered picture has the wrong size".to_owned());
+    }
+    let tree = read(svg)?;
+    let drawn = tree.size();
+    let scale = Transform::from_scale(
+        size.0 as f32 / drawn.width(),
+        size.1 as f32 / drawn.height(),
+    );
+    resvg::render(&tree, scale, &mut picture.as_mut());
+    Ok(picture)
+}
+
+/// Pixels, as RGBA, of the drawing over a rendered picture.
+///
+/// # Complexity
+/// O(s + p).
+pub fn over(svg: &str, under: &Path, size: (u32, u32)) -> Result<Vec<u8>, String> {
+    laid(svg, under, size).map(Pixmap::take)
+}
+
+/// The same as a PNG.
+///
+/// # Complexity
+/// O(s + p).
+pub fn over_png(svg: &str, under: &Path, size: (u32, u32)) -> Result<Vec<u8>, String> {
+    laid(svg, under, size)?
+        .encode_png()
+        .map_err(|e| e.to_string())
 }
 
 /// How wide words are at a size; each is measured once.

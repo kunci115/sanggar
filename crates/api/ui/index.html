@@ -133,6 +133,9 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 .shot .art.busy{animation:pulse 1.6s ease-in-out infinite}
 .shot p{margin:0;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .shot input,.shot select{width:100%;font-size:13px}
+.beat{display:flex;gap:8px;flex-wrap:wrap;margin:-8px 0 18px}
+.beat select{flex:1 1 220px}
+.beat input{flex:1 1 180px}
 .line{display:grid;grid-template-columns:44px 1fr;gap:10px;align-items:center;margin-bottom:8px}
 .line img{width:44px;height:60px;object-fit:cover;border-radius:6px;background:var(--soft)}
 .line input{width:100%}
@@ -391,6 +394,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       <div><b>Template</b><div class="chips" role="group" aria-label="Template">
         <button type="button" class="chip" data-template="weight">The weight · 6 lines</button>
         <button type="button" class="chip" data-template="number">Big number · 2 to 8 lines</button>
+        <button type="button" class="chip" data-template="stage">3D scenes · 2 to 12 lines</button>
       </div></div>
       <div><b>Example in</b><div class="chips" role="group" aria-label="Language of the example">
         <button type="button" class="chip" data-language="id">Bahasa Indonesia</button>
@@ -2127,7 +2131,16 @@ const TEMPLATES = {
     labels: ["First thing", "Second thing", "Third thing", "Under you", "Under the other one"],
   },
   number: { lines: [], labels: ["The number, e.g. 70%"] },
+  stage: { lines: [], labels: [] },
 };
+// The ready-made 3D scenes a line can be shown in.
+const SCENES = {
+  walk: "Someone walking in the hills", doubt: "Digging everywhere, a question", reveal: "A big rock, a little gold",
+  map: "Ground cut open, a seam", river: "A river followed upstream", survey: "Samples in rows",
+  scan: "A plane scanning the ground", drill: "A drilling rig and a lab", pump: "An oil pump, cut open",
+  model: "A 3D block model", balance: "Weighing cost against gain", dig: "A pit and an excavator",
+};
+const MOST = { weight: 6, number: 8, stage: 12 };
 const SAMPLES = {
   weight: {
     id: [["Beli karena temanmu punya?", "HP baru. Tas bermerek. Mobil baru.", "Lama-lama, kamu yang keberatan.", "Lepaskan.", "Hidup mereka bukan targetmu. Jalani jalanmu sendiri.", "Kamu pernah beli apa, cuma biar nggak kalah?"], ["HP BARU", "TAS BERMEREK", "MOBIL BARU", "KAMU", "TEMANMU"]],
@@ -2136,6 +2149,10 @@ const SAMPLES = {
   number: {
     id: [["Tabunganmu sudah tujuh puluh persen.", "Tinggal tiga bulan lagi.", "Jangan berhenti sekarang."], ["70%"]],
     en: [["You have saved seventy percent.", "Only three months to go.", "Do not stop now."], ["70%"]],
+  },
+  stage: {
+    id: [["Mau nemuin tambang emas? Jangan asal gali.", "Ahli geologi memetakan batuannya dulu.", "Jejak emas di sungai dilacak ke arah hulu.", "Buktinya cuma satu: dibor.", "Yang lolos, baru digali."], ["doubt", "map", "river", "drill", "dig"], ["TAMBANG EMAS", "1. PETAKAN", "2. SUNGAI", "3. BOR", "HASILNYA"]],
+    en: [["Looking for a gold mine? Do not just dig.", "Geologists map the rocks first.", "Traces in the river are followed upstream.", "There is only one proof: drilling.", "Only what passes gets mined."], ["doubt", "map", "river", "drill", "dig"], ["GOLD MINE", "1. MAP", "2. RIVER", "3. DRILL", "RESULT"]],
   },
 };
 
@@ -2148,7 +2165,7 @@ const explain = {
   watching: false,
   reset() {
     Object.assign(this, { id: null, shown: 0, has: { video: false, render: null, tools: {} } });
-    this.data = { name: "", template: "weight", language: "id", lines: [], labels: [], voice: true, tone: "friendly", music: false, hd: false };
+    this.data = { name: "", template: "weight", language: "id", lines: [], labels: [], signs: [], voice: true, tone: "friendly", music: false, hd: false };
     this.fill();
   },
   // The example of the chosen language and template; "other" starts empty.
@@ -2157,20 +2174,23 @@ const explain = {
     const sample = SAMPLES[d.template][d.language];
     const empty = (count) => Array(count).fill("");
     d.lines = sample ? [...sample[0]] : empty(d.template === "weight" ? 6 : 2);
-    d.labels = sample ? [...sample[1]] : empty(TEMPLATES[d.template].labels.length);
+    d.labels = sample ? [...sample[1]] : d.template === "stage" ? ["walk", "walk"] : empty(TEMPLATES[d.template].labels.length);
+    d.signs = d.template === "stage" ? (sample ? [...sample[2]] : empty(d.lines.length)) : [];
   },
   // Whether the words on screen are still an untouched example, safe to replace.
   untouched() {
     const d = this.data;
     const now = JSON.stringify([d.lines, d.labels]);
-    return [...d.lines, ...d.labels].every((text) => !text) ||
-      Object.values(SAMPLES).some((by) => Object.values(by).some((sample) => JSON.stringify(sample) === now));
+    const own = d.template === "stage" ? [...d.lines, ...(d.signs || [])] : [...d.lines, ...d.labels];
+    return own.every((text) => !text) ||
+      Object.values(SAMPLES).some((by) => Object.values(by).some((sample) => JSON.stringify(sample.slice(0, 2)) === now));
   },
   ready() {
     const d = this.data;
     if (!d) return false;
     const filled = (text) => !!text.trim();
-    return d.lines.length >= (d.template === "weight" ? 6 : 2) && d.lines.every(filled) && d.labels.every(filled);
+    return d.lines.length >= (d.template === "weight" ? 6 : 2) && d.lines.every(filled) && d.labels.every(filled) &&
+      (d.template !== "stage" || d.labels.length === d.lines.length);
   },
 
   took(found) {
@@ -2231,11 +2251,45 @@ const explain = {
       row.append(name, input);
       return row;
     };
-    $("explainLines").replaceChildren(...d.lines.map((line, n) =>
-      field(`${n + 1}. ${shape.lines[n] || "Next line"}`, line, 120, (value) => (d.lines[n] = value))));
+    const beat = (n) => {
+      const row = element("div", undefined, "beat");
+      const scene = element("select");
+      scene.setAttribute("aria-label", `Scene of line ${n + 1}`);
+      for (const [key, name] of Object.entries(SCENES)) {
+        const option = element("option", name);
+        option.value = key;
+        scene.append(option);
+      }
+      scene.value = d.labels[n] || "walk";
+      scene.onchange = () => (d.labels[n] = scene.value);
+      const sign = element("input");
+      sign.value = d.signs?.[n] || "";
+      sign.maxLength = 24;
+      sign.dir = "auto";
+      sign.placeholder = "Sign on top (optional)";
+      sign.setAttribute("aria-label", `Sign of line ${n + 1}`);
+      sign.oninput = () => {
+        d.signs ||= [];
+        while (d.signs.length < n) d.signs.push("");
+        d.signs[n] = sign.value;
+      };
+      row.append(scene, sign);
+      if (d.lines.length > 2) {
+        row.append(button("Remove", "link", () => {
+          for (const list of [d.lines, d.labels, d.signs || []]) list.splice(n, 1);
+          this.form();
+          footer();
+        }));
+      }
+      return row;
+    };
+    $("explainLines").replaceChildren(...d.lines.flatMap((line, n) => {
+      const words = field(`${n + 1}. ${shape.lines[n] || "What is said"}`, line, 120, (value) => (d.lines[n] = value));
+      return d.template === "stage" ? [words, beat(n)] : [words];
+    }));
     $("explainLabels").replaceChildren(...shape.labels.map((label, n) =>
       field(label, d.labels[n] || "", 24, (value) => (d.labels[n] = value))));
-    $("moreLines").hidden = d.template !== "number" || d.lines.length >= 8;
+    $("moreLines").hidden = d.template === "weight" || d.lines.length >= MOST[d.template];
   },
 
   still(line) {
@@ -2271,8 +2325,10 @@ const explain = {
     $("explainMake").textContent = working ? "Making it…" : this.has.video ? "Make the video again" : "Make the video";
     $("explainState").textContent = render?.state === "failed" ? "That did not work: " + render.error
       : d.voice && !this.has.tools.voice ? "The voice is not installed (run scripts/tts.sh). Untick it to make a silent video with captions."
+      : d.template === "stage" && !this.has.tools.stage ? "3D needs Blender: install it, then run scripts/stage.sh."
       : working && render.done ? `Drawing ${render.done} of ${render.total} frames.`
-      : working ? "Recording the voice first. This is the slow part." : "";
+      : working ? "Recording the voice first." + (d.template === "stage" ? " Then the 3D frames, a few minutes for each minute of video." : " This is the slow part.")
+      : d.template === "stage" && !this.has.video ? "The pictures above take a few seconds the first time. The 3D video takes several minutes." : "";
     $("explainProgress").hidden = !working || !render.done;
     if (working) Object.assign($("explainProgress"), { max: render.total, value: render.done });
     const video = this.has.video && !working;
@@ -2368,7 +2424,14 @@ for (const key of ["template", "language"]) {
   });
 }
 $("addLine").onclick = () => {
-  explain.data.lines.push("");
+  const d = explain.data;
+  if (d.template === "stage") {
+    d.signs ||= [];
+    while (d.signs.length < d.lines.length) d.signs.push("");
+    d.signs.push("");
+    d.labels.push("walk");
+  }
+  d.lines.push("");
   explain.form();
   footer();
 };
