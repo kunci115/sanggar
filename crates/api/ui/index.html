@@ -1281,7 +1281,6 @@ document.querySelectorAll("[data-have]").forEach((chip) => {
     document.querySelectorAll("[data-have]").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
     document.querySelectorAll(".tool").forEach((t) => t.classList.toggle("suggest", t.dataset.open === pick));
     $("finderSay").replaceChildren(WHAT[pick] + " ", button("Open it", "btn primary", () => document.querySelector(`.tool[data-open="${pick}"]`).click()));
-    document.querySelector(`.tool[data-open="${pick}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   };
 });
 

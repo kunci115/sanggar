@@ -792,6 +792,10 @@ mod tests {
             "a terminal command is shown"
         );
         has(&[".btn.primary:disabled", "Memory is nearly full"]);
+        assert!(
+            !PAGE.contains("scrollIntoView({ block: \"center\""),
+            "the finder jumps the page"
+        );
     }
 
     #[test]

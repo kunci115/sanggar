@@ -17,7 +17,7 @@ use crate::ads::{progress, told};
 use crate::routes::{Outgoing, parameter, refusal, reply, sent};
 
 /// How far a scene leaves the first picture when nothing is said, in percent.
-const USUAL_CHANGE: u8 = 80;
+const USUAL_CHANGE: u8 = 88;
 
 /// Answers a request under `/api/stories`.
 ///
@@ -537,6 +537,13 @@ mod tests {
                 "scenes": [{"text": "a bridge", "moves": "riding under it"}, {"text": "a bus", "change": 88}]});
             assert_eq!(self.call("PUT", "1", &story).0, 200);
         }
+    }
+
+    #[test]
+    fn scenes_leave_the_first_picture_far_enough_to_follow_their_own_words() {
+        // At 80 a later scene came out as a copy of the first; at 90 it followed its text and
+        // kept the same characters.
+        assert!((85..=92).contains(&USUAL_CHANGE), "{USUAL_CHANGE}");
     }
 
     #[test]
