@@ -102,7 +102,7 @@ Lip sync, free editing of a timeline and user accounts are **not** there.
 | `sd-server` from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), tested at `da1c031` | all generation | its releases, or build it |
 | `ffmpeg` | product ads, explainers and MP4 downloads | `brew install ffmpeg` |
 | macOS 14+ and the Swift compiler | product cut-out | `xcode-select --install` |
-| Python 3 and a 3.2 GB model | voice-over only | below |
+| Python 3.10+ and 4.8 GB of models | voice-over only | Setup in the page |
 | Disk | models: 6.7 GB for images, 15.3 GB for images and video | downloaded on first use |
 
 ## Install
@@ -125,16 +125,15 @@ brew install ffmpeg
 scripts/vision.sh
 ```
 
-**4. Voice-over** (optional). Download
-[VoxCPM2 8-bit](https://huggingface.co/mlx-community/VoxCPM2-8bit), then:
+**4. The rest, from the page.** Open **Setup** in the studio. It lists what is there and what is
+missing, and fetches the models, the voice program (needs Python 3.10 or newer) and the writing
+model when you press the button. Blender and Ollama you install yourself. Nothing is downloaded
+before you ask, downloads are checked and continue after a break, and a full disk is reported
+before starting. `scripts/tts.sh` and `scripts/stage.sh` remain for using models or programs kept
+elsewhere.
 
-```sh
-scripts/tts.sh /path/to/VoxCPM2-8bit
-# optional, for captions that follow each word:
-# scripts/tts.sh /path/to/VoxCPM2-8bit target/tts-venv /path/to/whisper-large-v3-turbo-asr-fp16
-```
-
-This makes a Python environment under `target/` and installs `mlx-audio` into it.
+One large model uses the memory at a time (picture engine, voice, writing agent or 3D); the engine
+is released when another needs the room, and the bar under the header says what is being loaded.
 
 **5. Run.**
 

@@ -56,8 +56,9 @@ pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<Launche
         beside,
         Some(home.join("engine/sd-server")),
     ];
+    // Without an engine the studio still opens, and Setup says where to put one.
     let program = find_engine(candidates.into_iter().flatten())
-        .ok_or("sd-server not found; pass --engine or set SANGGAR_ENGINE")?;
+        .unwrap_or_else(|| home.join("engine/sd-server"));
     let ram = total_ram().ok_or("cannot read the amount of memory")?;
     let video = manifest::parse(manifest::WAN_DRAFT_VIDEO)?;
     let video_models = layout.models().join(video.folder());
@@ -92,6 +93,7 @@ pub fn launch(home: &Path, engine: Option<PathBuf>, port: u16) -> Result<Launche
     };
     let studio = Studio::start(layout, catalog, backend, Duration::from_millis(500))
         .map_err(|error| format!("{error:?}"))?;
+    studio.engine_is(program.clone());
     let studio = Arc::new(studio);
     let listening = listen(Arc::clone(&studio), port, &home.join("api.json"))?;
     // The token travels in the fragment, which browsers never send to a server.

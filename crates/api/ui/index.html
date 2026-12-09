@@ -138,6 +138,16 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 .beat input{flex:1 1 180px}
 .parts{display:flex;gap:8px;flex-wrap:wrap;margin:-10px 0 20px;padding-left:12px;border-left:3px solid var(--line)}
 .parts select{flex:1 1 130px;font-size:13px}
+#openSetup{margin-left:auto}
+#openSetup+#close{margin-left:0}
+#activity{margin:0;padding:8px 32px;background:var(--soft);border-bottom:1px solid var(--line);font-size:14px}
+#activity:empty{display:none}
+#activity.busy::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--accent);margin-right:8px;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){#activity.busy::before{animation:none}}
+.part{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)}
+.part>div{flex:1 1 280px}
+.part progress{width:100%;margin-top:6px}
 #agentBox textarea{width:100%;min-height:64px}
 .line{display:grid;grid-template-columns:44px 1fr;gap:10px;align-items:center;margin-bottom:8px}
 .line img{width:44px;height:60px;object-fit:cover;border-radius:6px;background:var(--soft)}
@@ -150,8 +160,10 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 <header>
   <button type="button" class="logo" id="home"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c2410c"/><path d="M22 10.5c-2-2.4-9-3-11 .4-2.2 3.800 2.600 5 5.400 5.600 3.400.800 6 2.200 4.200 5.200-2 3.200-8.400 2.800-10.800.2" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="24.500" cy="22.500" r="2.200" fill="#ffd9a8"/></svg>Sanggar</button>
   <nav id="steps" aria-label="Steps" hidden></nav>
+  <button type="button" class="link" id="openSetup">Setup</button>
   <button type="button" class="link" id="close" hidden>Save &amp; close</button>
 </header>
+<p id="activity" role="status"></p>
 
 <main>
 <p id="problem" role="alert"></p>
@@ -159,6 +171,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 <section data-screen="home">
   <h1>What do you want to make?</h1>
   <p class="lead">Videos and pictures, made on this Mac. Nothing is uploaded anywhere. Pick one and you are guided step by step.</p>
+  <p class="note" id="setupHint" hidden></p>
   <div class="tools">
     <button type="button" class="tool" data-open="ad">
       <img src="/art/ad.jpg" alt="A green bicycle against a yellow wall" width="640" height="368">
@@ -185,6 +198,13 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     <h2>Your work</h2>
     <div class="cards" id="workList"></div>
   </div>
+</section>
+
+<section data-screen="setup" hidden>
+  <h2>Get your studio ready</h2>
+  <p class="lead">Everything runs on this Mac. Nothing is downloaded until you press a button, and a download that breaks off continues where it stopped.</p>
+  <div id="partList"></div>
+  <p><button type="button" class="btn" id="checkAgain">Check again</button></p>
 </section>
 
 <section data-screen="ad1" hidden>
@@ -740,15 +760,16 @@ async function refresh() {
 }
 
 async function status() {
-  const { download, free_memory_percent: free } = await api("GET", "/api/status");
-  if (download) {
-    const percent = Math.floor((download.have / download.total) * 100);
-    $("banner").textContent = `Downloading ${download.file}: ${percent}%`;
-  } else if (free !== null && free < 25) {
-    $("banner").textContent = `Only ${free}% of memory is free. Close other apps to avoid slowness.`;
-  } else {
-    $("banner").textContent = "";
-  }
+  const { download, setup, doing, free_memory_percent: free } = await api("GET", "/api/status");
+  const share = (have, total) => (total ? ` ${Math.floor((have / total) * 100)}%` : "");
+  const said = [];
+  if (setup) said.push(`Installing: ${setup[0]}${share(setup[1], setup[2])}`);
+  if (download) said.push(`Downloading ${download.file}:${share(download.have, download.total)}`);
+  if (doing) said.push(`${doing}…`);
+  $("activity").className = said.length ? "busy" : "";
+  if (free !== null && free < 25) said.push(`Only ${free}% of memory is free. Close other apps to avoid slowness.`);
+  $("activity").textContent = said.join(" · ");
+  $("banner").textContent = "";
 }
 
 let estimating;
@@ -865,6 +886,77 @@ const FLOWS = {
 const flowOf = (name) => name.replace(/\d$/, "");
 const stepOf = (name) => Number(name.slice(flowOf(name).length)) || 0;
 
+const gigabytes = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`);
+let parts = [], partsTimer, partsDrawn = "";
+
+async function loadParts() {
+  ({ parts } = await api("GET", "/api/setup"));
+  const missing = parts.filter((p) => !p.ready);
+  $("setupHint").hidden = !missing.length;
+  if (missing.length) {
+    const open = button("Open Setup", "link", () => openSetup());
+    $("setupHint").replaceChildren(`Not ready yet: ${[...new Set(missing.map((p) => p.for_what))].join(", ")}. `, open);
+  }
+  return missing;
+}
+
+function drawParts() {
+  const now = JSON.stringify(parts);
+  if (now === partsDrawn) return;
+  partsDrawn = now;
+  const ask = (method, id) => async () => {
+    try {
+      await api(method, `/api/setup/${id}`);
+    } catch (error) {
+      tell(error);
+    }
+    await watchParts();
+  };
+  $("partList").replaceChildren(...parts.map((p) => {
+    const row = element("div", undefined, "part");
+    const about = element("div");
+    about.append(element("b", p.name), element("div", `${p.essential ? "Needed" : "Optional"} · for ${p.for_what}`, "meta"));
+    if (p.how) about.append(element("div", p.how, "meta"));
+    if (p.error) about.append(element("div", `That did not work: ${p.error}`, "meta"));
+    if (p.progress) {
+      const [have, total] = p.progress;
+      const bar = element("progress");
+      if (total) {
+        bar.max = total;
+        bar.value = have;
+      }
+      bar.setAttribute("aria-label", `Installing ${p.name}`);
+      about.append(bar, element("div", total ? `${gigabytes(have)} of ${gigabytes(total)}` : "Installing…", "meta"));
+    }
+    row.append(about);
+    if (p.ready) row.append(element("span", "✓ Ready", "meta"));
+    else if (p.progress || p.queued) {
+      if (p.queued) row.append(element("span", "Waiting its turn", "meta"));
+      row.append(button("Stop", "btn", ask("DELETE", p.id)));
+    } else if (p.installable) row.append(button(`${p.error ? "Try again" : "Download"} · ${gigabytes(p.size)}`, "btn", ask("POST", p.id)));
+    else row.append(element("span", "Do this yourself", "meta"));
+    return row;
+  }));
+}
+
+// Redraws the list while it is looked at.
+async function watchParts() {
+  clearTimeout(partsTimer);
+  try {
+    await loadParts();
+    drawParts();
+  } catch (error) {
+    tell(error);
+  }
+  if (screen === "setup") partsTimer = setTimeout(watchParts, 1500);
+}
+
+function openSetup() {
+  show("setup");
+  partsDrawn = "";
+  watchParts();
+}
+
 function show(name, stay) {
   screen = name;
   if (!stay) tell();
@@ -872,6 +964,7 @@ function show(name, stay) {
   const flow = FLOWS[flowOf(name)];
   $("steps").hidden = !flow;
   $("close").hidden = name === "home";
+  $("openSetup").hidden = name === "setup" || !!flow;
   $("close").textContent = flow ? "Save & close" : "Back to start";
   if (flow) {
     $("steps").replaceChildren(...flow.map((label, index) => {
@@ -921,7 +1014,7 @@ function footer() {
     next.disabled = !!why;
     say(why || "");
   };
-  bar.hidden = ["home", "studio", "ad4", "anime1", "anime3", "story4", "explain2"].includes(screen);
+  bar.hidden = ["home", "setup", "studio", "ad4", "anime1", "anime3", "story4", "explain2"].includes(screen);
   if (bar.hidden) return;
   $("back").onclick = () => go(stepOf(screen) > 1 ? flowOf(screen) + (stepOf(screen) - 1) : "home");
   if (screen === "ad1") {
@@ -2511,6 +2604,15 @@ const explain = {
 };
 explain.reset();
 
+$("openSetup").onclick = openSetup;
+$("checkAgain").onclick = () => {
+  partsDrawn = "";
+  watchParts();
+};
+// On a new machine, say what is missing before anything fails for lack of it.
+loadParts().then((missing) => {
+  if (screen === "home" && missing.some((p) => p.essential)) openSetup();
+}).catch(tell);
 $("explainName").oninput = () => (explain.data.name = $("explainName").value);
 $("agentWrite").onclick = () => explain.draft();
 for (const key of ["template", "language"]) {

@@ -1,0 +1,543 @@
+//! What the studio needs on a machine, what is there already and fetching the rest. Nothing is
+//! fetched until the person asks for it, one thing at a time, and each can say how far it is.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use sanggar_models::download::{self, fetch};
+use sanggar_models::manifest::Manifest;
+use serde::Serialize;
+
+/// The writing model fetched when Ollama has none.
+pub const WRITER: &str = "gemma4:12b-it-q4_K_M";
+/// Its size, for the person to decide.
+const WRITER_SIZE: u64 = 8_000_000_000;
+/// About what the voice program takes on disk.
+const SPEECH_SIZE: u64 = 700_000_000;
+/// Disk left free beyond what is fetched.
+const SPARE: u64 = 2_000_000_000;
+
+/// How the writing agent stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Writer {
+    /// Ollama does not answer.
+    NoOllama,
+    /// Ollama runs and has no model that can write.
+    NoModel,
+    /// This model writes.
+    Model(String),
+}
+
+/// What setup asks of the machine.
+pub trait Host: Send + Sync {
+    /// A program, if it is installed: `engine` is looked for where the studio was told.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn program(&self, name: &str) -> Option<PathBuf>;
+    /// How the writing agent stands.
+    ///
+    /// # Complexity
+    /// O(m) for m installed models.
+    fn writer(&self) -> Writer;
+    /// Has Ollama fetch a model; `progress` gets bytes had and expected and returns `false`
+    /// to stop.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn pull(&self, model: &str, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<(), String>;
+    /// Whether the voice program is installed.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn speech_ready(&self) -> bool;
+    /// Installs the voice program with `python`; `going` returns `false` to stop.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn install_speech(&self, python: &Path, going: &dyn Fn() -> bool) -> Result<(), String>;
+    /// Bytes free on the disk holding `folder`, if it can be told.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn free(&self, folder: &Path) -> Option<u64>;
+}
+
+/// One thing the studio needs, and how it stands.
+#[derive(Debug, Clone, Serialize)]
+pub struct Part {
+    /// Its key.
+    pub id: &'static str,
+    /// Its name.
+    pub name: &'static str,
+    /// The features that need it.
+    pub for_what: &'static str,
+    /// Whether the studio is of little use without it.
+    pub essential: bool,
+    /// Whether it is there.
+    pub ready: bool,
+    /// Whether the studio can fetch it when asked.
+    pub installable: bool,
+    /// Bytes still to be fetched.
+    pub size: u64,
+    /// What the person has to do themselves, when the studio cannot.
+    pub how: String,
+    /// Bytes had and expected while it is being fetched; `(0, 0)` when unknown.
+    pub progress: Option<(u64, u64)>,
+    /// Whether it waits for another to finish.
+    pub queued: bool,
+    /// Why the last attempt failed.
+    pub error: Option<String>,
+}
+
+/// What is being fetched and what waits.
+#[derive(Default)]
+struct Work {
+    now: Option<(&'static str, u64, u64)>,
+    waiting: VecDeque<&'static str>,
+    failed: BTreeMap<&'static str, String>,
+    stop: bool,
+    running: bool,
+}
+
+/// A part that is a set of model files.
+struct Files {
+    id: &'static str,
+    /// Each manifest with the folder its files go in.
+    sets: Vec<(Manifest, PathBuf)>,
+}
+
+/// The parts of the studio.
+#[derive(Clone)]
+pub struct Setup(Arc<Inner>);
+
+/// What the fetching thread and the studio share.
+struct Inner {
+    files: Vec<Files>,
+    host: Box<dyn Host>,
+    /// Held while anything is fetched, so two never write one file.
+    downloads: Arc<Mutex<()>>,
+    work: Mutex<Work>,
+}
+
+/// A lock that a panic elsewhere does not make unusable.
+///
+/// # Complexity
+/// O(1).
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The names, uses and importance of the parts, in the order they are shown.
+const PARTS: [(&str, &str, &str, bool); 10] = [
+    (
+        "engine",
+        "Picture engine (sd-server)",
+        "pictures and video",
+        true,
+    ),
+    ("ffmpeg", "ffmpeg", "every finished video", true),
+    (
+        "pictures",
+        "Picture models",
+        "Image & clip, ads, anime, story",
+        true,
+    ),
+    ("video", "Video models", "moving clips, story video", false),
+    ("python", "Python 3.10 or newer", "the voice", false),
+    ("speech", "Voice program", "narration", false),
+    ("voice", "Voice model", "narration", false),
+    (
+        "timing",
+        "Word timing model",
+        "captions that follow the voice",
+        false,
+    ),
+    ("blender", "Blender", "3D explainers", false),
+    (
+        "writer",
+        "Writing agent",
+        "writing a video from a topic",
+        false,
+    ),
+];
+
+impl Setup {
+    /// A setup that fetches model files into the folders given for `pictures`, `video`,
+    /// `voice` and `timing`.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn new(
+        files: Vec<(&'static str, Vec<(Manifest, PathBuf)>)>,
+        host: Box<dyn Host>,
+        downloads: Arc<Mutex<()>>,
+    ) -> Self {
+        let files = files
+            .into_iter()
+            .map(|(id, sets)| Files { id, sets })
+            .collect();
+        Self(Arc::new(Inner {
+            files,
+            host,
+            downloads,
+            work: Mutex::default(),
+        }))
+    }
+
+    /// Every part and how it stands now.
+    ///
+    /// # Complexity
+    /// O(f) in the number of model files.
+    pub fn parts(&self) -> Vec<Part> {
+        let writer = self.0.host.writer();
+        PARTS
+            .iter()
+            .map(|&(id, name, for_what, essential)| {
+                let mut part = Part {
+                    id,
+                    name,
+                    for_what,
+                    essential,
+                    ready: false,
+                    installable: false,
+                    size: 0,
+                    how: String::new(),
+                    progress: None,
+                    queued: false,
+                    error: None,
+                };
+                self.judge(&mut part, &writer);
+                let work = lock(&self.0.work);
+                part.progress = work.now.filter(|now| now.0 == id).map(|now| (now.1, now.2));
+                part.queued = work.waiting.contains(&id);
+                part.error = work.failed.get(id).cloned();
+                part
+            })
+            .collect()
+    }
+
+    /// Fills in whether a part is there and, if not, how to get it.
+    ///
+    /// # Complexity
+    /// O(f) in the number of its files.
+    fn judge(&self, part: &mut Part, writer: &Writer) {
+        let host = &self.0.host;
+        if let Some(files) = self.0.files.iter().find(|f| f.id == part.id) {
+            part.size = files
+                .sets
+                .iter()
+                .flat_map(|(manifest, dir)| manifest.missing(dir))
+                .map(|file| file.size)
+                .sum();
+            part.ready = part.size == 0;
+            part.installable = !part.ready;
+            return;
+        }
+        let (ready, how) = match part.id {
+            "speech" => {
+                let ready = host.speech_ready();
+                part.installable = !ready && host.program("python").is_some();
+                part.size = if ready { 0 } else { SPEECH_SIZE };
+                (ready, "Install Python first.")
+            }
+            "writer" => match writer {
+                Writer::Model(_) => (true, ""),
+                Writer::NoModel => {
+                    part.installable = true;
+                    part.size = WRITER_SIZE;
+                    (false, "")
+                }
+                Writer::NoOllama => (
+                    false,
+                    "Install Ollama from https://ollama.com and open it, then check again.",
+                ),
+            },
+            name => (
+                host.program(name).is_some(),
+                match name {
+                    "engine" => {
+                        "Put sd-server from https://github.com/leejet/stable-diffusion.cpp/releases in the data folder under engine/, then check again."
+                    }
+                    "ffmpeg" => "Run: brew install ffmpeg",
+                    "python" => "Run: brew install python",
+                    "blender" => "Install Blender in Applications from https://www.blender.org",
+                    _ => "",
+                },
+            ),
+        };
+        part.ready = ready;
+        if !ready && !part.installable {
+            how.clone_into(&mut part.how);
+        }
+    }
+
+    /// The name of what is being fetched, with bytes had and expected.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn fetching(&self) -> Option<(&'static str, u64, u64)> {
+        let (id, have, total) = lock(&self.0.work).now?;
+        let name = PARTS.iter().find(|p| p.0 == id)?.1;
+        Some((name, have, total))
+    }
+
+    /// Asks for a part to be fetched; it waits its turn.
+    ///
+    /// # Complexity
+    /// O(f) in the number of files.
+    pub fn install(&self, id: &str) -> Result<(), String> {
+        let part = self
+            .parts()
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or("nothing by that name")?;
+        if !part.installable {
+            return Err("the studio cannot fetch this one".to_owned());
+        }
+        let mut work = lock(&self.0.work);
+        work.failed.remove(part.id);
+        if work.now.is_some_and(|now| now.0 == part.id) || work.waiting.contains(&part.id) {
+            return Ok(());
+        }
+        work.waiting.push_back(part.id);
+        if !work.running {
+            work.running = true;
+            let this = self.clone();
+            std::thread::Builder::new()
+                .name("sanggar-setup".to_owned())
+                .spawn(move || this.fetch_all())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Stops fetching a part, or takes it out of the line. What arrived is kept.
+    ///
+    /// # Complexity
+    /// O(p) in the parts waiting.
+    pub fn cancel(&self, id: &str) {
+        let mut work = lock(&self.0.work);
+        work.waiting.retain(|waiting| *waiting != id);
+        if work.now.is_some_and(|now| now.0 == id) {
+            work.stop = true;
+        }
+    }
+
+    /// Fetches what waits, one after another.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn fetch_all(&self) {
+        loop {
+            let id = {
+                let mut work = lock(&self.0.work);
+                let Some(id) = work.waiting.pop_front() else {
+                    work.running = false;
+                    work.now = None;
+                    return;
+                };
+                work.stop = false;
+                work.now = Some((id, 0, 0));
+                id
+            };
+            let outcome = self.fetch_one(id);
+            let mut work = lock(&self.0.work);
+            if let Err(why) = outcome
+                && !work.stop
+            {
+                work.failed.insert(id, why);
+            }
+            work.now = None;
+        }
+    }
+
+    /// Notes how far the part being fetched is; `false` once it should stop.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn note(&self, have: u64, total: u64) -> bool {
+        let mut work = lock(&self.0.work);
+        if let Some(now) = &mut work.now {
+            now.1 = have;
+            now.2 = total;
+        }
+        !work.stop
+    }
+
+    /// Refuses to start what the disk cannot hold.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn room_on_disk(&self, folder: &Path, size: u64) -> Result<(), String> {
+        match self.0.host.free(folder) {
+            Some(free) if free < size.saturating_add(SPARE) => Err(format!(
+                "not enough disk space: {} GB needed, {} GB free",
+                (size + SPARE).div_ceil(1_000_000_000),
+                free / 1_000_000_000
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Fetches one part.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn fetch_one(&self, id: &str) -> Result<(), String> {
+        let host = &self.0.host;
+        if id == "speech" {
+            let python = host.program("python").ok_or("Python is not installed")?;
+            return host.install_speech(&python, &|| !lock(&self.0.work).stop);
+        }
+        if id == "writer" {
+            return host.pull(WRITER, &mut |have, total| self.note(have, total));
+        }
+        let files = self
+            .0
+            .files
+            .iter()
+            .find(|f| f.id == id)
+            .ok_or("nothing by that name")?;
+        let _one = lock(&self.0.downloads);
+        let missing: Vec<_> = files
+            .sets
+            .iter()
+            .flat_map(|(manifest, dir)| manifest.missing(dir).into_iter().map(move |f| (f, dir)))
+            .collect();
+        let total: u64 = missing.iter().map(|(file, _)| file.size).sum();
+        let mut done = 0;
+        for (file, dir) in missing {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            self.room_on_disk(dir, total - done)?;
+            fetch(file, dir, &mut |have| self.note(done + have, total)).map_err(|e| match e {
+                download::Error::Network(why) => {
+                    format!("the download broke off ({why}); try again, it continues")
+                }
+                download::Error::Corrupt => "a file arrived damaged; try again".to_owned(),
+                other => format!("{other:?}"),
+            })?;
+            done += file.size;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::time::Duration;
+
+    use sanggar_models::manifest::ModelFile;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Fake {
+        free: Option<u64>,
+        pulled: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Host for Fake {
+        fn program(&self, name: &str) -> Option<PathBuf> {
+            (name != "blender").then(|| PathBuf::from(name))
+        }
+        fn writer(&self) -> Writer {
+            if lock(&self.pulled).is_empty() {
+                Writer::NoModel
+            } else {
+                Writer::Model(WRITER.to_owned())
+            }
+        }
+        fn pull(
+            &self,
+            model: &str,
+            progress: &mut dyn FnMut(u64, u64) -> bool,
+        ) -> Result<(), String> {
+            assert!(progress(5, 10));
+            lock(&self.pulled).push(model.to_owned());
+            Ok(())
+        }
+        fn speech_ready(&self) -> bool {
+            false
+        }
+        fn install_speech(&self, _: &Path, _: &dyn Fn() -> bool) -> Result<(), String> {
+            Err("pip said no".to_owned())
+        }
+        fn free(&self, _: &Path) -> Option<u64> {
+            self.free
+        }
+    }
+
+    fn voice(dir: &Path, size: u64) -> Vec<(&'static str, Vec<(Manifest, PathBuf)>)> {
+        let manifest = Manifest {
+            id: "voice".into(),
+            folder: None,
+            name: "Voice".into(),
+            files: vec![ModelFile {
+                name: "v.bin".into(),
+                url: "http://127.0.0.1:1/v.bin".into(),
+                size,
+                sha256: "0".repeat(64),
+            }],
+        };
+        vec![("voice", vec![(manifest, dir.to_owned())])]
+    }
+
+    fn part(setup: &Setup, id: &str) -> Part {
+        setup.parts().into_iter().find(|p| p.id == id).unwrap()
+    }
+
+    fn settled(setup: &Setup, id: &str) -> Part {
+        for _ in 0..500 {
+            let found = part(setup, id);
+            if found.progress.is_none() && !found.queued {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        part(setup, id)
+    }
+
+    #[test]
+    fn says_what_is_there_and_how_to_get_the_rest() {
+        let dir = std::env::temp_dir().join(format!("sanggar-setup-{}", std::process::id()));
+        let setup = Setup::new(voice(&dir, 7), Box::new(Fake::default()), Arc::default());
+        assert!(part(&setup, "engine").ready);
+        let blender = part(&setup, "blender");
+        assert!(!blender.ready && !blender.installable);
+        assert!(blender.how.contains("blender.org"));
+        let model = part(&setup, "voice");
+        assert!(model.installable && model.size == 7);
+        assert!(setup.install("blender").is_err());
+        assert!(setup.install("nothing").is_err());
+
+        setup.install("writer").unwrap();
+        assert!(settled(&setup, "writer").ready);
+        setup.install("speech").unwrap();
+        assert_eq!(
+            settled(&setup, "speech").error.as_deref(),
+            Some("pip said no")
+        );
+        setup.install("voice").unwrap();
+        let broken = settled(&setup, "voice");
+        assert!(!broken.ready && broken.error.unwrap().contains("try again"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_full_disk_is_said_before_anything_is_fetched() {
+        let dir = std::env::temp_dir().join(format!("sanggar-full-{}", std::process::id()));
+        let host = Fake {
+            free: Some(1_000_000_000),
+            ..Fake::default()
+        };
+        let setup = Setup::new(voice(&dir, 3_000_000_000), Box::new(host), Arc::default());
+        setup.install("voice").unwrap();
+        let why = settled(&setup, "voice").error.unwrap();
+        assert!(why.contains("5 GB needed, 1 GB free"), "{why}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

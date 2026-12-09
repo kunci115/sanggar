@@ -144,9 +144,9 @@ fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
             "render": progress(explainers.rendering(id)),
             "video": explainers.video(id).is_some(),
             "tools": {
-                "voice": tools.voice.is_some(),
-                "ffmpeg": tools.ffmpeg.is_some(),
-                "stage": tools.stage.is_some(),
+                "voice": tools.voice_command().is_some(),
+                "ffmpeg": tools.ffmpeg_path().is_some(),
+                "stage": tools.stage_command().is_some(),
             },
         }),
     ))

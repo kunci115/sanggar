@@ -1,0 +1,361 @@
+//! This computer: where its programs are, and installing what can be installed. The Python
+//! helpers travel inside the studio, so a copy of the program alone is enough.
+
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use sanggar_models::manifest::{self, TIMING, VOICE};
+use serde_json::{Value, json};
+
+use crate::setup::{Host, Writer};
+use crate::tools::{OLLAMA, SystemTools, writer_model};
+
+/// The version of the voice library the helpers were written against.
+const SPEECH_PACKAGE: &str = "mlx-audio==0.6.10";
+
+/// The helpers, by the place they are unpacked to.
+const HELPERS: [(&str, &str); 5] = [
+    (
+        "tts/speak.py",
+        include_str!("../../../helpers/tts/speak.py"),
+    ),
+    (
+        "stage/stage.py",
+        include_str!("../../../helpers/stage/stage.py"),
+    ),
+    (
+        "stage/parts.py",
+        include_str!("../../../helpers/stage/parts.py"),
+    ),
+    (
+        "stage/scenes.py",
+        include_str!("../../../helpers/stage/scenes.py"),
+    ),
+    (
+        "stage/world.py",
+        include_str!("../../../helpers/stage/world.py"),
+    ),
+];
+
+/// Writes the helpers under `home`, replacing those of an older version.
+///
+/// # Complexity
+/// O(n) in their size.
+pub fn unpack(home: &Path) -> std::io::Result<()> {
+    for (name, text) in HELPERS {
+        let at = home.join("helpers").join(name);
+        if let Some(folder) = at.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        std::fs::write(at, text)?;
+    }
+    Ok(())
+}
+
+/// Whether every file of a shipped model is in `folder`.
+///
+/// # Complexity
+/// O(n) in the size of the manifest.
+fn complete(text: &str, folder: &Path) -> bool {
+    manifest::parse(text).is_ok_and(|m| m.missing(folder).is_empty())
+}
+
+impl SystemTools {
+    /// `ffmpeg`, looked for again if it was not there at the start.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn ffmpeg_path(&self) -> Option<PathBuf> {
+        self.ffmpeg
+            .clone()
+            .or_else(|| usual(&["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]))
+    }
+
+    /// Blender, where macOS applications live.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn blender(&self) -> Option<PathBuf> {
+        const INSIDE: &str = "Applications/Blender.app/Contents/MacOS/Blender";
+        let own = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(INSIDE));
+        usual(&[&format!("/{INSIDE}")]).or_else(|| own.filter(|path| path.is_file()))
+    }
+
+    /// Where the voice program's Python environment lives.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the path.
+    pub fn speech_folder(&self) -> PathBuf {
+        self.home.join("runtime/speech")
+    }
+
+    /// How the voice program is started, if all it needs is there.
+    ///
+    /// # Complexity
+    /// O(f) in the files of its model.
+    pub fn voice_command(&self) -> Option<Command> {
+        if let Some(wrapper) = &self.voice {
+            return Some(Command::new(wrapper));
+        }
+        let runtime = self.speech_folder();
+        let model = self.home.join("models/voice");
+        if !runtime.join(".ready").is_file() || !complete(VOICE, &model) {
+            return None;
+        }
+        let timing = self.home.join("models/timing");
+        let heard = complete(TIMING, &timing);
+        let mut command = Command::new(runtime.join("bin/python"));
+        command
+            .arg(self.home.join("helpers/tts/speak.py"))
+            .env("SANGGAR_TTS_MODEL", model)
+            .env(
+                "SANGGAR_ASR_MODEL",
+                if heard { timing } else { PathBuf::new() },
+            )
+            .env("HF_HUB_OFFLINE", "1");
+        Some(command)
+    }
+
+    /// How the 3D program is started, if Blender is there.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn stage_command(&self) -> Option<Command> {
+        if let Some(wrapper) = &self.stage {
+            return Some(Command::new(wrapper));
+        }
+        let mut command = Command::new(self.blender()?);
+        command
+            .args(["-b", "--factory-startup", "--python-exit-code", "1", "-P"])
+            .arg(self.home.join("helpers/stage/stage.py"))
+            .arg("--");
+        Some(command)
+    }
+}
+
+/// The first of these that is a file.
+///
+/// # Complexity
+/// O(p) for p paths.
+fn usual(paths: &[&str]) -> Option<PathBuf> {
+    paths.iter().map(PathBuf::from).find(|path| path.is_file())
+}
+
+/// A Python new enough for the voice library. The one that comes with macOS is too old, and
+/// asking it may open an installer window, so it is not asked.
+///
+/// # Complexity
+/// O(p) programs tried.
+fn python() -> Option<PathBuf> {
+    [
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .filter(|path| path.is_file())
+    .find(|path| {
+        Command::new(path)
+            .args(["-c", "import sys; sys.exit(sys.version_info < (3, 10))"])
+            .status()
+            .is_ok_and(|status| status.success())
+    })
+}
+
+/// This computer, as setup sees it.
+pub struct Machine {
+    /// The studio's programs.
+    pub tools: SystemTools,
+    /// Where the picture engine is expected, once the studio is told.
+    pub engine: Arc<OnceLock<PathBuf>>,
+}
+
+/// An HTTP client for Ollama that gives up after `patience`.
+///
+/// # Complexity
+/// O(1).
+fn ollama(patience: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(patience))
+        .proxy(None)
+        .build()
+        .into()
+}
+
+/// Runs a step of an installation, writing what it says to `log`.
+///
+/// # Complexity
+/// O(t) looks for a step of t fifths of a second.
+fn step(command: &mut Command, log: &Path, going: &dyn Fn() -> bool) -> Result<(), String> {
+    let out = File::options()
+        .create(true)
+        .append(true)
+        .open(log)
+        .map_err(|e| e.to_string())?;
+    let err = out.try_clone().map_err(|e| e.to_string())?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) if status.success() => return Ok(()),
+            Some(_) => {
+                return Err(format!("installing failed; see {}", log.display()));
+            }
+            None if !going() => {
+                // It may have ended by itself in the meantime.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("stopped".to_owned());
+            }
+            None => std::thread::sleep(Duration::from_millis(200)),
+        }
+    }
+}
+
+impl Host for Machine {
+    /// Looks for a program.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn program(&self, name: &str) -> Option<PathBuf> {
+        match name {
+            "engine" => match self.engine.get() {
+                Some(path) => path.is_file().then(|| path.clone()),
+                None => Some(PathBuf::new()),
+            },
+            "ffmpeg" => self.tools.ffmpeg_path(),
+            "blender" => self.tools.blender().or_else(|| self.tools.stage.clone()),
+            "python" => python().or_else(|| self.tools.voice.clone()),
+            _ => None,
+        }
+    }
+
+    /// Asks Ollama what it has.
+    ///
+    /// # Complexity
+    /// O(m) for m installed models.
+    fn writer(&self) -> Writer {
+        let listed = ollama(Duration::from_secs(2))
+            .get(format!("{OLLAMA}/api/tags"))
+            .call()
+            .and_then(|mut r| r.body_mut().read_to_string());
+        match listed {
+            Ok(listed) => writer_model(&listed).map_or(Writer::NoModel, Writer::Model),
+            Err(_) => Writer::NoOllama,
+        }
+    }
+
+    /// Fetches a model through Ollama, which reports a line at a time.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn pull(&self, model: &str, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<(), String> {
+        let mut answer = ollama(Duration::from_secs(6 * 3600))
+            .post(format!("{OLLAMA}/api/pull"))
+            .header("Content-Type", "application/json")
+            .send(json!({ "model": model }).to_string())
+            .map_err(|e| e.to_string())?;
+        for line in BufReader::new(answer.body_mut().as_reader()).lines() {
+            let line = line.map_err(|e| e.to_string())?;
+            let said: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+            if let Some(why) = said.get("error").and_then(Value::as_str) {
+                return Err(why.to_owned());
+            }
+            let bytes = |key: &str| said.get(key).and_then(Value::as_u64);
+            if let Some(total) = bytes("total")
+                && !progress(bytes("completed").unwrap_or(0), total)
+            {
+                return Ok(());
+            }
+            if said.get("status").and_then(Value::as_str) == Some("success") {
+                return Ok(());
+            }
+        }
+        Err("the download broke off; try again, it continues".to_owned())
+    }
+
+    /// Whether the voice program is installed.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn speech_ready(&self) -> bool {
+        self.tools.voice.is_some() || self.tools.speech_folder().join(".ready").is_file()
+    }
+
+    /// Makes a Python environment of its own and installs the voice library into it.
+    ///
+    /// # Complexity
+    /// O(b) in the bytes fetched.
+    fn install_speech(&self, python: &Path, going: &dyn Fn() -> bool) -> Result<(), String> {
+        let folder = self.tools.speech_folder();
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let log = self.tools.home.join("setup.log");
+        step(
+            Command::new(python).args(["-m", "venv"]).arg(&folder),
+            &log,
+            going,
+        )?;
+        let inside = folder.join("bin/python");
+        step(
+            Command::new(inside).args(["-m", "pip", "install", SPEECH_PACKAGE]),
+            &log,
+            going,
+        )?;
+        std::fs::write(folder.join(".ready"), SPEECH_PACKAGE).map_err(|e| e.to_string())
+    }
+
+    /// Asks `df` about the nearest folder that exists.
+    ///
+    /// # Complexity
+    /// O(d) for a path d folders deep.
+    fn free(&self, folder: &Path) -> Option<u64> {
+        let there = folder.ancestors().find(|path| path.exists())?;
+        let told = Command::new("/bin/df").arg("-k").arg(there).output().ok()?;
+        let told = String::from_utf8(told.stdout).ok()?;
+        let kilobytes: u64 = told
+            .lines()
+            .nth(1)?
+            .split_whitespace()
+            .nth(3)?
+            .parse()
+            .ok()?;
+        Some(kilobytes * 1024)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn a_fresh_folder_gets_the_helpers_and_no_voice_yet() {
+        let home = std::env::temp_dir().join(format!("sanggar-machine-{}", std::process::id()));
+        unpack(&home).unwrap();
+        assert!(home.join("helpers/stage/world.py").is_file());
+        let tools = SystemTools {
+            home: home.clone(),
+            ..SystemTools::default()
+        };
+        assert!(tools.voice_command().is_none());
+        let machine = Machine {
+            tools,
+            engine: Arc::default(),
+        };
+        assert!(!machine.speech_ready());
+        assert!(machine.free(&home.join("not/yet/there")).unwrap() > 0);
+        machine.engine.set(home.join("no-engine")).unwrap();
+        assert_eq!(machine.program("engine"), None);
+        let _ = std::fs::remove_dir_all(home);
+    }
+}

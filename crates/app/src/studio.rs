@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -14,12 +14,15 @@ use sanggar_engine::runner::{Backend, Host, run};
 use sanggar_media::file::write_atomically;
 use sanggar_media::metadata::embed;
 use sanggar_models::download::{self, fetch};
-use sanggar_models::manifest::Manifest;
+use sanggar_models::manifest::{Manifest, TIMING, VOICE, parse};
 use sanggar_store::queue::{Job, SqliteQueue};
 
 use crate::ads::Ads;
 use crate::explainers::Explainers;
 use crate::layout::Layout;
+use crate::machine::{Machine, unpack};
+use crate::room::Room;
+use crate::setup::Setup;
 use crate::stories::Stories;
 use crate::tools::{SystemTools, Tools};
 
@@ -79,6 +82,8 @@ pub struct Studio {
     stories: Stories,
     explainers: Explainers,
     tools: SystemTools,
+    setup: Setup,
+    engine: Arc<OnceLock<PathBuf>>,
     layout: Layout,
     queue: Mutex<SqliteQueue>,
     shared: Arc<Shared>,
@@ -92,6 +97,10 @@ pub struct Studio {
 struct Shared {
     control: Mutex<Control>,
     wake: Condvar,
+    /// Shared with the voice, the agent and the 3D program.
+    room: Arc<Room>,
+    /// Held while model files are fetched, so a job and Setup never write one file.
+    downloads: Arc<Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -122,6 +131,33 @@ impl Drop for Studio {
     }
 }
 
+/// Model manifests with the folders their files go in, by the part of setup they make up.
+type ModelFiles = Vec<(&'static str, Vec<(Manifest, PathBuf)>)>;
+
+/// The model files each downloadable part of setup consists of, with their folders.
+///
+/// # Complexity
+/// O(n) in the sizes of the manifests.
+fn model_files(layout: &Layout, catalog: &Catalog) -> Result<ModelFiles, Error> {
+    let models = layout.models();
+    let moving = [&catalog.video, &catalog.animate]
+        .into_iter()
+        .flatten()
+        .map(|video| (video.clone(), models.join(video.folder())))
+        .collect();
+    let shipped = |text: &str| {
+        let manifest = parse(text).map_err(Error::Storage)?;
+        let folder = models.join(manifest.folder());
+        Ok::<_, Error>(vec![(manifest, folder)])
+    };
+    Ok(vec![
+        ("pictures", vec![(catalog.still.clone(), models.clone())]),
+        ("video", moving),
+        ("voice", shipped(VOICE)?),
+        ("timing", shipped(TIMING)?),
+    ])
+}
+
 /// Jobs that inform an estimate.
 const HISTORY: u32 = 50;
 
@@ -145,9 +181,22 @@ impl Studio {
         // Holding the lock, nothing else can be running what the database calls running.
         queue.recover().map_err(database)?;
         let shared = Arc::new(Shared::default());
+        let catalog = catalog.into();
+        let mut tools = SystemTools::find(layout.root());
+        tools.room = Arc::clone(&shared.room);
+        unpack(layout.root()).map_err(storage)?;
+        let engine = Arc::new(OnceLock::new());
+        let setup = Setup::new(
+            model_files(&layout, &catalog)?,
+            Box::new(Machine {
+                tools: tools.clone(),
+                engine: Arc::clone(&engine),
+            }),
+            Arc::clone(&shared.downloads),
+        );
         let worker = Worker {
             layout: layout.clone(),
-            catalog: catalog.into(),
+            catalog,
             queue: SqliteQueue::open(&layout.database()).map_err(database)?,
             shared: Arc::clone(&shared),
             poll_every,
@@ -156,7 +205,6 @@ impl Studio {
             .name("sanggar-worker".to_owned())
             .spawn(move || worker.serve(backend))
             .map_err(storage)?;
-        let tools = SystemTools::find(layout.root());
         let ads = Ads::new(
             &layout.root().join("ads"),
             Arc::new(tools.clone()),
@@ -175,6 +223,8 @@ impl Studio {
             stories,
             explainers,
             tools,
+            setup,
+            engine,
             layout,
             queue: Mutex::new(queue),
             shared,
@@ -408,6 +458,31 @@ impl Studio {
         estimate(&history, pixels(request), request.steps)
     }
 
+    /// What the studio needs on this machine.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn setup(&self) -> &Setup {
+        &self.setup
+    }
+
+    /// Tells setup where the picture engine is expected.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn engine_is(&self, at: PathBuf) {
+        // Told once; a second telling changes nothing.
+        let _ = self.engine.set(at);
+    }
+
+    /// What is using the memory right now, in words.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn doing(&self) -> Option<&'static str> {
+        self.shared.room.now()
+    }
+
     /// The model file being downloaded, if any.
     ///
     /// # Complexity
@@ -472,7 +547,7 @@ impl Worker {
     /// # Complexity
     /// O(j p log n) for j jobs of p polls each.
     fn serve(mut self, mut backend: impl Backend) {
-        while let Some(id) = self.next() {
+        while let Some(id) = self.next(&mut backend) {
             if self.execute(id, &mut backend).is_err() {
                 // The database misbehaved: put the job back rather than leave it stuck.
                 let _ = self.queue.recover();
@@ -480,18 +555,20 @@ impl Worker {
             }
             self.shared.control().running = None;
         }
+        self.shared.room.engine_gone();
     }
 
     /// Waits for a job; `None` when the studio is closing.
     ///
     /// # Complexity
     /// O(log n) per look at the queue.
-    fn next(&mut self) -> Option<JobId> {
+    fn next(&mut self, backend: &mut impl Backend) -> Option<JobId> {
         let mut control = self.shared.control();
         loop {
             if control.quitting {
                 return None;
             }
+            self.shared.room.yield_engine(|| backend.release());
             if let Ok(Some(id)) = self.queue.start_next() {
                 control.running = Some(id);
                 control.cancel = false;
@@ -519,6 +596,18 @@ impl Worker {
             return Ok(());
         };
         if !self.fetch_models(id, request.kind())? {
+            return Ok(());
+        }
+        let shared = Arc::clone(&self.shared);
+        let doing = match request.kind() {
+            Kind::Still => "Painting a picture",
+            Kind::Video | Kind::Animation => "Making a video clip",
+        };
+        let turn = shared
+            .room
+            .engine(doing, || backend.release(), || shared.control().quitting);
+        // Closing: the job stays and is taken up again next time.
+        if turn.is_none() {
             return Ok(());
         }
         let mut host = Session {
@@ -556,6 +645,10 @@ impl Worker {
             return Ok(false);
         }
         let shared = &self.shared;
+        let _one = shared
+            .downloads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let outcome = missing.into_iter().try_for_each(|file| {
             fetch(file, &dir, &mut |have| {
                 let mut control = shared.control();

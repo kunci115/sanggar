@@ -3,9 +3,12 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sanggar_ad::raster::Picture;
+
+use crate::room::Room;
 use serde_json::{Value, json};
 
 /// Where encoded frames go.
@@ -105,8 +108,19 @@ pub trait Tools: Send + Sync {
 /// How far into a mix the voice starts, in seconds.
 pub const VOICE_DELAY: f64 = 0.5;
 
+/// Whether a 3D job asks for a single frame.
+///
+/// # Complexity
+/// O(n) in the length of the job.
+fn one_picture(job: &str) -> bool {
+    serde_json::from_str::<Value>(job)
+        .ok()
+        .and_then(|j| Some(j.get("frames")?.as_array()?.len() <= 1))
+        .unwrap_or(false)
+}
+
 /// Where Ollama listens.
-const OLLAMA: &str = "http://127.0.0.1:11434";
+pub(crate) const OLLAMA: &str = "http://127.0.0.1:11434";
 
 /// The model that writes: the largest installed one that still leaves the machine room,
 /// passing over those that only turn text into numbers.
@@ -302,6 +316,10 @@ pub struct SystemTools {
     pub voice: Option<PathBuf>,
     /// The 3D program, `sanggar-stage`.
     pub stage: Option<PathBuf>,
+    /// The studio's data folder.
+    pub home: PathBuf,
+    /// The memory shared with the picture engine.
+    pub room: Arc<Room>,
 }
 
 impl SystemTools {
@@ -330,6 +348,8 @@ impl SystemTools {
             .into_iter()
             .chain(near("sanggar-tts"));
         Self {
+            home: home.to_owned(),
+            room: Arc::default(),
             voice: first_file(voice.flatten()),
             stage: first_file(near("sanggar-stage").into_iter().flatten()),
             vision: first_file(vision.flatten()),
@@ -341,9 +361,8 @@ impl SystemTools {
     ///
     /// # Complexity
     /// O(1).
-    fn video_tool(&self) -> Result<&Path, String> {
-        self.ffmpeg
-            .as_deref()
+    fn video_tool(&self) -> Result<PathBuf, String> {
+        self.ffmpeg_path()
             .ok_or_else(|| "ffmpeg is not installed (brew install ffmpeg)".into())
     }
 }
@@ -364,12 +383,12 @@ impl SystemTools {
     /// # Complexity
     /// O(n) in the length of the speech.
     fn say(&self, text: &str, manner: &str, out: &Path) -> Result<(), String> {
-        let program = self
-            .voice
-            .as_deref()
-            .ok_or("the voice program is not installed (run scripts/tts.sh)")?;
+        let mut program = self
+            .voice_command()
+            .ok_or("the voice is not installed yet: open Setup")?;
+        let _turn = self.room.take("Loading the voice model and speaking");
         // The words go in through standard input, so none of them can pass for an option.
-        let mut child = Command::new(program)
+        let mut child = program
             .arg(manner)
             .arg(out)
             .stdin(Stdio::piped())
@@ -448,13 +467,12 @@ impl Tools for SystemTools {
         folder: &Path,
         frame: &mut dyn FnMut(&Path) -> Result<(), String>,
     ) -> Result<(), String> {
-        let program = self
-            .stage
-            .as_deref()
-            .ok_or("3D needs Blender: install it, then run scripts/stage.sh")?;
+        let mut program = self.stage_command().ok_or("3D needs Blender: see Setup")?;
+        // One picture for a preview is small and must not wait behind a long job.
+        let _turn = (!one_picture(job)).then(|| self.room.take("Drawing 3D frames"));
         let asked = folder.join("job.json");
         std::fs::write(&asked, job).map_err(|e| e.to_string())?;
-        let mut child = Command::new(program)
+        let mut child = program
             .arg(&asked)
             .arg(folder)
             .stdin(Stdio::null())
@@ -483,6 +501,7 @@ impl Tools for SystemTools {
     /// O(n) in the sizes of request and answer; the model dominates.
     fn write(&self, skill: &str, topic: &str, schema: &Value) -> Result<String, String> {
         let absent = "the agent needs Ollama running on this machine with a model pulled";
+        let _turn = self.room.take("The agent is loading its model and writing");
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
             .proxy(None)

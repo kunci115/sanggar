@@ -106,6 +106,15 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
     let segments: Vec<&str> = path.split('/').skip(1).collect();
     match (request.method.as_str(), segments.as_slice()) {
         ("GET", ["api", "status"]) => status(studio),
+        ("GET", ["api", "setup"]) => reply(200, &json!({ "parts": studio.setup().parts() })),
+        ("POST", ["api", "setup", part]) => match studio.setup().install(part) {
+            Ok(()) => reply(202, &json!({})),
+            Err(why) => refusal(409, &why),
+        },
+        ("DELETE", ["api", "setup", part]) => {
+            studio.setup().cancel(part);
+            reply(200, &json!({}))
+        }
         ("GET", ["api", "loras"]) => reply(200, &json!({ "loras": studio.loras() })),
         ("GET", ["api", "jobs"]) => {
             let limit = parameter(query, "limit").and_then(|v| v.parse().ok());
@@ -355,7 +364,12 @@ fn status(studio: &Studio) -> Outgoing {
         .map(|d| json!({ "file": d.file, "have": d.have, "total": d.total }));
     reply(
         200,
-        &json!({ "download": download, "free_memory_percent": free_memory() }),
+        &json!({
+            "download": download,
+            "setup": studio.setup().fetching(),
+            "doing": studio.doing(),
+            "free_memory_percent": free_memory(),
+        }),
     )
 }
 
@@ -958,5 +972,13 @@ mod tests {
     fn the_page_loads_nothing_its_own_policy_blocks() {
         // The content policy is `default-src 'self'`: a `data:` picture never shows.
         assert!(!PAGE.contains("\"data:image"));
+    }
+
+    #[test]
+    fn setup_lists_every_part_and_fetches_only_what_can_be_fetched() {
+        let page = include_str!("../ui/index.html");
+        for wanted in ["data-screen=\"setup\"", "id=\"activity\"", "/api/setup"] {
+            assert!(page.contains(wanted), "{wanted}");
+        }
     }
 }

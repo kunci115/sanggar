@@ -173,7 +173,7 @@ fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
             "jobs": jobs,
             "render": progress(stories.rendering(id)),
             "video": stories.video(id).is_some(),
-            "tools": { "ffmpeg": tools.ffmpeg.is_some(), "voice": tools.voice.is_some() },
+            "tools": { "ffmpeg": tools.ffmpeg_path().is_some(), "voice": tools.voice_command().is_some() },
         }),
     ))
 }

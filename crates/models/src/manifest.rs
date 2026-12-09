@@ -51,6 +51,12 @@ pub const Z_IMAGE_TURBO: &str = include_str!("../manifests/z-image-turbo.toml");
 /// Draft video, downloaded into its own folder when first asked for.
 pub const WAN_DRAFT_VIDEO: &str = include_str!("../manifests/wan21-draft-video.toml");
 
+/// The voice that reads captions aloud.
+pub const VOICE: &str = include_str!("../manifests/voice.toml");
+
+/// Speech recognition, which tells when each word is heard.
+pub const TIMING: &str = include_str!("../manifests/timing.toml");
+
 /// Parses and checks a manifest.
 ///
 /// # Complexity
@@ -159,5 +165,12 @@ mod tests {
         std::fs::write(dir.join("a"), b"abc").unwrap();
         assert!(manifest.missing(&dir).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn every_shipped_manifest_is_sound() {
+        for text in [Z_IMAGE_TURBO, WAN_DRAFT_VIDEO, WAN_ANIMATE, VOICE, TIMING] {
+            assert!(parse(text).is_ok_and(|m| !m.files.is_empty()));
+        }
     }
 }
