@@ -1,20 +1,39 @@
 # Sanggar
 
-**A local-first studio for images and short videos, written in Rust.**
-Prompts, pictures and results stay on your machine. No account, no cloud, no per-image fee.
+### One sentence in, a finished vertical film out. On a 16 GB Mac. Nothing leaves it.
+
+Type *"a tiny mouse wakes a huge lion and years later saves his life"*. Sanggar's local agent writes
+the scenes, paints them in one consistent style, sets each in motion, speaks the narration, burns in
+the captions, **checks the finished film for faults**, and waits for you to watch it before anything
+is published. No account, no cloud, no fee per video, and your prompts and pictures stay on your disk.
+
+**For the creator with a laptop, not a GPU farm.** Sanggar was built and measured on an
+**Apple M5 with 16 GB**, and it loads one big model at a time so that memory stays in check.
 
 *Sanggar* is Indonesian for a studio or workshop where art is made.
+
+| | Typical cloud video tool | Sanggar |
+| --- | --- | --- |
+| Where it runs | their servers | **your Mac** |
+| Cost per video | credits or a subscription | **none** (electricity) |
+| Your prompts and pictures | uploaded | **stay on disk** |
+| From idea to film | you write every scene | **the agent drafts them; you edit** |
+| Is the result any good? | you watch and guess | **a film check lists dead stretches, black frames, slow cuts and loudness, with a fix for each** |
+| Posting | one click | **only after you watch and approve each film** |
 
 > [!IMPORTANT]
 > **macOS on Apple silicon only, for now.** Windows does not compile and Linux has never been
 > built. Product cut-out uses Apple's Vision framework and the voice-over uses MLX, both
 > Apple-only. Porting help is welcome: see [what a port needs](docs/HARDWARE.md#what-a-port-needs).
 
-> **Status: early (0.1).** It works on an Apple M5 with 16 GB. It has not been tried on another
-> machine or on a clean macOS account, and video is draft quality.
+> **Status: early (0.1), honest numbers.** It works on one Apple M5 with 16 GB and has not been
+> tried on another machine or a clean macOS account. Video is draft quality: expect about
+> **3 minutes a scene at 480p**, so a 10-scene film is a long coffee break, not a click. Faces and
+> details still drift between scenes. What is tested and what is not is listed under [Limits](#limits).
 
 **More:** [hardware and quality tiers](docs/HARDWARE.md) · [contributing](CONTRIBUTING.md) ·
-[what is built and checked](checkpoints/README.md) · [architecture](docs/ARCHITECTURE.md)
+[what is built and checked](checkpoints/README.md) · [architecture](docs/ARCHITECTURE.md) ·
+[what we learn from other projects](docs/PLAN-givemotion.md)
 
 ## Quick start
 
@@ -26,6 +45,21 @@ target/release/sanggar serve --open
 
 Then open **Setup** in the page: it fetches the picture engine and shows what else is missing.
 Details and options are under [Install](#install).
+
+## What one sentence becomes
+
+| Step | What happens | Where |
+| --- | --- | --- |
+| 1. Idea | you type a topic, or one line a scene | local agent ([Ollama](https://ollama.com)) |
+| 2. Scenes | up to 15, each readable and editable | agent writes, you correct |
+| 3. Pictures | every scene drawn from one anchor picture, in a look you pick: anime, ink cartoon, realistic | Z-Image Turbo |
+| 4. Motion | each scene set in motion, about 2 s | Wan 2.2 TI2V 5B |
+| 5. Voice and captions | narration in your language, yellow captions of one to three words, quick cuts | local voice model, ffmpeg |
+| 6. Check | faults listed with fixes, plus a contact sheet of twelve moments | ffmpeg |
+| 7. Publish | scheduled to YouTube Shorts only after you approve each film | your channel, never automatic |
+
+Also in the box: [product ads](#product-ads) from your own photos, [explainers](#explainer) drawn from
+code in any language, and a [local HTTP API and MCP server](#http-api) so scripts and assistants can drive it.
 
 ## Proof of concept: a 27 s motorcycle vlog
 
@@ -64,6 +98,7 @@ About 40 minutes of generation for each version, plus the scenes that had to be 
 ## Contents
 
 - [Quick start](#quick-start)
+- [What one sentence becomes](#what-one-sentence-becomes)
 - [Proof of concept](#proof-of-concept-a-27-s-motorcycle-vlog)
 - [Features](#features)
 - [Requirements](#requirements)
