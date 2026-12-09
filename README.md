@@ -635,6 +635,7 @@ Tests need neither a model nor the engine.
 | Video | draft quality, in the application |
 | Voice-over for ads | in the application, Mac only |
 | Explainer from a topic (local agent) | done, drafts need reading before use |
+| Story film from one sentence, with a film check and a closing card | done and tried on three films; drawing the same person in every scene is still unreliable |
 | Setup installs what is missing | engine and cutter tested; the rest not yet |
 | Publish to YouTube Shorts, scheduled series | built and tested against stand-ins; not yet with a real channel |
 | `.app` for people without Rust | not started (the Tauri bundle exists but is not the tested path) |
