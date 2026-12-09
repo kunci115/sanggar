@@ -11,7 +11,7 @@ use sanggar_store::queue::Job;
 use sanggar_store::state::encode;
 use serde_json::{Value, json};
 
-use crate::{ads, explainers, stories};
+use crate::{ads, explainers, publish, stories};
 
 /// What the socket layer read.
 #[derive(Debug, Default)]
@@ -130,6 +130,9 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
         }
         (method, ["api", "explainers", rest @ ..]) => {
             explainers::route(studio, method, rest, query, &request.body)
+        }
+        (method, ["api", "publish", rest @ ..]) => {
+            publish::route(studio, method, rest, query, &request.body)
         }
         (method, ["api", "stories", rest @ ..]) => {
             stories::route(studio, method, rest, query, &request.body)
@@ -993,5 +996,48 @@ mod tests {
         ] {
             assert!(page.contains(wanted), "{wanted}");
         }
+    }
+
+    #[test]
+    fn publishing_keeps_secrets_in_and_refuses_what_cannot_go() {
+        let server = Server::new("publish");
+        let (status, shown) = server.call("GET", "/api/publish", "");
+        assert_eq!((status, shown["connected"].clone()), (200, json!(false)));
+        // Signing in needs the person's own client first.
+        assert_eq!(server.call("POST", "/api/publish/connect", "").0, 400);
+        let (status, shown) = server.call(
+            "PUT",
+            "/api/publish/client",
+            r#"{"client_id":"abc.apps","client_secret":"TOPSECRET"}"#,
+        );
+        assert_eq!((status, shown["client"].clone()), (200, json!(true)));
+        assert!(!shown.to_string().contains("TOPSECRET"), "never sent back");
+        // A film that does not exist cannot be queued.
+        let post = r#"{"film":"explainers/1/film.mp4","title":"T","at":5}"#;
+        assert_eq!(server.call("POST", "/api/publish/posts", post).0, 400);
+        // A series is accepted and its parts are listed.
+        let (status, shown) = server.call(
+            "POST",
+            "/api/publish/series",
+            r#"{"title":"The Pit","premise":"A surveyor finds gold.","parts":["One","Two"],"every_hours":24,"first":100}"#,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(
+            shown["series"][0]["parts"].as_array().map(Vec::len),
+            Some(2)
+        );
+        // Writing a part needs the brief only; a missing part is refused.
+        let (status, _) = server.call("POST", "/api/publish/series/1/write", r#"{"part":9}"#);
+        assert_eq!(status, 404);
+        // Attaching needs a film that exists.
+        let (status, _) = server.call(
+            "POST",
+            "/api/publish/series/1/attach",
+            r#"{"part":0,"explainer":1}"#,
+        );
+        assert_eq!(status, 400);
+        assert_eq!(server.call("DELETE", "/api/publish/series/1", "").0, 200);
+        assert_eq!(server.call("GET", "/api/publish/nothing", "").0, 404);
+        assert_eq!(server.call("GET", "/api/publish/research?q=", "").0, 400);
     }
 }

@@ -781,6 +781,7 @@ dependencies = [
  "sanggar-engine",
  "sanggar-media",
  "sanggar-models",
+ "sanggar-publish",
  "sanggar-store",
  "serde_json",
  "tiny_http",
@@ -797,9 +798,11 @@ dependencies = [
  "sanggar-engine",
  "sanggar-media",
  "sanggar-models",
+ "sanggar-publish",
  "sanggar-store",
  "serde",
  "serde_json",
+ "tiny_http",
  "ureq",
 ]
 

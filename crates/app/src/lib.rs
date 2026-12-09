@@ -7,6 +7,7 @@ pub mod export;
 pub mod layout;
 pub mod machine;
 pub mod paint;
+pub mod publisher;
 pub mod room;
 pub mod setup;
 pub mod stories;

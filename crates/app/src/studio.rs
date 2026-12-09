@@ -21,6 +21,7 @@ use crate::ads::Ads;
 use crate::explainers::Explainers;
 use crate::layout::Layout;
 use crate::machine::{Machine, unpack};
+use crate::publisher::{Account, Publisher};
 use crate::room::Room;
 use crate::setup::Setup;
 use crate::stories::Stories;
@@ -81,6 +82,7 @@ pub struct Studio {
     ads: Ads,
     stories: Stories,
     explainers: Explainers,
+    publisher: Arc<Publisher>,
     tools: SystemTools,
     setup: Setup,
     engine: Arc<OnceLock<PathBuf>>,
@@ -217,8 +219,15 @@ impl Studio {
             Arc::new(tools.clone()),
             (720, 1280),
         );
+        let account = Arc::new(Account::open(
+            &layout.root().join("publish").join("youtube.json"),
+            sanggar_publish::youtube::Youtube::default(),
+        ));
+        let publisher = Arc::new(Publisher::open(layout.root(), account.clone(), account));
+        Publisher::run(&publisher);
         Ok(Self {
             exporting: Mutex::new(()),
+            publisher,
             ads,
             stories,
             explainers,
@@ -285,6 +294,14 @@ impl Studio {
     /// O(1).
     pub fn explainers(&self) -> &Explainers {
         &self.explainers
+    }
+
+    /// The queue of films going to YouTube.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn publisher(&self) -> &Arc<Publisher> {
+        &self.publisher
     }
 
     /// The outside programs ads need, as found on this machine.
