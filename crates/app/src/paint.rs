@@ -50,6 +50,10 @@ pub fn png(svg: &str, size: (u32, u32)) -> Result<Vec<u8>, String> {
     painted(svg, size)?.encode_png().map_err(|e| e.to_string())
 }
 
+/// How far down the frame a caption's baseline sits. Low enough to read as a caption, high
+/// enough to stay off the bottom fifth, where the subject of a vertical shot usually stands.
+pub const CAPTION_LINE: f64 = 0.68;
+
 /// A transparent PNG of `words` as a short film's caption, yellow with a black edge, low on
 /// a frame of `size`.
 ///
@@ -75,7 +79,7 @@ pub fn caption(words: &str, size: (u32, u32)) -> Result<Vec<u8>, String> {
     while font > 24.0 && ruler.width(&safe, font) > w * 0.88 {
         font -= 4.0;
     }
-    let y = h * 0.8;
+    let y = h * CAPTION_LINE;
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><text x="{x}" y="{y}" text-anchor="middle" font-family="{FONTS}" font-weight="bold" font-size="{font}" fill="#EEC10C" stroke="#111111" stroke-width="{edge}" paint-order="stroke" stroke-linejoin="round">{safe}</text></svg>"##,
         x = w / 2.0,
@@ -190,5 +194,10 @@ mod tests {
         assert!(ruler.width("abababab", 40.0) > short * 3.0);
         assert!(ruler.width("ab", 80.0) > short * 1.8);
         assert!((ruler.width("ab", 40.0) - short).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn captions_stay_off_the_bottom_fifth_where_the_subject_stands() {
+        assert!((0.55..=0.75).contains(&CAPTION_LINE), "{CAPTION_LINE}");
     }
 }
