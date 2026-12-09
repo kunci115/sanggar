@@ -777,6 +777,18 @@ mod tests {
     }
 
     #[test]
+    fn films_look_like_pictures_by_default_and_toys_only_when_asked() {
+        let stage = include_str!("../../../helpers/stage/stage.py");
+        assert!(stage.contains("job.get(\"look\", \"film\") == \"film\""));
+        assert!(stage.contains("parts.GRADE[:]") && stage.contains("dof.use_dof"));
+        let parts = include_str!("../../../helpers/stage/parts.py");
+        assert!(
+            parts.contains("def graded") && parts.contains("GRADE = [1.0, 1.0]"),
+            "toy is the plain grade"
+        );
+    }
+
+    #[test]
     fn the_open_instructions_allow_any_name_and_still_list_what_exists() {
         let told = instructions_open(Path::new("/no/such"));
         assert!(told.contains("'english'") && told.contains("written label"));

@@ -9,9 +9,20 @@ _mats, _meshes = {}, {}
 def lin(c):
     return tuple(((v / 255) / 12.92 if v / 255 <= 0.04045 else (((v / 255) + 0.055) / 1.055) ** 2.4) for v in c) + (1.0,)
 
+# How colours are graded as materials are made: (saturation, brightness). The toy look keeps them as given.
+GRADE = [1.0, 1.0]
+# The sky and sun of a clear scene: (sky strength, sun strength, sun colour).
+TONE = [0.75, 3.4, (1.0, 0.93, 0.82)]
+
+def graded(colour):
+    sat, gain = GRADE
+    grey = sum(colour) / 3
+    return tuple(max(0, min(255, (grey + (c - grey) * sat) * gain)) for c in colour)
+
 def mat(colour, rough=0.8, metal=0.0, glow=0.0):
     key = (colour, rough, metal, glow)
     if key not in _mats:
+        colour = graded(colour)
         m = bpy.data.materials.new(str(key))
         m.use_nodes = True
         node = m.node_tree.nodes["Principled BSDF"]
@@ -233,8 +244,11 @@ def sky_and_sun():
     sun.rotation_euler = (math.radians(42), math.radians(-28), 0)
     link(sun)
 
-def sky_tone(strength=0.75, sun=3.4, tint=(1.0, 0.93, 0.82)):
+def sky_tone(strength=None, sun=None, tint=None):
     """How bright the sky and the sun are: the default is a clear day; storms and nights dim both."""
+    strength = TONE[0] if strength is None else strength
+    sun = TONE[1] if sun is None else sun
+    tint = TONE[2] if tint is None else tint
     bpy.context.scene.world.node_tree.nodes["Background"].inputs[1].default_value = strength
     light = bpy.data.objects["sun"].data
     light.energy, light.color = sun, tint

@@ -8,6 +8,7 @@ Only the scene on screen is drawn: the others are switched off, so a frame costs
 own scene costs, O(objects + pixels), however many the film has.
 """
 import json
+import math
 import random
 import sys
 from bisect import bisect_right
@@ -16,6 +17,7 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).parent))
+import parts
 from parts import cloud, into, link, sky_and_sun, sky_tone
 from scenes import SCENES
 from world import compose
@@ -31,7 +33,14 @@ def main() -> None:
     job = json.loads(Path(job_path).read_text())
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
+    film = job.get("look", "film") == "film"
+    if film:
+        # Quieter colours, a low warm sun and a shallow focus: it reads as a picture, not a toy.
+        parts.GRADE[:] = [0.78, 0.9]
+        parts.TONE[:] = [0.5, 4.6, (1.0, 0.8, 0.58)]
     sky_and_sun()
+    if film:
+        bpy.data.objects["sun"].rotation_euler = (math.radians(64), math.radians(-35), 0)
 
     # One set for each different scene, however often it is used.
     sets = {}
@@ -52,6 +61,9 @@ def main() -> None:
 
     camera = link(bpy.data.objects.new("camera", bpy.data.cameras.new("camera")))
     camera.data.lens = 62
+    if film:
+        camera.data.dof.use_dof = True
+        camera.data.dof.aperture_fstop = 1.8
     scene.camera = camera
     scene.render.engine = "BLENDER_EEVEE"
     scene.render.resolution_x, scene.render.resolution_y = job["size"]
@@ -80,6 +92,8 @@ def main() -> None:
             one.location.x = home + since * 0.45
         camera.location, aim = look(since, length)
         camera.rotation_euler = (aim - camera.location).to_track_quat("-Z", "Y").to_euler()
+        if film:
+            camera.data.dof.focus_distance = (aim - camera.location).length
         path = str(Path(out) / f"{n:05d}.png")
         scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
