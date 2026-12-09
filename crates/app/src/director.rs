@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::entities::{
-    DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, crowd, detect,
-    resolve, wanted, weather,
+    DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, crowd, detect, dried,
+    resolve, sank, wanted, weather,
 };
 use crate::recipes::{Recipes, is_built};
 
@@ -24,8 +24,8 @@ pub const PLACES: [&str; 7] = [
 ];
 
 /// What a thing can do. People and vehicles can also travel, which the 3D program decides.
-pub const ACTIONS: [&str; 9] = [
-    "appear", "grow", "shrink", "fall", "shake", "bounce", "rise", "spin", "still",
+pub const ACTIONS: [&str; 10] = [
+    "appear", "grow", "shrink", "fall", "shake", "bounce", "rise", "spin", "still", "sink",
 ];
 
 /// Everything that can stand in a scene, with what it can stand for.
@@ -347,7 +347,9 @@ pub fn instructions_open(skills: &Path) -> String {
          literally, never as a metaphor: no light bulb for an order, no coin for a reward. \
          Water, rain, storm and night are drawn by the studio when the line says them, so \
          write the words in the line. Use a count above 1 for a crowd. A person speaks with \
-         'still'; do not use 'shake' for a person.{rest}\n\
+         'still'; do not use 'shake' for a person. Use 'sink' for what goes under water. \
+         What happened in the scene before still holds: after a flood the ground is wet and \
+         what drowned stays gone.{rest}\n\
          Things the 3D program already has, which are used when a name fits: {}.",
         have.join(", ")
     )
@@ -433,6 +435,8 @@ pub fn read_open(
     }
     let mut draft = Draft::default();
     let mut all: Vec<Vec<Resolved>> = Vec::new();
+    // Once the water has come it stays until the story says it went down.
+    let mut flooded = false;
     for scene in scenes {
         let text = |key: &str| scene.get(key).and_then(Value::as_str).unwrap_or("");
         let line = tidy(text("line"), 120);
@@ -512,6 +516,12 @@ pub fn read_open(
             .find(|p| **p == text("place"))
             .map_or("park", |p| *p)
             .to_owned();
+        // What sinks goes under, whatever the agent chose for it.
+        if sank(&line) {
+            for prop in things.iter_mut().filter(|p| p.thing == "ship") {
+                "sink".clone_into(&mut prop.action);
+            }
+        }
         let names = resolved
             .iter()
             .map(|r| format!("{} {}", r.entity.name, r.entity.english))
@@ -522,10 +532,20 @@ pub fn read_open(
         draft.shots.push(Shot {
             place,
             things,
-            weather: weather(&format!("{line} {names}"))
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
+            weather: {
+                let mut kinds: Vec<String> = weather(&format!("{line} {names}"))
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                if dried(&line) {
+                    flooded = false;
+                } else if kinds.iter().any(|k| k == "flood") {
+                    flooded = true;
+                } else if flooded {
+                    kinds.push("flooded".to_owned());
+                }
+                kinds
+            },
         });
         all.push(resolved);
     }
@@ -684,8 +704,12 @@ mod tests {
             (crowd.thing.as_str(), crowd.count, crowd.action.as_str()),
             ("person", CROWD, "still")
         );
-        assert_eq!(draft.shots[2].weather, ["rain"]);
-        assert!(draft.shots[3].weather.is_empty());
+        assert_eq!(
+            draft.shots[2].weather,
+            ["rain", "flooded"],
+            "the flood of scene 1 still stands"
+        );
+        assert_eq!(draft.shots[3].weather, ["flooded"]);
         let places: Vec<&str> = draft.shots.iter().map(|s| s.place.as_str()).collect();
         assert_eq!(places, ["desert"; 4], "a story stays where it is");
         assert!(draft.shots.iter().all(Shot::drawable));
@@ -694,7 +718,7 @@ mod tests {
     #[test]
     fn every_weather_the_words_name_is_one_the_3d_program_draws() {
         let world = include_str!("../../../helpers/stage/world.py");
-        for kind in ["flood", "rain", "storm", "night"] {
+        for kind in ["flood", "flooded", "rain", "storm", "night"] {
             assert!(
                 world.contains(&format!("\"{kind}\" in kinds")),
                 "{kind} is drawn"
@@ -703,6 +727,53 @@ mod tests {
         let said = weather("banjir hujan badai malam");
         assert_eq!(said, ["flood", "rain", "storm", "night"]);
         assert!(world.contains("def crowd_spots") && world.contains("\"count\""));
+    }
+
+    #[test]
+    fn a_flood_stays_until_it_dries_and_what_drowns_goes_under() {
+        let scene = |line: &str, thing: &str| {
+            json!({ "line": line, "sign": "s", "place": "desert", "entities": [
+                { "name": thing, "english": thing, "kind": "object", "about": "", "count": 1,
+                  "role": "lead", "action": "appear" }] })
+        };
+        let answer = json!({ "scenes": [
+            scene("Hujan turun deras.", "ship"),
+            scene("Air bah datang.", "ship"),
+            scene("Kapal orang sombong itu tenggelam.", "ship"),
+            scene("Hanya bahtera Nuh yang terapung.", "ship"),
+            scene("Air mulai surut.", "ship"),
+            scene("Daratan tampak lagi.", "tree"),
+        ] });
+        let draft = read_open(&answer.to_string(), &Policy::standard(), &|_| None).unwrap();
+        let weather = |n: usize| draft.shots[n].weather.clone();
+        assert_eq!(weather(0), ["rain"]);
+        assert_eq!(weather(1), ["flood"]);
+        assert_eq!(weather(2), ["flooded"], "the water is already there");
+        assert_eq!(weather(3), ["flooded"]);
+        assert!(weather(4).is_empty(), "it went down");
+        assert!(weather(5).is_empty());
+        assert_eq!(draft.shots[2].things[0].action, "sink");
+        assert_eq!(draft.shots[3].things[0].action, "appear");
+        assert!(draft.shots.iter().all(Shot::drawable));
+    }
+
+    #[test]
+    fn two_scenes_that_differ_only_in_weather_are_built_apart() {
+        let stage = include_str!("../../../helpers/stage/stage.py");
+        let key = stage
+            .split("def key_of")
+            .nth(1)
+            .and_then(|r| r.split("def main").next())
+            .unwrap();
+        for part in ["kind", "place", "things", "custom", "weather"] {
+            assert!(
+                key.contains(&format!("cut.get(\"{part}\")"))
+                    || key.contains(&format!("cut[\"{part}\"]")),
+                "{part}"
+            );
+        }
+        let world = include_str!("../../../helpers/stage/world.py");
+        assert!(world.contains("\"sink\"") && ACTIONS.contains(&"sink"));
     }
 
     #[test]

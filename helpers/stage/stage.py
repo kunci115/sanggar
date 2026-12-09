@@ -23,7 +23,7 @@ from world import compose
 
 def key_of(cut):
     """What makes two scenes the same set."""
-    return json.dumps([cut["kind"], cut.get("place"), cut.get("things"), cut.get("custom")], sort_keys=True)
+    return json.dumps([cut["kind"], cut.get("place"), cut.get("things"), cut.get("custom"), cut.get("weather")], sort_keys=True)
 
 
 def main() -> None:

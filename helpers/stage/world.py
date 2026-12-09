@@ -540,7 +540,7 @@ def studio():
 
 PLACES = {"park": park, "city": city, "room": room, "office": office, "night": night, "desert": desert, "studio": studio}
 VEHICLES = {"car", "motorbike", "truck", "bus", "plane", "ship"}
-ACTIONS = ["still", "walk_in", "walk_out", "appear", "grow", "shrink", "fall", "rise", "shake", "spin", "bounce"]
+ACTIONS = ["still", "walk_in", "walk_out", "appear", "grow", "shrink", "fall", "rise", "shake", "spin", "bounce", "sink"]
 
 # Where the first, second, ... thing stands (x, y, height, size), by how many there are. The
 # third kind of spot hovers above, where nothing can hide it.
@@ -574,6 +574,8 @@ def acting(action, k, t):
         turn = math.tau * ease(k)  # a whole turn, so it ends facing the viewer
     elif action == "bounce":
         off.z = 0.7 * abs(math.sin(t * 5))
+    elif action == "sink":
+        off.z, lean = -2.6 * ease(k), 0.28 * ease(k)  # goes down tilting, below the water
     return off, size, turn, lean
 
 
@@ -582,7 +584,8 @@ def make_weather(kinds):
     things float at. `flood` is water rising; `rain` falls; `storm` and `night` dim the sky."""
     streaks = []
     water = None
-    if "flood" in kinds:
+    flooded = "flooded" in kinds  # the water came in an earlier scene and is already high
+    if "flood" in kinds or flooded:
         water = box((90, 70, 2.0), (0, 8, -1.0), (52, 112, 170), bevel=0, rough=0.1, glow=0.08)
     if "rain" in kinds or "storm" in kinds:
         rng = random.Random(7)
@@ -590,7 +593,9 @@ def make_weather(kinds):
                    for _ in range(90)]
 
     def level(t, d):
-        return 0.04 + 1.5 * ease(t / d) if water else 0.0
+        if not water:
+            return 0.0
+        return 1.54 if flooded else 0.04 + 1.5 * ease(t / d)
 
     def move(t, d):
         if "night" in kinds:
@@ -600,7 +605,7 @@ def make_weather(kinds):
         elif "rain" in kinds:
             parts.sky_tone(0.45, 1.8, (0.9, 0.93, 1.0))
         if water:
-            water.location.z = -1.0 + level(t, d)
+            water.location.z = -1.0 + level(t, d) + (0.03 * math.sin(t * 2.2) if flooded else 0.0)
         for streak, phase in streaks:
             streak.location.z = 8.5 - (t * 9.0 + phase) % 8.5
             streak.rotation_euler.y = 0.12

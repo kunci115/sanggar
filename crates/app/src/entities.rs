@@ -333,10 +333,7 @@ pub fn detect(text: &str) -> Vec<&'static str> {
 /// O(w k) for w words in the text and k keywords.
 pub fn weather(text: &str) -> Vec<&'static str> {
     const KINDS: [(&str, &str); 4] = [
-        (
-            "flood",
-            "banjir air bah tenggelam menenggelamkan flood deluge drown drowned",
-        ),
+        ("flood", "banjir bah flood deluge"),
         ("rain", "hujan rain gerimis downpour"),
         ("storm", "badai petir mendung storm thunder gelap tempest"),
         ("night", "malam night bintang stars"),
@@ -351,6 +348,45 @@ pub fn weather(text: &str) -> Vec<&'static str> {
         })
         .map(|(kind, _)| *kind)
         .collect()
+}
+
+/// Whether a text says that water went down or dried, which ends a flood.
+///
+/// # Complexity
+/// O(w) for w words in the text.
+pub fn dried(text: &str) -> bool {
+    tokens(text).iter().any(|w| {
+        [
+            "surut",
+            "reda",
+            "kering",
+            "mengering",
+            "receded",
+            "dry",
+            "dried",
+        ]
+        .contains(&w.as_str())
+    })
+}
+
+/// Whether a text says that something went under water.
+///
+/// # Complexity
+/// O(w) for w words in the text.
+pub fn sank(text: &str) -> bool {
+    tokens(text).iter().any(|w| {
+        [
+            "tenggelam",
+            "tenggelamlah",
+            "karam",
+            "sank",
+            "sink",
+            "sinks",
+            "sinking",
+            "drowned",
+        ]
+        .contains(&w.as_str())
+    })
 }
 
 /// Whether a text speaks of many people rather than one.
@@ -624,10 +660,20 @@ mod tests {
     #[test]
     fn a_text_speaks_of_water_weather_and_crowds() {
         assert_eq!(weather("Air bah menenggelamkan semuanya."), ["flood"]);
+        assert!(
+            weather("Kapal itu tenggelam.").is_empty(),
+            "sinking is not a new flood"
+        );
         assert_eq!(weather("Hujan deras dan langit gelap."), ["rain", "storm"]);
         assert_eq!(weather("Malam tiba, hujan reda"), ["rain", "night"]);
         assert!(weather("Ia bekerja dengan setia.").is_empty());
         assert!(crowd("Nuh berdakwah kepada kaum itu") && !crowd("Nuh berdakwah"));
+    }
+
+    #[test]
+    fn a_text_can_say_water_went_down_or_something_went_under() {
+        assert!(dried("Air mulai surut.") && !dried("Air naik."));
+        assert!(sank("Kapal orang sombong itu tenggelam.") && !sank("Kapal berlayar."));
     }
 
     #[test]
