@@ -87,6 +87,25 @@ animated, narrated in English with yellow captions, and ended with a closing car
 - Rough edges you can see: the lion's face changes a little from scene to scene, and the hunter is never
   shown, only his net.
 
+## Example: the same, in Indonesian, fully automatic
+
+One sentence in Indonesian, typed into the **API** by a script that did nothing else (no edits, no
+redraws): the agent wrote 9 scenes, every picture, clip, voice line, caption and the closing card
+came from the studio. The text under each picture is English because the painter understands it;
+the narration is Indonesian.
+
+> Seekor kancil cerdik menipu buaya-buaya untuk menyeberangi sungai dengan berjalan di punggung mereka.
+
+| First 9 seconds, silent | |
+| --- | --- |
+| ![A mouse-deer and crocodiles in an ink cartoon look](docs/media/kancil-buaya.gif) | [Watch the whole 20 s film with sound](docs/media/kancil-buaya.mp4) |
+
+**Honest notes.** It took three tries: the first two had giant girls' faces in most scenes, until we
+found the cause (the look and the agent's own wording asked for faces and human features) and removed it.
+The kancil is drawn as a rodent-like animal: the painter does not know the word, only what the agent
+describes. Characters change a little from scene to scene. The film check finds no fault (-15.5 LUFS),
+which is not a verdict on the story.
+
 ## Example: one ride, drawn two ways
 
 **The input** was 15 lines of text, one per scene, written by hand. The first four:
@@ -137,6 +156,7 @@ The GIFs are silent highlights; the MP4 links have the voice. Both were made on 
 - [Quick start](#quick-start)
 - [What one sentence becomes](#what-one-sentence-becomes)
 - [Example: one sentence, one film](#example-one-sentence-one-film)
+- [Example: the same, in Indonesian, fully automatic](#example-the-same-in-indonesian-fully-automatic)
 - [Example: one ride, drawn two ways](#example-one-ride-drawn-two-ways)
 - [Features](#features)
 - [Requirements](#requirements)
