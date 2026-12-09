@@ -650,7 +650,19 @@ def person_at(x, y, size, action, begin, rise=None):
     return move
 
 
-MESH_LONGEST = 1.3  # metres: the longest side of a mesh made from a picture, before the scene scales it
+MESH_LONGEST = 1.3  # metres: the longest side of a mesh whose real size nobody told
+MESH_LEAST, MESH_MOST = 0.5, 3.0  # what the camera of a scene can frame, in metres
+
+
+def drawn_length(size_cm):
+    """The longest side, in scene metres, of a thing that is `size_cm` long in real life. The
+    scene is a stage for people 1.8 m tall, so what is real-size small or modest stays true to
+    scale and what is huge (an ark, a mountain) is squeezed until the camera can see it whole."""
+    if not size_cm:
+        return MESH_LONGEST
+    real = size_cm / 100.0
+    squeezed = real if real <= 1.5 else 1.5 + 0.9 * math.log(real / 1.5)
+    return max(MESH_LEAST, min(MESH_MOST, squeezed))
 
 
 def meshed(file, size_cm=0):
@@ -675,7 +687,7 @@ def meshed(file, size_cm=0):
         ys = [v.co.y for v in mesh.vertices]
         zs = [v.co.z for v in mesh.vertices]
         longest = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)) or 1.0
-        k = (size_cm / 100 if size_cm else MESH_LONGEST) / longest
+        k = drawn_length(size_cm) / longest
         mesh.transform(Matrix.Translation(Vector((-(max(xs) + min(xs)) / 2, -(max(ys) + min(ys)) / 2, -min(zs)))))
         mesh.transform(Matrix.Scale(k, 4))
         for poly in mesh.polygons:

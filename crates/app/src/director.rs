@@ -875,6 +875,14 @@ mod tests {
     }
 
     #[test]
+    fn huge_things_are_squeezed_so_the_camera_frames_them() {
+        let world = include_str!("../../../helpers/stage/world.py");
+        assert!(world.contains("def drawn_length(size_cm)"));
+        assert!(world.contains("MESH_LEAST, MESH_MOST = 0.5, 3.0"));
+        assert!(world.contains("k = drawn_length(size_cm) / longest"));
+    }
+
+    #[test]
     fn the_open_instructions_allow_any_name_and_still_list_what_exists() {
         let told = instructions_open(Path::new("/no/such"));
         assert!(told.contains("'english'") && told.contains("written label"));
