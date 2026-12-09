@@ -31,6 +31,7 @@ h2{font-size:28px;line-height:1.2;letter-spacing:-.02em;margin:0 0 8px}
 .btn.primary,#form button.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
 .btn:disabled{opacity:.4;cursor:default}
 .btn.primary:disabled{opacity:1;background:var(--line);border-color:var(--line);color:var(--dim)}
+.agent{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:16px 0;display:grid;gap:8px}
 .found{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .row{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
 .top{align-items:flex-start}
@@ -525,6 +526,11 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
         <button type="button" class="chip" data-hd="">480p · faster</button>
         <button type="button" class="chip" data-hd="1">720p · 2–3× slower</button>
       </div></div>
+    </div>
+    <div class="agent">
+      <p class="field"><label for="storyTopic">Or tell the agent the story <small>optional</small></label>
+        <textarea id="storyTopic" maxlength="500" dir="auto" placeholder="How two bicycle makers built the first airplane"></textarea></p>
+      <div class="row"><button type="button" class="btn" id="storyWrite">Let the agent write the scenes</button><span class="meta" id="storyWriting"></span></div>
     </div>
     <p class="field"><label for="scenesText">Scenes, one per line <small id="sceneCount"></small></label>
       <textarea id="scenesText" placeholder="A wide city avenue at golden hour&#10;A footbridge crossing over the road ahead&#10;Night, a street with bright shop signs"></textarea></p>
@@ -2469,6 +2475,35 @@ $("example").onclick = () => {
   });
   story.form();
   footer();
+};
+$("storyWrite").onclick = async () => {
+  if (story.data.scenes.length) {
+    tell(new Error("Clear the scenes first, so your own words are not replaced."));
+    return;
+  }
+  const topic = $("storyTopic").value.trim();
+  if (topic.length < 3) {
+    tell(new Error("Say what the story is about first."));
+    return;
+  }
+  $("storyWrite").disabled = true;
+  $("storyWriting").textContent = "The agent is writing. About half a minute.";
+  try {
+    const draft = await api("POST", "/api/stories/direct", { topic });
+    Object.assign(story.data, {
+      name: story.data.name || topic.slice(0, 40),
+      always: draft.always,
+      scenes: draft.scenes.map(({ text, moves, say }) => ({ text, moves, say, change: 0 })),
+    });
+    story.form();
+    footer();
+    $("storyWriting").textContent = "Read it through and change anything. The agent can be wrong.";
+  } catch (error) {
+    $("storyWriting").textContent = "";
+    tell(error);
+  } finally {
+    $("storyWrite").disabled = false;
+  }
 };
 $("tone").onchange = () => { story.data.tone = $("tone").value; story.keep().catch(tell); };
 $("storySpeaker").onchange = () => { story.data.speaker = $("storySpeaker").value; story.keep().catch(tell); };

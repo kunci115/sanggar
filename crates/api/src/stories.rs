@@ -27,6 +27,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
     let outcome = match (method, rest) {
         ("GET", []) => list(studio),
         ("POST", []) => create(studio, body),
+        ("POST", ["direct"]) => direct(studio, body),
         (_, [id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, id, rest, query, body),
             Err(_) => Err(Error::Missing),
@@ -34,6 +35,20 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         _ => return refusal(404, "no such route"),
     };
     outcome.unwrap_or_else(|error| told(error, "another film is being made"))
+}
+
+/// Has the agent draft the scenes of a film about the topic asked.
+///
+/// # Complexity
+/// O(n) in the sizes involved; the model dominates.
+fn direct(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
+    let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let topic = asked
+        .get("topic")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Invalid("`topic` must be a string".to_owned()))?;
+    let draft = studio.stories().direct(topic)?;
+    Ok(reply(200, &json!(draft)))
 }
 
 /// Answers a request about one film.
@@ -637,6 +652,12 @@ mod tests {
         assert_eq!(bench.call("GET", "9", &json!(null)).0, 404);
         assert_eq!(bench.call("GET", "x", &json!(null)).0, 404);
         assert_eq!(bench.call("POST", "", &json!({})).0, 400);
+        assert_eq!(bench.call("POST", "direct", &json!({})).0, 400, "no topic");
+        assert_eq!(
+            bench.call("POST", "direct", &json!({"topic": "x"})).0,
+            400,
+            "too short"
+        );
         bench.started();
         assert_eq!(
             bench

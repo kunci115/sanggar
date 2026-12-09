@@ -82,6 +82,98 @@ pub struct Story {
     pub music: bool,
 }
 
+/// What the agent drafts for a film: who is in every scene, and the scenes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    /// What is in every scene: the recurring characters, described the same way each time.
+    pub always: String,
+    /// The scenes in order, with only their words filled in.
+    pub scenes: Vec<Scene>,
+}
+
+/// How to write a short film told in painted scenes.
+///
+/// # Complexity
+/// O(1).
+pub fn instructions() -> String {
+    "You write a short vertical animated film that tells a true or invented story, one \
+     painted picture per scene, about two seconds each. Answer with JSON only: 'always' is one \
+     sentence describing the recurring characters (age, hair, clothes, one trait) so every \
+     picture draws them the same way; 'scenes' is 6 to 15 items. Each scene has 'text', what \
+     is SEEN in one still picture: one clear subject, a dramatic angle or a close-up of a \
+     face with an extreme expression, the place and what is happening, never a list of \
+     events; 'moves', how the camera or the subject moves (the camera always moves: push in, \
+     track sideways, crane up, whip pan); and 'say', what the narrator says as the scene \
+     starts: one short sentence of at most 12 words, in exactly the language the request is \
+     written in and never another. The first scene is the most dramatic moment of the story \
+     and the last one is the twist or the lesson. Name places and things plainly so they can \
+     be drawn."
+        .to_owned()
+}
+
+/// The shape the agent's answer must have.
+///
+/// # Complexity
+/// O(1).
+pub fn schema() -> serde_json::Value {
+    let text = |most: u32| serde_json::json!({ "type": "string", "maxLength": most });
+    serde_json::json!({
+        "type": "object",
+        "required": ["always", "scenes"],
+        "properties": {
+            "always": text(250),
+            "scenes": {
+                "type": "array", "minItems": 3, "maxItems": MOST_SCENES,
+                "items": {
+                    "type": "object",
+                    "required": ["text", "moves", "say"],
+                    "properties": { "text": text(250), "moves": text(120), "say": text(110) }
+                }
+            }
+        }
+    })
+}
+
+/// The draft in the agent's answer, every text cut to what a film allows.
+///
+/// # Complexity
+/// O(n) in the length of the answer.
+pub fn read_draft(answer: &str) -> Result<Draft, String> {
+    let found: serde_json::Value =
+        serde_json::from_str(answer).map_err(|_| "the agent did not answer with JSON")?;
+    let tidy = |value: Option<&serde_json::Value>, most: usize| -> String {
+        let words = value.and_then(serde_json::Value::as_str).unwrap_or("");
+        words
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(most)
+            .collect()
+    };
+    let scenes: Vec<Scene> = found
+        .get("scenes")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|one| Scene {
+            text: tidy(one.get("text"), 250),
+            moves: tidy(one.get("moves"), 120),
+            say: tidy(one.get("say"), MOST_SPOKEN),
+            ..Scene::default()
+        })
+        .filter(|scene| !scene.text.is_empty())
+        .take(MOST_SCENES)
+        .collect();
+    if scenes.len() < 2 {
+        return Err("the agent wrote too little; try describing the story again".to_owned());
+    }
+    Ok(Draft {
+        always: tidy(found.get("always"), 250),
+        scenes,
+    })
+}
+
 /// The films under one folder.
 pub struct Stories {
     root: PathBuf,
@@ -205,6 +297,24 @@ impl Stories {
         change(&mut story);
         self.write(id, &story)?;
         Ok(story)
+    }
+
+    /// Has the agent draft the scenes of a film about `topic`. Nothing is saved: the person
+    /// reads and changes it first.
+    ///
+    /// # Complexity
+    /// O(n) in the answer; the model dominates.
+    pub fn direct(&self, topic: &str) -> Result<Draft, Error> {
+        if !(3..=500).contains(&topic.trim().chars().count()) {
+            return Err(Error::Invalid(
+                "say what the story is about, in 3 to 500 characters".to_owned(),
+            ));
+        }
+        let answer = self
+            .tools
+            .write(&instructions(), topic.trim(), &schema())
+            .map_err(Error::Tool)?;
+        read_draft(&answer).map_err(Error::Tool)
     }
 
     /// Starts joining `clips` into the film on another thread.
@@ -674,5 +784,27 @@ mod tests {
         assert!(line.contains("-map 3:a"), "{line}");
         let one = join_args(&clips[..1], Path::new("s.wav"), Path::new("o")).join(" ");
         assert!(!one.contains("xfade"), "{one}");
+    }
+
+    #[test]
+    fn the_agents_story_is_cut_to_what_a_film_allows() {
+        let long = "word ".repeat(100);
+        let answer = serde_json::json!({
+            "always": "Two brothers",
+            "scenes": [
+                { "text": "  a  workshop ", "moves": "push in", "say": long },
+                { "text": "", "moves": "x", "say": "skipped for having no picture" },
+                { "text": "a dune", "moves": "track", "say": "It flew." }
+            ]
+        })
+        .to_string();
+        let draft = read_draft(&answer).unwrap();
+        assert_eq!(draft.always, "Two brothers");
+        assert_eq!(draft.scenes.len(), 2);
+        assert_eq!(draft.scenes[0].text, "a workshop");
+        assert!(draft.scenes[0].say.chars().count() <= MOST_SPOKEN);
+        assert!(read_draft("{\"scenes\": []}").is_err());
+        assert!(read_draft("not json").is_err());
+        assert!(instructions().contains("exactly the language the request is written in"));
     }
 }

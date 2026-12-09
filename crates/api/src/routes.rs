@@ -991,6 +991,8 @@ mod tests {
     fn the_page_guides_a_story_video_from_scenes_to_download() {
         has(&[
             "data-open=\"story\"",
+            "id=\"storyWrite\"",
+            "/api/stories/direct",
             "data-screen=\"story1\"",
             "data-screen=\"story4\"",
             "/api/stories",
