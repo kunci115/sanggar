@@ -62,6 +62,9 @@ pub struct Story {
     /// Keep people and vehicles out of scenes that mention none.
     #[serde(default)]
     pub alone: bool,
+    /// Lay a short whoosh over the sound at each cut.
+    #[serde(default)]
+    pub whoosh: bool,
     /// Words set as an animated card after the last scene; empty for none.
     #[serde(default)]
     pub card: String,
@@ -483,6 +486,7 @@ fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> R
     let made = tools
         .join(clips, &sound, &part)
         .and_then(|()| burn_captions(tools, story, &part))
+        .and_then(|()| add_whoosh(tools, story, &part))
         .and_then(|()| add_card(tools, story, &part))
         .and_then(|()| std::fs::rename(&part, &video).map_err(|e| e.to_string()));
     if made.is_err() {
@@ -520,6 +524,36 @@ fn burn_captions(tools: &dyn Tools, story: &Story, film: &Path) -> Result<(), St
         std::fs::rename(&captioned, film).map_err(|e| e.to_string())?;
     }
     let _ = std::fs::remove_file(&captioned);
+    Ok(())
+}
+
+/// The seconds at which one scene gives way to the next.
+///
+/// # Complexity
+/// O(s) scenes.
+pub fn cut_times(scenes: usize) -> Vec<f64> {
+    (1..scenes)
+        .map(|n| n as f64 * (CLIP_SECONDS - FADE))
+        .collect()
+}
+
+/// Lays a whoosh over each cut when the story asks for it. A film that cannot be given them stays
+/// as it is.
+///
+/// # Complexity
+/// O(f p) for f frames of p pixels.
+fn add_whoosh(tools: &dyn Tools, story: &Story, film: &Path) -> Result<(), String> {
+    if !story.whoosh || story.scenes.len() < 2 {
+        return Ok(());
+    }
+    let sounded = film.with_extension("whooshed");
+    if tools
+        .whoosh(film, &cut_times(story.scenes.len()), &sounded)
+        .is_ok()
+    {
+        std::fs::rename(&sounded, film).map_err(|e| e.to_string())?;
+    }
+    let _ = std::fs::remove_file(&sounded);
     Ok(())
 }
 
@@ -643,6 +677,7 @@ mod tests {
         joined: Mutex<Vec<(usize, u64)>>,
         spoken: Mutex<Vec<String>>,
         carded: Mutex<Vec<String>>,
+        whooshed: Mutex<Vec<Vec<f64>>>,
     }
 
     impl Tools for Fake {
@@ -667,6 +702,12 @@ mod tests {
         fn narrate(&self, words: &str, _: &str, _: &Path, out: &Path) -> Result<(), String> {
             self.spoken.lock().unwrap().push(words.to_owned());
             std::fs::write(out, b"voice").map_err(|e| e.to_string())
+        }
+        fn whoosh(&self, film: &Path, cuts: &[f64], out: &Path) -> Result<(), String> {
+            self.whooshed.lock().unwrap().push(cuts.to_vec());
+            std::fs::copy(film, out)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         }
         fn end_card(&self, film: &Path, words: &str, out: &Path) -> Result<(), String> {
             self.carded.lock().unwrap().push(words.to_owned());
@@ -976,5 +1017,27 @@ mod tests {
         let told = instructions();
         assert!(!told.contains("close-up of a face"), "{told}");
         assert!(told.contains("never write the word face"), "{told}");
+    }
+
+    #[test]
+    fn a_whoosh_goes_on_every_cut_when_asked_and_nowhere_when_not() {
+        let (stories, tools) = stories("whoosh");
+        let id = drawn(&stories);
+        for on in [false, true] {
+            stories.record(id, |story| story.whoosh = on).unwrap();
+            stories
+                .render(id, vec!["a.webm".into(), "b.webm".into()])
+                .unwrap();
+            let start = Instant::now();
+            while stories.rendering(id) != Some(Render::Done) {
+                assert!(start.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        // Two scenes have one cut, a scene's length less the fade after the first.
+        assert_eq!(
+            *tools.whooshed.lock().unwrap(),
+            vec![vec![CLIP_SECONDS - FADE]]
+        );
     }
 }

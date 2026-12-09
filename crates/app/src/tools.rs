@@ -92,6 +92,13 @@ pub trait Tools: Send + Sync {
     ) -> Result<(), String> {
         Err("no captions here".to_owned())
     }
+    /// Lays a short whoosh over the film's sound at each of the seconds in `cuts`, writing `out`.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels, and c cuts.
+    fn whoosh(&self, _film: &Path, _cuts: &[f64], _out: &Path) -> Result<(), String> {
+        Err("no sound effects here".to_owned())
+    }
     /// Sets `words` as an animated end card after `film`, writing `out`. Fails when Chrome or Node
     /// is missing.
     ///
@@ -324,6 +331,45 @@ pub fn frame_size(report: &str) -> Option<(u32, u32)> {
         let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
         (w >= 16 && h >= 16).then_some((w, h))
     })
+}
+
+/// How early a whoosh starts before its cut, so the sweep lands on the cut.
+pub const WHOOSH_LEAD: f64 = 0.12;
+
+/// The arguments that make `ffmpeg` lay a filtered-noise whoosh over the film's sound at each cut.
+/// The picture is copied, not drawn again.
+///
+/// # Complexity
+/// O(c) for c cuts.
+pub fn whoosh_args(film: &Path, cuts: &[f64], out: &Path) -> Vec<String> {
+    let count = cuts.len();
+    let names: String = (0..count).map(|i| format!("[n{i}]")).collect();
+    let mut graph = format!("[1:a]asplit={count}{names};");
+    let mut mixed = String::from("[0:a]");
+    for (i, cut) in cuts.iter().enumerate() {
+        let at = ((cut - WHOOSH_LEAD).max(0.0) * 1000.0).round() as u64;
+        graph.push_str(&format!(
+            "[n{i}]afade=t=in:d=0.1,afade=t=out:st=0.14:d=0.26,highpass=f=500,lowpass=f=7000,\
+             volume=1.5,adelay={at}:all=1[w{i}];"
+        ));
+        mixed.push_str(&format!("[w{i}]"));
+    }
+    graph.push_str(&format!(
+        "{mixed}amix=inputs={}:duration=first:normalize=0,alimiter=limit=0.95[out]",
+        count + 1
+    ));
+    let mut args: Vec<String> = ["-v", "error", "-y", "-i"].map(str::to_owned).to_vec();
+    args.push(film.display().to_string());
+    args.extend(["-f", "lavfi", "-i", "anoisesrc=d=0.4:c=pink:r=44100:a=0.7"].map(str::to_owned));
+    args.extend(["-filter_complex".to_owned(), graph]);
+    args.extend(
+        [
+            "-map", "0:v", "-map", "[out]", "-c:v", "copy", "-c:a", "aac", "-f", "mp4",
+        ]
+        .map(str::to_owned),
+    );
+    args.push(out.display().to_string());
+    args
 }
 
 /// How long an end card shows, in seconds.
@@ -565,6 +611,25 @@ impl Tools for SystemTools {
     fn join(&self, clips: &[PathBuf], sound: &Path, out: &Path) -> Result<(), String> {
         let output = Command::new(self.video_tool()?)
             .args(join_args(clips, sound, out))
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(complaint("ffmpeg", &output))
+        }
+    }
+
+    /// Mixes a whoosh into the film's sound at each cut.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn whoosh(&self, film: &Path, cuts: &[f64], out: &Path) -> Result<(), String> {
+        if cuts.is_empty() {
+            return Err("no cuts to sound".to_owned());
+        }
+        let output = Command::new(self.video_tool()?)
+            .args(whoosh_args(film, cuts, out))
             .output()
             .map_err(|e| e.to_string())?;
         if output.status.success() {
@@ -1077,5 +1142,20 @@ mod tests {
     fn the_card_page_sizes_its_letters_by_its_longest_word_so_none_runs_off_the_frame() {
         let page = include_str!("../../../helpers/html/card.html");
         assert!(page.contains("byWidth") && page.contains("longest"));
+    }
+
+    #[test]
+    fn a_whoosh_is_laid_a_little_before_each_cut_and_the_picture_is_copied() {
+        let line = whoosh_args(Path::new("f.mp4"), &[1.96, 3.92], Path::new("o.mp4")).join(" ");
+        assert!(line.contains("asplit=2"), "{line}");
+        assert!(line.contains("adelay=1840:all=1"), "{line}");
+        assert!(line.contains("adelay=3800:all=1"), "{line}");
+        assert!(line.contains("amix=inputs=3"), "{line}");
+        assert!(line.contains("-c:v copy"), "{line}");
+        // Measured on a real film: 0.45 changed the sound by under 1 dB, 1.5 by 3 to 6 dB.
+        assert!(
+            line.contains("volume=1.5") && line.contains("alimiter"),
+            "{line}"
+        );
     }
 }
