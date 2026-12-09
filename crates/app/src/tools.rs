@@ -53,6 +53,14 @@ pub trait Tools: Send + Sync {
     /// # Complexity
     /// O(f p) for f frames of p pixels.
     fn resize(&self, source: &Path, short: u32, smooth: bool, out: &Path) -> Result<(), String>;
+    /// Whether things can be made into 3D meshes here: the shape program and its model are
+    /// installed.
+    ///
+    /// # Complexity
+    /// O(f) in the files of the model.
+    fn can_shape(&self) -> bool {
+        false
+    }
     /// Makes a 3D mesh (a PLY file at `out`) of the one thing standing alone on a plain
     /// background in `picture`. Fails when the shape program is not installed.
     ///
@@ -501,6 +509,14 @@ impl Tools for SystemTools {
         } else {
             Err(format!("the 3D program failed: {said}"))
         }
+    }
+
+    /// Whether the shape program and its model are installed.
+    ///
+    /// # Complexity
+    /// O(f) in the files of the model.
+    fn can_shape(&self) -> bool {
+        self.shape_installed()
     }
 
     /// Runs the shape program, holding the room while it does.

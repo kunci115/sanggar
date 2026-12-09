@@ -428,6 +428,13 @@ pub fn resolve(
     if policy.holds(&entity.name) || policy.holds(&entity.english) {
         return (label(), Why::Sacred);
     }
+    // A real thing that was shaped from a picture, or built, stands before the catalog's
+    // stand-in for it; the catalog stays the fallback when nothing was made.
+    if concrete(entity)
+        && let Some(name) = built(entity)
+    {
+        return (Resolution::Custom(name), Why::Made);
+    }
     match matching(entity) {
         Some(asset) if THINGS.iter().any(|(name, _)| *name == asset) => {
             (Resolution::Asset(asset), Why::Matched)
@@ -437,6 +444,41 @@ pub fn resolve(
             None => (label(), Why::Unknown),
         },
     }
+}
+
+/// Whether the entity is a real thing that can be shaped from a picture: not a symbol, a
+/// feature of the scene or a person, who stay the studio's own figures.
+///
+/// # Complexity
+/// O(a t) as for [`matching`].
+pub fn concrete(entity: &Entity) -> bool {
+    matches!(
+        entity.kind.as_str(),
+        "object" | "creature" | "plant" | "building"
+    ) && matching(entity) != Some("person")
+}
+
+/// The real things the catalog stood in for, merged by name: what could be shaped from a
+/// picture instead.
+///
+/// # Complexity
+/// O(r log r) for r resolved entities over all scenes.
+pub fn stood_in(scenes: &[Vec<Resolved>]) -> Vec<Wanted> {
+    let chosen: Vec<Vec<Resolved>> = scenes
+        .iter()
+        .map(|scene| {
+            scene
+                .iter()
+                .filter(|r| r.why == Why::Matched && concrete(&r.entity))
+                .cloned()
+                .map(|mut r| {
+                    r.why = Why::Unknown;
+                    r
+                })
+                .collect()
+        })
+        .collect();
+    wanted(&chosen)
 }
 
 /// `entities` made fit for one scene: bad names dropped, counts bounded, the most important
@@ -561,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thing_built_earlier_stands_for_what_the_catalog_lacks_but_never_beats_it() {
+    fn a_thing_made_earlier_beats_the_catalog_for_real_things_but_not_for_people_or_symbols() {
         let policy = Policy::standard();
         let built = |e: &Entity| (e.name == "palu").then(|| "c_hammer".to_owned());
         let (resolution, why) = resolve(&entity("palu", "hammer", Role::Lead), &policy, &built);
@@ -572,12 +614,45 @@ mod tests {
         let ship = |_: &Entity| Some("c_ship_model".to_owned());
         assert_eq!(
             resolve(&entity("kapal", "ship", Role::Lead), &policy, &ship).1,
-            Why::Matched
+            Why::Made,
+            "a real thing that was made stands before the catalog's stand-in"
+        );
+        let mut symbol = entity("kapal", "ship", Role::Lead);
+        symbol.kind = "symbol".into();
+        assert_eq!(resolve(&symbol, &policy, &ship).1, Why::Matched);
+        let man = entity("orang", "man", Role::Lead);
+        assert_eq!(
+            resolve(&man, &policy, &ship).1,
+            Why::Matched,
+            "people stay figures"
         );
         assert_eq!(
             resolve(&entity("Nabi", "", Role::Lead), &policy, &ship).1,
             Why::Sacred
         );
+    }
+
+    #[test]
+    fn real_things_the_catalog_stood_in_for_are_listed_for_shaping() {
+        let policy = Policy::standard();
+        let one = |name: &str, english: &str, kind: &str| {
+            let mut e = entity(name, english, Role::Lead);
+            e.kind = kind.into();
+            let (resolution, why) = resolve(&e, &policy, &|_| None);
+            Resolved {
+                entity: e,
+                resolution,
+                why,
+            }
+        };
+        let scenes = vec![vec![
+            one("kapal", "ship", "object"),
+            one("orang", "man", "creature"),
+            one("hati", "heart", "symbol"),
+        ]];
+        let names: Vec<_> = stood_in(&scenes).into_iter().map(|w| w.name).collect();
+        assert_eq!(names, ["kapal"], "no person, no symbol");
+        assert!(wanted(&scenes).is_empty(), "they were matched, not missing");
     }
 
     #[test]

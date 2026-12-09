@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::entities::{
     DRAWN_NOW, Entity, Policy, Resolution, Resolved, Role, Wanted, budgeted, crowd, detect, dried,
-    resolve, sank, wanted, weather,
+    resolve, sank, stood_in, wanted, weather,
 };
 use crate::recipes::{Recipes, is_built};
 
@@ -155,6 +155,8 @@ pub struct Draft {
     pub shots: Vec<Shot>,
     /// Things the story asked for that nothing could stand for; they appear as words.
     pub wanted: Vec<Wanted>,
+    /// Real things the catalog stood in for, which a shape made from a picture would replace.
+    pub stood_in: Vec<Wanted>,
     /// What was built from shapes for the scenes, by name.
     pub recipes: Recipes,
 }
@@ -560,6 +562,7 @@ pub fn read_open(
         return Err("the agent wrote too little; try describing the topic again".to_owned());
     }
     draft.wanted = wanted(&all);
+    draft.stood_in = stood_in(&all);
     Ok(draft)
 }
 

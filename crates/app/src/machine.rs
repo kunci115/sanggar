@@ -178,6 +178,15 @@ impl SystemTools {
         self.home.join("runtime/shape")
     }
 
+    /// Whether the shape program and its model are both there.
+    ///
+    /// # Complexity
+    /// O(f) in the files of the model.
+    pub fn shape_installed(&self) -> bool {
+        self.shape_folder().join(".ready").is_file()
+            && complete(SHAPE, &self.home.join("models/shape"))
+    }
+
     /// Makes a 3D mesh (a PLY file at `out`) of the one thing in `picture`, which must stand
     /// alone on a plain background.
     ///
@@ -186,7 +195,7 @@ impl SystemTools {
     pub fn mesh_from(&self, picture: &Path, out: &Path) -> Result<(), String> {
         let runtime = self.shape_folder();
         let model = self.home.join("models/shape");
-        if !runtime.join(".ready").is_file() || !complete(SHAPE, &model) {
+        if !self.shape_installed() {
             return Err("the shape program or its model is not installed (see Setup)".to_owned());
         }
         let done = Command::new(runtime.join("bin/python"))

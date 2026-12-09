@@ -268,10 +268,19 @@ impl Explainers {
             .map_err(Error::Tool)?;
         // A model that cannot follow the open form is asked again with the closed list.
         if let Ok(mut draft) = read_open(&open, &policy, &built) {
-            // Things nothing stands for are built from shapes, a few at a time.
+            // Every real thing is shaped from a picture when it can be, so nobody has to ask
+            // for it; what nothing stands for is otherwise built from shapes. A few at a
+            // time, what the film is about first.
+            let meshing = self.drawer.is_some() && self.tools.can_shape();
+            let stood: &[Wanted] = if meshing { &draft.stood_in } else { &[] };
+            let asked = draft
+                .wanted
+                .iter()
+                .map(|w| (w, false))
+                .chain(stood.iter().map(|w| (w, true)));
             let mut made = 0;
-            for want in draft.wanted.iter().take(NEW_PER_DRAFT) {
-                made += usize::from(self.build(&library, want));
+            for (want, mesh_only) in asked.take(NEW_PER_DRAFT) {
+                made += usize::from(self.build(&library, want, mesh_only));
             }
             if made > 0
                 && let Ok(better) = read_open(&open, &policy, &built)
@@ -335,11 +344,12 @@ impl Explainers {
         kept
     }
 
-    /// Has the agent build `want` from shapes and keeps it. Whether it did.
+    /// Has `want` shaped from a picture, or (unless `mesh_only`) built from shapes by the agent,
+    /// and keeps it. Whether it did.
     ///
     /// # Complexity
     /// O(n) in the size of the answer; the model dominates.
-    fn build(&self, library: &Library, want: &Wanted) -> bool {
+    fn build(&self, library: &Library, want: &Wanted, mesh_only: bool) -> bool {
         if !matches!(
             want.kind.as_str(),
             "object" | "creature" | "plant" | "building"
@@ -352,8 +362,13 @@ impl Explainers {
         if library.get(&name).is_some() {
             return true;
         }
+        // The catalog already stands in for what was shaped from a picture; a primitive recipe
+        // would only be worse than it.
         if self.shape(library, &name, want) {
             return true;
+        }
+        if mesh_only {
+            return false;
         }
         let about = format!(
             "Model: {} ({}). How it looks: {}",
@@ -1100,6 +1115,9 @@ mod tests {
         fn narrate(&self, _: &str, _: &str, _: &Path, _: &Path) -> Result<(), String> {
             Err("not here".into())
         }
+        fn can_shape(&self) -> bool {
+            true
+        }
         fn shape(&self, picture: &Path, out: &Path) -> Result<(), String> {
             assert!(picture.is_file(), "the picture was drawn first");
             std::fs::write(out, "ply\n").map_err(|e| e.to_string())
@@ -1154,6 +1172,16 @@ mod tests {
                     {"shape":"cylinder","size":[6,6,90],"at":[0,0,45],"colour":[146,104,66],"tilt":0},
                     {"shape":"box","size":[40,12,14],"at":[0,0,97],"colour":[120,120,130],"tilt":0}]}"#
                     .to_owned());
+            }
+            if topic.contains("SHIPTEST") {
+                let one = |line: &str| {
+                    json!({ "line": line, "sign": "Kapal", "place": "desert", "entities": [
+                        { "name": "kapal", "english": "ship", "kind": "object", "about": "a big ship",
+                          "size_cm": 600, "count": 1, "role": "lead", "action": "appear" }] })
+                };
+                return Ok(
+                    json!({ "scenes": [one("Kapal dibuat."), one("Kapal selesai.")] }).to_string(),
+                );
             }
             if topic.contains("PALUTEST") {
                 let one = |line: &str, name: &str, english: &str| {
@@ -1307,6 +1335,33 @@ mod tests {
             .iter()
             .any(|(s, _)| s.contains("3D model out of basic shapes"));
         assert!(!asked, "the agent is not asked to build it from shapes");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_real_thing_the_catalog_has_is_shaped_too_when_it_can_be_and_not_otherwise() {
+        let root = home("universal");
+        std::fs::create_dir_all(&root).unwrap();
+        let picture = root.join("picture.png");
+        std::fs::write(&picture, "png").unwrap();
+        let plain = Explainers::new(&root.join("a"), Arc::new(Fake::default()), (72, 128));
+        let draft = plain.direct("SHIPTEST").unwrap();
+        assert!(
+            draft.recipes.is_empty(),
+            "no pictures, so the catalog's ship"
+        );
+        assert_eq!(draft.shots[0].things[0].thing, "ship");
+        let fake = Fake::default();
+        let shaping = Explainers::new(&root.join("b"), Arc::new(fake.clone()), (72, 128))
+            .drawing_with(Arc::new(move |_| Ok(picture.clone())));
+        let draft = shaping.direct("SHIPTEST").unwrap();
+        let (name, made) = draft.recipes.iter().next().unwrap();
+        assert_eq!(made.mesh.as_deref(), Some(format!("{name}.ply").as_str()));
+        assert_eq!(made.size_cm, 600, "the agent's real size travels with it");
+        assert_eq!(
+            &draft.shots[0].things[0].thing, name,
+            "it stands before the catalog"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
