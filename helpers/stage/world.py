@@ -641,7 +641,7 @@ def acting(action, k, t):
     elif action == "shake":
         off.x, lean = 0.1 * math.sin(t * 32) * ease(k * 3), 0.07 * math.sin(t * 27)
     elif action == "spin":
-        turn = math.tau * ease(k)  # a whole turn, so it ends facing the viewer
+        turn = math.tau * t / 5.0  # a steady turntable: a turn every five seconds, whatever the scene's length
     elif action == "bounce":
         off.z = 0.7 * abs(math.sin(t * 5))
     elif action == "hop_across":
@@ -912,7 +912,8 @@ def compose(spec):
     def look(t, d):
         # The things sit in the lower two thirds; the words go above them.
         aim = Vector((0.0, 0.3, 2.15))
-        away = 17.2 - 1.6 * ease(t / d)
+        # One thing alone is shown close, so that its shape can be seen.
+        away = (17.2 - 1.6 * ease(t / d)) * (0.66 if len(listed) == 1 else 1.0)
         turned = swing * (1 - 1.6 * t / d)
         return aim + Vector((math.sin(turned) * away, -math.cos(turned) * away, 3.4)), aim
 
