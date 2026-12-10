@@ -31,6 +31,33 @@ pub struct Report {
     pub issues: Vec<Issue>,
 }
 
+/// The report for a film whose number of shots is known, not guessed from changes in the picture:
+/// a 3D scene in one place changes little between scenes, so the guess runs far too slow.
+///
+/// # Complexity
+/// O(i) for i issues.
+#[must_use]
+pub fn with_shots(mut report: Report, shots: usize) -> Report {
+    report.issues.retain(|issue| issue.code != "slow-cuts");
+    let each = report.seconds / shots.max(1) as f64;
+    if report.seconds > 6.0 && each > 4.5 {
+        let at = report
+            .issues
+            .iter()
+            .position(|i| i.code == "loudness")
+            .unwrap_or(report.issues.len());
+        report.issues.insert(
+            at,
+            Issue {
+                code: "slow-cuts",
+                message: format!("{each:.1} s a scene on average"),
+                fix: "use more, shorter scenes",
+            },
+        );
+    }
+    report
+}
+
 /// The `ffmpeg` arguments that make the report text: freeze, black, cuts and loudness in one pass.
 ///
 /// # Complexity
@@ -227,5 +254,19 @@ mod tests {
         );
         assert!(args.contains(&"fps=1/2.000,scale=-2:320,tile=6x2".to_owned()));
         assert_eq!(args.last().map(String::as_str), Some("s.png"));
+    }
+
+    #[test]
+    fn a_known_shot_count_replaces_the_guess_from_the_picture() {
+        let report = read(REPORT);
+        assert!(report.issues.iter().any(|i| i.code == "slow-cuts"));
+        let fast = with_shots(report.clone(), 6);
+        assert!(
+            !fast.issues.iter().any(|i| i.code == "slow-cuts"),
+            "2.5 s a scene is fast"
+        );
+        let slow = with_shots(report, 2);
+        let found = slow.issues.iter().find(|i| i.code == "slow-cuts").unwrap();
+        assert_eq!(found.message, "7.5 s a scene on average");
     }
 }

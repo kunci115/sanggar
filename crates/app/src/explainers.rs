@@ -482,7 +482,13 @@ impl Explainers {
     /// O(f p) for f frames of p pixels.
     pub fn check(&self, id: u32) -> Result<crate::review::Report, String> {
         let video = self.video(id).ok_or("the film is not made yet")?;
-        Ok(crate::review::read(&self.tools.inspect(&video)?))
+        let report = crate::review::read(&self.tools.inspect(&video)?);
+        let one = self.get(id).map_err(|e| format!("{e:?}"))?;
+        Ok(if one.template == "stage" {
+            crate::review::with_shots(report, one.lines.len())
+        } else {
+            report
+        })
     }
 
     /// A contact sheet of a finished film, drawn when asked for and kept beside it.
