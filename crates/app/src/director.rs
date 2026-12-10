@@ -210,8 +210,8 @@ pub fn instructions(skills: &Path) -> String {
         .map(|(name, means)| format!("{name} = {means}"))
         .collect();
     format!(
-        "You write and direct a short vertical 3D explainer. Answer with JSON only, 5 to 7 scenes. \
-         'line' is what the narrator says, at most 90 characters, in exactly the language the request is written in: an English request gets English lines, an Indonesian request Indonesian lines, and never another language. \
+        "You write and direct a short vertical 3D explainer. Answer with JSON only, 7 or 8 scenes. \
+         'line' is what the narrator says, at most 55 characters (one short sentence, a cut every few seconds keeps people watching), in exactly the language the request is written in: an English request gets English lines, an Indonesian request Indonesian lines, and never another language. \
          Each scene has a 'place' and 1 to 3 'things', each with an 'action'. Put in a scene only what its line is about: never add water, rain, arrows or any other thing just to fill the picture.\n\n{SKILL}\n{own}\n\
          The things and what each can stand for: {}.",
         things.join("; ")
@@ -977,5 +977,12 @@ mod tests {
         assert!(ACTIONS.contains(&"hop_across"));
         let world = include_str!("../../../helpers/stage/world.py");
         assert!(world.contains("\"river\": river") && world.contains("\"hop_across\"]"));
+    }
+
+    #[test]
+    fn the_director_asks_for_many_short_scenes_so_the_film_cuts_often() {
+        let told = instructions(Path::new("/nonexistent"));
+        assert!(told.contains("7 or 8 scenes"), "{told}");
+        assert!(told.contains("at most 55 characters"), "{told}");
     }
 }
