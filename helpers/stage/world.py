@@ -843,6 +843,21 @@ def thing_at(name, x, y, z, size, action, begin, order, custom=None, rise=None):
     return move
 
 
+def floor_of(image):
+    """The average colour (0-255) of the picture's lowest tenth, which is its floor.
+    O(p) for p pixels; grey if the picture cannot be read."""
+    try:
+        w, h = image.size
+        rows = max(h // 10, 1)
+        data = list(image.pixels[: w * rows * 4])
+        n = w * rows
+        mean = [sum(data[c::4]) / n for c in range(3)]
+        # Pixels are linear; the material wants display colours.
+        return tuple(int(255 * min(1.0, v) ** (1 / 2.2)) for v in mean)
+    except Exception:
+        return (168, 170, 174)
+
+
 def backdrop(path, y=6.5, wide=15.0):
     """A painted picture standing behind the things, lit by itself so it keeps its colours.
     O(1) in the picture; a missing or unreadable file leaves the built place as it was."""
@@ -871,7 +886,7 @@ def backdrop(path, y=6.5, wide=15.0):
     mesh.materials.append(m)
     link(bpy.data.objects.new("backdrop", mesh))
     # The picture's own floor ends where the plane does, so the stage floor takes its colour.
-    box((40, 24, 0.2), (0, 6.0, -0.09), (168, 170, 174), bevel=0, rough=0.35)
+    box((40, 24, 0.2), (0, 6.0, -0.09), floor_of(image), bevel=0, rough=0.35)
 
 
 def compose(spec):
