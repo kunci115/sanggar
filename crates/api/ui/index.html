@@ -175,7 +175,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 .setupSteps li::before{content:counter(step);flex:0 0 26px;height:26px;border-radius:50%;background:var(--accent);color:var(--on);font-weight:700;font-size:13px;display:grid;place-items:center}
 .setupSteps li>span{flex:1 1 320px}
 .setupSteps a.btn{min-height:36px;padding:4px 14px;font-size:14px}
-#openPublish{margin-left:auto}
+#openPublish{margin-left:0}
 #openPublish+#openSetup{margin-left:0}
 .pubgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:12px}
 .pubgrid label{display:block;font-weight:600;font-size:13px;margin-bottom:4px}
@@ -1129,9 +1129,9 @@ const named = (list) => list.map((p) => (p.size ? `${p.name} (${gigabytes(p.size
 function tellMissing() {
   const missing = parts.filter((p) => !p.ready);
   const lacking = (ids) => missing.filter((p) => ids.includes(p.id));
-  $("openSetup").replaceChildren("Setup");
+  $("openSetup").replaceChildren("Settings");
   if (missing.length) $("openSetup").append(element("b", String(missing.length)));
-  $("openSetup").setAttribute("aria-label", missing.length ? `Setup, ${missing.length} not installed` : "Setup");
+  $("openSetup").setAttribute("aria-label", missing.length ? `Settings, ${missing.length} not installed` : "Settings");
   $("setupHint").hidden = !missing.length;
   if (missing.length) {
     $("setupHint").replaceChildren(`Not installed yet: ${named(missing)}. `, button("Open Setup", "link", openSetup));
