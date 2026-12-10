@@ -287,6 +287,15 @@ impl Studio {
         })
     }
 
+    /// Where the choice of agent is kept.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn agent_file(&self) -> PathBuf {
+        self.layout.root().join("agent.json")
+    }
+
     /// Stops the worker and releases the engine; unfinished work waits for next time.
     ///
     /// # Complexity

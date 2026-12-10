@@ -115,6 +115,8 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
             studio.setup().cancel(part);
             reply(200, &json!({}))
         }
+        ("GET", ["api", "agent"]) => agent_state(studio),
+        ("PUT", ["api", "agent"]) => agent_set(studio, &request.body),
         ("GET", ["api", "loras"]) => reply(200, &json!({ "loras": studio.loras() })),
         ("GET", ["api", "jobs"]) => {
             let limit = parameter(query, "limit").and_then(|v| v.parse().ok());
@@ -400,6 +402,34 @@ fn describe(studio: &Studio, job: &Job) -> Value {
             .collect::<Vec<_>>(),
         "image_path": studio.image(job.id).map(|p| p.display().to_string()),
     })
+}
+
+/// What agent writes the films, and whether its key is there (never the key).
+///
+/// # Complexity
+/// O(1).
+fn agent_state(studio: &Studio) -> Outgoing {
+    let agent = sanggar_app::cloud::Agent::load(&studio.agent_file());
+    reply(
+        200,
+        &json!({ "agent": agent, "cloud": agent.is_cloud(), "key_variable": agent.key_name(),
+            "key_present": agent.has_key(), "model": agent.model_name(),
+            "providers": sanggar_app::cloud::PROVIDERS }),
+    )
+}
+
+/// Switches the agent. The key itself is never taken here: it stays in the environment.
+///
+/// # Complexity
+/// O(1).
+fn agent_set(studio: &Studio, body: &[u8]) -> Outgoing {
+    let Ok(agent) = serde_json::from_slice::<sanggar_app::cloud::Agent>(body) else {
+        return refusal(400, "the settings are not valid JSON");
+    };
+    match agent.save(&studio.agent_file()) {
+        Ok(()) => agent_state(studio),
+        Err(why) => refusal(400, &why),
+    }
 }
 
 /// A JSON response.
@@ -1062,7 +1092,13 @@ mod tests {
     #[test]
     fn setup_lists_every_part_and_fetches_only_what_can_be_fetched() {
         let page = include_str!("../ui/index.html");
-        for wanted in ["data-screen=\"setup\"", "id=\"activity\"", "/api/setup"] {
+        for wanted in [
+            "data-screen=\"setup\"",
+            "id=\"activity\"",
+            "/api/setup",
+            "id=\"agentProvider\"",
+            "/api/agent",
+        ] {
             assert!(page.contains(wanted), "{wanted}");
         }
     }
@@ -1078,6 +1114,31 @@ mod tests {
         ] {
             assert!(page.contains(wanted), "{wanted}");
         }
+    }
+
+    #[test]
+    fn the_agent_is_local_until_a_cloud_one_is_switched_on_and_no_key_is_kept() {
+        let server = Server::new("agent");
+        let (status, shown) = server.call("GET", "/api/agent", "");
+        assert_eq!((status, shown["cloud"].clone()), (200, json!(false)));
+        let (status, _) = server.call("PUT", "/api/agent", r#"{"provider":"skynet"}"#);
+        assert_eq!(status, 400);
+        let (status, _) = server.call(
+            "PUT",
+            "/api/agent",
+            r#"{"provider":"openai","base_url":"http://evil.example"}"#,
+        );
+        assert_eq!(status, 400);
+        let (status, shown) = server.call(
+            "PUT",
+            "/api/agent",
+            r#"{"provider":"anthropic","key_env":"SANGGAR_NO_SUCH_KEY_VAR"}"#,
+        );
+        assert_eq!((status, shown["cloud"].clone()), (200, json!(true)));
+        assert_eq!(shown["key_present"], json!(false));
+        assert_eq!(shown["key_variable"], json!("SANGGAR_NO_SUCH_KEY_VAR"));
+        let (_, back) = server.call("PUT", "/api/agent", r#"{"provider":"ollama"}"#);
+        assert_eq!(back["cloud"], json!(false));
     }
 
     #[test]

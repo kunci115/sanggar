@@ -337,6 +337,20 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <p class="lead">Everything runs on this Mac. Nothing is downloaded until you press a button, and a download that breaks off continues where it stopped.</p>
   <div id="partList"></div>
   <p><button type="button" class="btn" id="checkAgain">Check again</button></p>
+
+  <h3>Who writes your films</h3>
+  <p class="meta" id="agentNote">By default a small model on this Mac. You can switch on Claude or an OpenAI-compatible service: then the topic you type is sent to that service. The key is never typed here; it is read from an environment variable when Sanggar starts.</p>
+  <p class="field"><label for="agentProvider">Agent</label>
+    <select id="agentProvider">
+      <option value="ollama">On this Mac (Ollama) - private</option>
+      <option value="anthropic">Claude (Anthropic) - sends your topic online</option>
+      <option value="openai">OpenAI or compatible - sends your topic online</option>
+    </select></p>
+  <p class="field" id="agentMore" hidden>
+    <label for="agentModel">Model (empty = default)</label><input id="agentModel" maxlength="80">
+    <label for="agentBase">Address (OpenAI-compatible only, https://...)</label><input id="agentBase" maxlength="200" placeholder="https://api.openai.com/v1">
+    <label for="agentKeyEnv">Key variable (empty = usual one)</label><input id="agentKeyEnv" maxlength="60"></p>
+  <p><button type="button" class="btn" id="agentSave">Save agent</button> <span class="meta" id="agentStatus" role="status"></span></p>
 </section>
 
 <section data-screen="publish" id="screenPublish" hidden>
@@ -3009,6 +3023,26 @@ explain.reset();
 
 $("openSetup").onclick = openSetup;
 $("openPublish").onclick = () => go("publish");
+async function showAgent() {
+  const state = await api("GET", "/api/agent");
+  const one = state.agent;
+  $("agentProvider").value = one.provider;
+  $("agentModel").value = one.model;
+  $("agentBase").value = one.base_url;
+  $("agentKeyEnv").value = one.key_env;
+  $("agentMore").hidden = one.provider === "ollama";
+  $("agentBase").parentElement.hidden = false;
+  $("agentStatus").textContent = !state.cloud ? "Local agent: nothing leaves this Mac."
+    : state.key_present ? `Using ${state.model} online. Key found in ${state.key_variable}.`
+    : `Missing: start Sanggar with ${state.key_variable} set, or the agent cannot answer.`;
+}
+$("agentProvider").onchange = () => { $("agentMore").hidden = $("agentProvider").value === "ollama"; };
+$("agentSave").onclick = () => {
+  api("PUT", "/api/agent", { provider: $("agentProvider").value, model: $("agentModel").value.trim(),
+    base_url: $("agentBase").value.trim(), key_env: $("agentKeyEnv").value.trim() })
+    .then(showAgent).catch(tell);
+};
+showAgent().catch(() => {});
 $("checkAgain").onclick = () => {
   partsDrawn = "";
   watchParts();

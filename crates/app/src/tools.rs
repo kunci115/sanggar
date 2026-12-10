@@ -859,6 +859,11 @@ impl Tools for SystemTools {
     /// # Complexity
     /// O(n) in the sizes of request and answer; the model dominates.
     fn write(&self, skill: &str, topic: &str, schema: &Value) -> Result<String, String> {
+        // Only when the person switched a cloud agent on (agent.json); never as a fallback.
+        let chosen = crate::cloud::Agent::load(&self.home.join("agent.json"));
+        if chosen.is_cloud() {
+            return chosen.ask(skill, topic, schema);
+        }
         let absent = "the agent needs Ollama running on this machine with a model pulled";
         let _turn = self.room.take("The agent is loading its model and writing");
         let agent: ureq::Agent = ureq::Agent::config_builder()

@@ -1,6 +1,7 @@
 //! The studio: one instance, one worker, a queue that survives it.
 
 pub mod ads;
+pub mod cloud;
 pub mod director;
 pub mod entities;
 pub mod explainers;
