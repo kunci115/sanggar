@@ -21,6 +21,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("GET", ["vocabulary"]) => Ok(vocabulary()),
         ("POST", ["direct"]) => direct(studio, body),
         ("POST", ["next"]) => next(studio, body),
+        ("POST", ["shape"]) => keep_shape(studio, query, body),
         ("POST", ["scene"]) => scene(studio, body),
         (_, [id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, id, rest, query, body),
@@ -138,6 +139,31 @@ fn direct(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
         .ok_or_else(|| Error::Invalid("`topic` must be a string".to_owned()))?;
     let draft = studio.explainers().direct(topic)?;
     Ok(reply(200, &json!(draft)))
+}
+
+/// Keeps the picture sent as a 3D shape: `name`, `size_cm` and `words` (comma apart) come in the
+/// query, the PNG or JPEG is the body.
+///
+/// # Complexity
+/// O(b) in the size of the picture; the shape program dominates.
+fn keep_shape(studio: &Studio, query: &str, body: &[u8]) -> Result<Outgoing, Error> {
+    let name = parameter(query, "name").unwrap_or_default();
+    let size = parameter(query, "size_cm").and_then(|v| v.parse().ok());
+    let words: Vec<String> = parameter(query, "words")
+        .unwrap_or_default()
+        .split(',')
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let Some(size) = size else {
+        return Ok(refusal(400, "`size_cm` must be a number"));
+    };
+    Ok(
+        match studio.explainers().keep_shape(name, words, size, body) {
+            Ok(()) => reply(201, &json!({ "name": name })),
+            Err(why) => refusal(400, &why),
+        },
+    )
 }
 
 /// The next lines of a video, written by the agent from the lines so far.

@@ -75,6 +75,9 @@ pub struct Explainer {
 /// The most characters an end card carries.
 pub const MOST_CARD: usize = 80;
 
+/// The most bytes of a picture to be made into a shape.
+pub const MOST_PICTURE: usize = 8 * 1024 * 1024;
+
 /// The explainers under one folder.
 pub struct Explainers {
     root: PathBuf,
@@ -348,6 +351,41 @@ impl Explainers {
                 .is_ok();
         let _ = std::fs::remove_file(mesh);
         kept
+    }
+
+    /// Makes the picture a person gives into a 3D mesh, kept as the built thing `name`, which
+    /// films then use whenever a line or a shot says one of `words`. The picture should show
+    /// one object on a plain background.
+    ///
+    /// # Complexity
+    /// O(b) in the size of the picture; the shape program dominates.
+    pub fn keep_shape(
+        &self,
+        name: &str,
+        words: Vec<String>,
+        size_cm: u32,
+        picture: &[u8],
+    ) -> Result<(), String> {
+        if !is_built(name) {
+            return Err("the name is c_ and 1 to 21 of a to z, 0 to 9 or _".to_owned());
+        }
+        if !(5..=3000).contains(&size_cm) {
+            return Err("the size is 5 to 3000 cm".to_owned());
+        }
+        if picture.is_empty() || picture.len() > MOST_PICTURE {
+            return Err("the picture is a PNG or JPEG of at most 8 MiB".to_owned());
+        }
+        let home = self.root.parent().unwrap_or(&self.root);
+        let work = std::env::temp_dir().join(format!("sanggar-keep-{}-{name}", std::process::id()));
+        let png = work.with_extension("png");
+        let ply = work.with_extension("ply");
+        let made = std::fs::write(&png, picture)
+            .map_err(|e| e.to_string())
+            .and_then(|()| self.tools.shape(&png, &ply))
+            .and_then(|()| Library::new(home.join("assets")).put_mesh(name, words, size_cm, &ply));
+        let _ = std::fs::remove_file(png);
+        let _ = std::fs::remove_file(ply);
+        made
     }
 
     /// Has `want` shaped from a picture, or (unless `mesh_only`) built from shapes by the agent,
@@ -1756,6 +1794,21 @@ mod tests {
         let mut long = on_stage();
         long.card = "x".repeat(81);
         assert!(explainers.save(id, &long).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_picture_given_is_kept_as_a_shape_that_lines_can_name() {
+        let root = home("keep");
+        let explainers = Explainers::new(&root, Arc::new(Fake::default()), (72, 128));
+        assert!(explainers.keep_shape("bike", vec![], 200, b"png").is_err());
+        assert!(explainers.keep_shape("c_bike", vec![], 200, b"").is_err());
+        assert!(explainers.keep_shape("c_bike", vec![], 2, b"png").is_err());
+        explainers
+            .keep_shape("c_bike", vec!["bike".into(), "motor".into()], 210, b"png")
+            .unwrap();
+        let known = explainers.built_in("This motor is quick.");
+        assert_eq!(known["c_bike"].size_cm, 210);
         let _ = std::fs::remove_dir_all(root);
     }
 }
