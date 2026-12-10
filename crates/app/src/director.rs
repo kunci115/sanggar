@@ -183,6 +183,8 @@ pub struct Draft {
     pub stood_in: Vec<Wanted>,
     /// What was built from shapes for the scenes, by name.
     pub recipes: Recipes,
+    /// The setting painted behind every scene, in words; empty keeps the built places.
+    pub backdrop: String,
 }
 
 /// What the agent is told: its task, the skills and the things it may use. The person's own
@@ -212,7 +214,8 @@ pub fn instructions(skills: &Path) -> String {
     format!(
         "You write and direct a short vertical 3D explainer. Answer with JSON only, 7 or 8 scenes. \
          'line' is what the narrator says, at most 55 characters (one short sentence, a cut every few seconds keeps people watching), in exactly the language the request is written in: an English request gets English lines, an Indonesian request Indonesian lines, and never another language. \
-         Each scene has a 'place' and 1 to 3 'things', each with an 'action'. Put in a scene only what its line is about: never add water, rain, arrows or any other thing just to fill the picture.\n\n{SKILL}\n{own}\n\
+         Each scene has a 'place' and 1 to 3 'things', each with an 'action'. Put in a scene only what its line is about: never add water, rain, arrows or any other thing just to fill the picture. \
+         'backdrop' is the setting all scenes share, painted by a picture model as a wide empty view: say where it is, its light and its mood in English, at most 25 words, with no people, text or logos in it (for example a bright motorcycle showroom with a polished floor and glass walls).\n\n{SKILL}\n{own}\n\
          The things and what each can stand for: {}.",
         things.join("; ")
     )
@@ -231,7 +234,19 @@ pub fn schema() -> Value {
             "place": { "enum": PLACES },
             "things": { "type": "array", "minItems": 1, "maxItems": 3, "items": prop } } });
     json!({ "type": "object", "required": ["scenes"], "properties": {
+        "backdrop": { "type": "string" },
         "scenes": { "type": "array", "minItems": 4, "maxItems": 8, "items": scene } } })
+}
+
+/// The setting the agent wants painted behind the film: one short line, empty if none.
+///
+/// # Complexity
+/// O(n).
+fn backdrop_in(answer: &Value) -> String {
+    tidy(
+        answer.get("backdrop").and_then(Value::as_str).unwrap_or(""),
+        160,
+    )
 }
 
 /// `text` as one line of at most `most` characters, cut between words where possible.
@@ -301,7 +316,10 @@ pub fn read(answer: &str) -> Result<Draft, String> {
     let found: Value =
         serde_json::from_str(answer).map_err(|_| "the agent did not answer with JSON")?;
     let scenes = found.get("scenes").and_then(Value::as_array);
-    let mut draft = Draft::default();
+    let mut draft = Draft {
+        backdrop: backdrop_in(&found),
+        ..Draft::default()
+    };
     for scene in scenes.into_iter().flatten().take(12) {
         let text = |key: &str| scene.get(key).and_then(Value::as_str).unwrap_or("");
         let line = tidy(text("line"), 120);
@@ -402,6 +420,7 @@ pub fn schema_open() -> Value {
             "place": { "enum": PLACES },
             "entities": { "type": "array", "minItems": 1, "maxItems": 6, "items": entity } } });
     json!({ "type": "object", "required": ["scenes"], "properties": {
+        "backdrop": { "type": "string" },
         "scenes": { "type": "array", "minItems": 4, "maxItems": 8, "items": scene } } })
 }
 
@@ -466,7 +485,10 @@ pub fn read_open(
     if !scenes.iter().any(|s| s.get("entities").is_some()) {
         return read(answer);
     }
-    let mut draft = Draft::default();
+    let mut draft = Draft {
+        backdrop: backdrop_in(&found),
+        ..Draft::default()
+    };
     let mut all: Vec<Vec<Resolved>> = Vec::new();
     // Once the water has come it stays until the story says it went down.
     let mut flooded = false;

@@ -33,7 +33,7 @@ const SHAPE_PACKAGES: [&str; 9] = [
 ];
 
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 20] = [
+const HELPERS: [(&str, &str); 21] = [
     (
         "html/card.html",
         include_str!("../../../helpers/html/card.html"),
@@ -65,6 +65,10 @@ const HELPERS: [(&str, &str); 20] = [
     (
         "stage/world.py",
         include_str!("../../../helpers/stage/world.py"),
+    ),
+    (
+        "shape/enhance.py",
+        include_str!("../../../helpers/shape/enhance.py"),
     ),
     (
         "shape/shape.py",
@@ -647,6 +651,7 @@ mod tests {
         unpack(&home).unwrap();
         for file in [
             "shape/shape.py",
+            "shape/enhance.py",
             "shape/tsr/system.py",
             "shape/LICENSE-TripoSR",
         ] {

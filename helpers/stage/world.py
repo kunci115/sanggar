@@ -843,9 +843,42 @@ def thing_at(name, x, y, z, size, action, begin, order, custom=None, rise=None):
     return move
 
 
+def backdrop(path, y=6.5, wide=15.0):
+    """A painted picture standing behind the things, lit by itself so it keeps its colours.
+    O(1) in the picture; a missing or unreadable file leaves the built place as it was."""
+    if not os.path.isfile(path):
+        return
+    try:
+        image = bpy.data.images.load(path)
+    except RuntimeError:
+        return
+    m = bpy.data.materials.new("backdrop")
+    m.use_nodes = True
+    nodes, links = m.node_tree.nodes, m.node_tree.links
+    nodes.clear()
+    tex, glow, out = nodes.new("ShaderNodeTexImage"), nodes.new("ShaderNodeEmission"), nodes.new("ShaderNodeOutputMaterial")
+    tex.image = image
+    tex.extension = "EXTEND"
+    glow.inputs["Strength"].default_value = 0.9
+    links.new(tex.outputs["Color"], glow.inputs["Color"])
+    links.new(glow.outputs["Emission"], out.inputs["Surface"])
+    mesh = bpy.data.meshes.new("backdrop")
+    h = wide
+    mesh.from_pydata([(-wide / 2, y, 0), (wide / 2, y, 0), (wide / 2, y, h), (-wide / 2, y, h)], [], [(0, 1, 2, 3)])
+    layer = mesh.uv_layers.new()
+    for loop, uv in zip(mesh.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
+        layer.data[loop.index].uv = uv
+    mesh.materials.append(m)
+    link(bpy.data.objects.new("backdrop", mesh))
+    # The picture's own floor ends where the plane does, so the stage floor takes its colour.
+    box((40, 24, 0.2), (0, 6.0, -0.09), (168, 170, 174), bevel=0, rough=0.35)
+
+
 def compose(spec):
     """Builds the scene `spec` names; returns how it moves and how it is looked at."""
     PLACES.get(spec.get("place"), park)()
+    if spec.get("backdrop"):
+        backdrop(spec["backdrop"])
     custom = spec.get("custom") or {}
     listed = [t for t in spec.get("things", []) if t.get("thing") == "person" or t.get("thing") in THINGS or t.get("thing") in custom][:3]
     listed = listed or [{"thing": "question", "action": "appear"}]

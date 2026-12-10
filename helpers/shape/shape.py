@@ -19,6 +19,7 @@ import numpy as np
 import torch
 from PIL import Image
 
+from enhance import enhance, write_ply
 from tsr.system import TSR
 from tsr.utils import resize_foreground
 
@@ -51,7 +52,12 @@ def main():
     with torch.no_grad():
         codes = model([cut_out(Image.open(picture))], device=device)
     mesh = model.extract_mesh(codes, True, resolution=RESOLUTION)[0]
-    mesh.export(out)
+    if os.environ.get("SANGGAR_RAW_MESH"):
+        mesh.export(out)
+    else:
+        colours = np.asarray(mesh.visual.vertex_colors)
+        xyz, rgba, faces, _ = enhance(np.asarray(mesh.vertices, np.float32), colours, np.asarray(mesh.faces, np.int32))
+        write_ply(out, xyz, rgba, faces)
     print(json.dumps({"vertices": len(mesh.vertices), "faces": len(mesh.faces), "seconds": round(time.time() - began, 1), "device": device}))
 
 

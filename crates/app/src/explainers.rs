@@ -70,10 +70,17 @@ pub struct Explainer {
     /// Words set as an animated card after the last scene; empty for none.
     #[serde(default)]
     pub card: String,
+    /// For `stage`, what the picture engine paints behind every scene (a place described in
+    /// words); empty keeps the built place.
+    #[serde(default)]
+    pub backdrop: String,
 }
 
 /// The most characters an end card carries.
 pub const MOST_CARD: usize = 80;
+
+/// The most characters a backdrop description carries.
+pub const MOST_BACKDROP: usize = 200;
 
 /// The most bytes of a picture to be made into a shape.
 pub const MOST_PICTURE: usize = 8 * 1024 * 1024;
@@ -496,6 +503,7 @@ impl Explainers {
             board.insert(id, Render::Working(0, 1));
         }
         let (board, tools, folder) = (self.board.clone(), self.tools.clone(), self.folder(id));
+        let drawer = self.drawer.clone();
         let size = if one.hd {
             (self.size.0 * 3 / 2, self.size.1 * 3 / 2)
         } else {
@@ -505,7 +513,15 @@ impl Explainers {
             let progress = |done, of| {
                 lock(&board).insert(id, Render::Working(done, of));
             };
-            let end = match film(tools.as_ref(), &folder, &one, size, &progress) {
+            let backdrop = backdrop_of(&one, &folder, drawer.as_ref());
+            let end = match film(
+                tools.as_ref(),
+                &folder,
+                &one,
+                size,
+                backdrop.as_deref(),
+                &progress,
+            ) {
                 Ok(()) => Render::Done,
                 Err(why) => Render::Failed(why),
             };
@@ -846,12 +862,20 @@ fn on_stage(
     folder: &Path,
     words: &Words<'_>,
     size: (u32, u32),
+    backdrop: Option<&Path>,
     encoder: &mut dyn Encoder,
     progress: &dyn Fn(u32, u32),
 ) -> Result<(), String> {
     let frames = words.frames();
     let all: Vec<u32> = (0..frames as u32).collect();
-    let scenes = cuts(words.one, words.times).map_err(|_| "every line needs a scene")?;
+    let mut scenes = cuts(words.one, words.times).map_err(|_| "every line needs a scene")?;
+    if let Some(path) = backdrop {
+        for scene in &mut scenes {
+            if let Some(fields) = scene.as_object_mut() {
+                fields.insert("backdrop".to_owned(), path.to_string_lossy().into());
+            }
+        }
+    }
     let job = job(&scenes, &all, size);
     let work = folder.join("stage");
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
@@ -875,6 +899,31 @@ fn on_stage(
     }
 }
 
+/// The picture painted for the film's backdrop, kept in its folder so a second render does not
+/// paint it again; None without a backdrop, a stage, a picture engine or a picture.
+///
+/// # Complexity
+/// O(1) once kept; the picture engine dominates otherwise.
+fn backdrop_of(one: &Explainer, folder: &Path, drawer: Option<&Drawer>) -> Option<PathBuf> {
+    let words = one.backdrop.trim();
+    if one.template != "stage" || words.is_empty() {
+        return None;
+    }
+    let kept = folder.join("backdrop.png");
+    let said = folder.join("backdrop.txt");
+    if kept.is_file() && std::fs::read_to_string(&said).is_ok_and(|was| was == words) {
+        return Some(kept);
+    }
+    let prompt = format!(
+        "{words}, wide empty view with nothing in front, no people, no text, no logos, soft even light"
+    );
+    let drawn = drawer?(&prompt).ok()?;
+    std::fs::create_dir_all(folder).ok()?;
+    std::fs::copy(drawn, &kept).ok()?;
+    std::fs::write(said, words).ok()?;
+    Some(kept)
+}
+
 /// Makes the film: the sound first, then every frame, handed on as soon as it is painted.
 ///
 /// # Complexity
@@ -884,6 +933,7 @@ fn film(
     folder: &Path,
     one: &Explainer,
     size: (u32, u32),
+    backdrop: Option<&Path>,
     progress: &dyn Fn(u32, u32),
 ) -> Result<(), String> {
     let Sound { path, times, marks } = sound(tools, folder, one)?;
@@ -897,7 +947,15 @@ fn film(
             marks: &marks,
         };
         if one.template == "stage" {
-            on_stage(tools, folder, &words, size, encoder.as_mut(), progress)?;
+            on_stage(
+                tools,
+                folder,
+                &words,
+                size,
+                backdrop,
+                encoder.as_mut(),
+                progress,
+            )?;
         } else {
             drawn(&words, size, encoder.as_mut(), progress)?;
         }
@@ -981,6 +1039,9 @@ fn check(one: &Explainer) -> Result<(), Error> {
     }
     if one.labels.iter().any(|label| label.chars().count() > 24) {
         return refuse("a label is limited to 24 characters");
+    }
+    if one.backdrop.chars().count() > MOST_BACKDROP {
+        return refuse("the backdrop is at most 200 characters");
     }
     if one.card.chars().count() > MOST_CARD {
         return refuse("the closing card is limited to 80 characters");
@@ -1794,6 +1855,46 @@ mod tests {
         let mut long = on_stage();
         long.card = "x".repeat(81);
         assert!(explainers.save(id, &long).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_backdrop_is_painted_once_and_set_behind_every_scene() {
+        let root = home("backdrop");
+        let fake = Fake::default();
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (seen, file) = (calls.clone(), root.join("paint.png"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&file, b"png").unwrap();
+        let drawer: Drawer = Arc::new(move |prompt: &str| {
+            seen.lock().unwrap().push(prompt.to_owned());
+            Ok(file.clone())
+        });
+        let explainers =
+            Explainers::new(&root, Arc::new(fake.clone()), (72, 128)).drawing_with(drawer);
+        let id = explainers.create("Gold").unwrap();
+        let mut one = on_stage();
+        one.backdrop = "a bright showroom".into();
+        explainers.save(id, &one).unwrap();
+        for _ in 0..2 {
+            explainers.render(id).unwrap();
+            assert_eq!(finished(&explainers, id), Render::Done);
+        }
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert!(calls.lock().unwrap()[0].starts_with("a bright showroom"));
+        let seen = fake.0.lock().unwrap();
+        let job: serde_json::Value = serde_json::from_str(&seen.jobs[0]).unwrap();
+        for scene in job["scenes"].as_array().unwrap() {
+            assert!(
+                scene["backdrop"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("backdrop.png")
+            );
+        }
+        drop(seen);
+        one.backdrop = "x".repeat(MOST_BACKDROP + 1);
+        assert!(explainers.save(id, &one).is_err());
         let _ = std::fs::remove_dir_all(root);
     }
 
