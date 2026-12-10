@@ -221,6 +221,42 @@ pub fn instructions(skills: &Path) -> String {
     )
 }
 
+/// What a capable agent is first asked to do: think before it writes. Used only when a cloud
+/// agent is switched on; a small local model would not follow so long a way.
+pub const PLAN_TASK: &str = "You plan a short vertical explainer film before anyone writes it. \
+    Answer with JSON only. Decide: 'idea' (the one thing the viewer can repeat afterwards), \
+    'audience' (who is watching and what they already worry about), 'hook' (a first line that \
+    starts inside the viewer's own problem, no greeting), 'comparison' (one everyday comparison \
+    that carries the whole film, or empty), 'hardest_scene' (the scene that is hardest to picture, \
+    to be shown in the first half), 'backdrop' (one place, light and mood for a picture model, in \
+    English, at most 25 words, no people or text) and 'beats' (7 or 8 short notes, one per scene, \
+    each saying what changes on screen and what it means to the viewer; one beat may be stillness). \
+    Never invent numbers, names or quotes.";
+
+/// The questions a reviewer asks of a draft, one by one.
+pub const REVIEW_TASK: &str = "You are the editor of a short vertical 3D film. You get the \
+    request, the plan and a draft in JSON. Check the draft against the plan and rewrite it better, \
+    answering in the same JSON form as the draft. Check: does the first line start inside the \
+    viewer's problem? Does each line add one new fact and never repeat the one before? Is every \
+    line at most 55 characters, spoken, in the language of the request? Does each action mean \
+    something (otherwise 'still'), and is at least one scene still? Does each cut either keep one \
+    thing as a bridge or change place and things together? Is the hardest scene in the first half? \
+    Is any thing there only to fill the picture? Does the 'backdrop' fit the plan? Does the last \
+    line say what to do next? Fix what fails, keep what works, and add nothing that is not asked for.";
+
+/// The schema of the plan.
+///
+/// # Complexity
+/// O(1).
+pub fn plan_schema() -> Value {
+    let text = json!({ "type": "string" });
+    json!({ "type": "object",
+        "required": ["idea", "audience", "hook", "hardest_scene", "backdrop", "beats"],
+        "properties": { "idea": text, "audience": text, "hook": text, "comparison": text,
+            "hardest_scene": text, "backdrop": text,
+            "beats": { "type": "array", "minItems": 4, "maxItems": 8, "items": text } } })
+}
+
 /// The shape the answer must have.
 ///
 /// # Complexity

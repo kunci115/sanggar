@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 
 use crate::ads::{Error, Render, SPEAKERS, STYLES, manner};
 use crate::director::{
-    Draft, Shot, instructions, instructions_open, read, read_open, schema, schema_open,
+    Draft, PLAN_TASK, REVIEW_TASK, Shot, instructions, instructions_open, plan_schema, read,
+    read_open, schema, schema_open,
 };
 use crate::entities::{Entity, Policy, Wanted, tokens};
 use crate::paint::{Ruler, over, over_png, pixels, png};
@@ -78,6 +79,9 @@ pub struct Explainer {
 
 /// The most characters an end card carries.
 pub const MOST_CARD: usize = 80;
+
+/// How many times a capable agent reviews its own draft.
+const REVIEWS: usize = 2;
 
 /// The most characters a backdrop description carries.
 pub const MOST_BACKDROP: usize = 200;
@@ -245,6 +249,55 @@ impl Explainers {
         Ok(self.write_for(&brief)?.first(count))
     }
 
+    /// The agent's answer in the open form. A capable agent takes the long way: it plans the
+    /// film, writes the scenes to the plan, then reviews its own draft twice against a
+    /// checklist; each step that fails only costs the step, never the film. A small local
+    /// model is asked once.
+    ///
+    /// # Complexity
+    /// O(1) calls to the model, five at most, each O(n) in the size of the texts.
+    fn think(
+        &self,
+        skills: &Path,
+        topic: &str,
+        policy: &Policy,
+        built: &dyn Fn(&Entity) -> Option<String>,
+    ) -> Result<String, Error> {
+        let writer = instructions_open(skills);
+        if !self.tools.deep() {
+            return self
+                .tools
+                .write(&writer, topic, &schema_open())
+                .map_err(Error::Tool);
+        }
+        let plan = self
+            .tools
+            .write(PLAN_TASK, topic, &plan_schema())
+            .ok()
+            .filter(|p| serde_json::from_str::<Value>(p).is_ok());
+        let brief = plan.as_ref().map_or_else(
+            || topic.to_owned(),
+            |plan| format!("{topic}\n\nFollow this plan (it is yours, from before):\n{plan}"),
+        );
+        let mut draft = self
+            .tools
+            .write(&writer, &brief, &schema_open())
+            .map_err(Error::Tool)?;
+        let editor = format!("{writer}\n\n{REVIEW_TASK}");
+        for _ in 0..REVIEWS {
+            let sent = format!(
+                "Request: {topic}\n\nPlan: {}\n\nDraft: {draft}",
+                plan.as_deref().unwrap_or("(none)")
+            );
+            match self.tools.write(&editor, &sent, &schema_open()) {
+                // A rewrite that cannot be read is dropped; the draft before it stands.
+                Ok(better) if read_open(&better, policy, built).is_ok() => draft = better,
+                _ => break,
+            }
+        }
+        Ok(draft)
+    }
+
     /// The agent's draft for `topic`, after the checks of the caller.
     ///
     /// # Complexity
@@ -278,10 +331,7 @@ impl Explainers {
                 })
         };
         let _held = lock(&self.thinking);
-        let open = self
-            .tools
-            .write(&instructions_open(&skills), topic, &schema_open())
-            .map_err(Error::Tool)?;
+        let open = self.think(&skills, topic, &policy, &built)?;
         // A model that cannot follow the open form is asked again with the closed list.
         if let Ok(mut draft) = read_open(&open, &policy, &built) {
             // Every real thing is shaped from a picture when it can be, so nobody has to ask
@@ -1228,6 +1278,7 @@ mod tests {
         corner: Vec<u8>,
         left: usize,
         carded: Vec<String>,
+        deep: bool,
     }
 
     #[derive(Default, Clone)]
@@ -1324,6 +1375,9 @@ mod tests {
                 }
             }
             Ok(())
+        }
+        fn deep(&self) -> bool {
+            self.0.lock().unwrap().deep
         }
         fn write(&self, skill: &str, topic: &str, _: &Value) -> Result<String, String> {
             let told = (skill.to_owned(), topic.to_owned());
@@ -1855,6 +1909,28 @@ mod tests {
         let mut long = on_stage();
         long.card = "x".repeat(81);
         assert!(explainers.save(id, &long).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_capable_agent_plans_then_writes_then_reviews_twice_and_a_small_one_writes_once() {
+        let root = home("deep");
+        let fake = Fake::default();
+        let explainers = Explainers::new(&root, Arc::new(fake.clone()), (72, 128));
+        explainers.direct("SHIPTEST").unwrap();
+        assert_eq!(fake.0.lock().unwrap().told.len(), 1);
+        fake.0.lock().unwrap().told.clear();
+        fake.0.lock().unwrap().deep = true;
+        let draft = explainers.direct("SHIPTEST").unwrap();
+        assert_eq!(draft.lines.len(), 2);
+        let told = fake.0.lock().unwrap().told.clone();
+        assert_eq!(told.len(), 4, "plan, draft, two reviews");
+        assert_eq!(told[0].0, PLAN_TASK);
+        assert!(told[1].1.contains("Follow this plan"));
+        for review in &told[2..] {
+            assert!(review.0.contains(REVIEW_TASK));
+            assert!(review.1.contains("Draft: ") && review.1.contains("Plan: "));
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

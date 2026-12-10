@@ -1097,6 +1097,7 @@ mod tests {
             "id=\"activity\"",
             "/api/setup",
             "id=\"agentProvider\"",
+            "id=\"agentChip\"",
             "/api/agent",
         ] {
             assert!(page.contains(wanted), "{wanted}");

@@ -154,6 +154,14 @@ pub trait Tools: Send + Sync {
     fn write(&self, _skill: &str, _topic: &str, _schema: &Value) -> Result<String, String> {
         Err("no writer here".to_owned())
     }
+    /// Whether the agent is a capable one on the internet, worth the long way of planning,
+    /// drafting and reviewing; a small local model gets the short way.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn deep(&self) -> bool {
+        false
+    }
     /// Lays `voice` over `music` into `out`, the voice starting [`VOICE_DELAY`] seconds in.
     ///
     /// # Complexity
@@ -855,6 +863,14 @@ impl Tools for SystemTools {
     }
 
     /// Asks Ollama, which unloads the model again once it has answered.
+    ///
+    /// # Complexity
+    /// O(n) in the sizes of request and answer; the model dominates.
+    fn deep(&self) -> bool {
+        crate::cloud::Agent::load(&self.home.join("agent.json")).is_cloud()
+    }
+
+    /// Asks the chosen agent.
     ///
     /// # Complexity
     /// O(n) in the sizes of request and answer; the model dominates.

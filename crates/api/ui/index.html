@@ -163,7 +163,8 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 .beat input{flex:1 1 180px}
 .parts{display:flex;gap:8px;flex-wrap:wrap;margin:-10px 0 20px;padding-left:12px;border-left:3px solid var(--line)}
 .parts select{flex:1 1 130px;font-size:13px}
-#openSetup{margin-left:auto}
+#agentChip{margin-left:auto}
+#agentChip.on{color:var(--accent);font-weight:600}
 #openSetup b{display:inline-block;min-width:20px;margin-left:6px;padding:0 6px;border-radius:10px;background:var(--accent);color:#fff;font-size:12px;line-height:20px;text-decoration:none}
 .tool .lacks{display:block;margin-top:6px;font-size:13px;color:var(--accent)}
 #needs{margin-bottom:16px}
@@ -203,8 +204,9 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 <header>
   <button type="button" class="logo" id="home"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c2410c"/><path d="M22 10.5c-2-2.4-9-3-11 .4-2.2 3.800 2.600 5 5.400 5.600 3.400.800 6 2.200 4.200 5.200-2 3.200-8.400 2.800-10.800.2" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="24.500" cy="22.500" r="2.200" fill="#ffd9a8"/></svg>Sanggar</button>
   <nav id="steps" aria-label="Steps" hidden></nav>
+  <button type="button" class="link" id="agentChip" title="Who writes your films. Change it under Settings.">Agent: ...</button>
   <button type="button" class="link" id="openPublish">Publish</button>
-  <button type="button" class="link" id="openSetup">Setup</button>
+  <button type="button" class="link" id="openSetup">Settings</button>
   <button type="button" class="link" id="close" hidden title="Your progress is kept under Your work on the start page">Save and exit</button>
 </header>
 <p id="activity" role="status"></p>
@@ -333,13 +335,13 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 </section>
 
 <section data-screen="setup" hidden>
-  <h2>Get your studio ready</h2>
+  <h2>Settings</h2>
   <p class="lead">Everything runs on this Mac. Nothing is downloaded until you press a button, and a download that breaks off continues where it stopped.</p>
   <div id="partList"></div>
   <p><button type="button" class="btn" id="checkAgain">Check again</button></p>
 
-  <h3>Who writes your films</h3>
-  <p class="meta" id="agentNote">By default a small model on this Mac. You can switch on Claude or an OpenAI-compatible service: then the topic you type is sent to that service. The key is never typed here; it is read from an environment variable when Sanggar starts.</p>
+  <h3>Who writes your films (every kind of video)</h3>
+  <p class="meta" id="agentNote">By default a small model on this Mac, which writes in one go. Switch on a capable online agent and every film is planned first, written to that plan and then reviewed twice against an editor's checklist: slower and it costs a little at the provider, but much better. The topic you type is sent to that service. You can switch on Claude or an OpenAI-compatible service: then the topic you type is sent to that service. The key is never typed here; it is read from an environment variable when Sanggar starts.</p>
   <p class="field"><label for="agentProvider">Agent</label>
     <select id="agentProvider">
       <option value="ollama">On this Mac (Ollama) - private</option>
@@ -3032,6 +3034,8 @@ async function showAgent() {
   $("agentKeyEnv").value = one.key_env;
   $("agentMore").hidden = one.provider === "ollama";
   $("agentBase").parentElement.hidden = false;
+  $("agentChip").textContent = state.cloud ? `Agent: ${state.model} (deep)` : "Agent: this Mac";
+  $("agentChip").classList.toggle("on", state.cloud);
   $("agentStatus").textContent = !state.cloud ? "Local agent: nothing leaves this Mac."
     : state.key_present ? `Using ${state.model} online. Key found in ${state.key_variable}.`
     : `Missing: start Sanggar with ${state.key_variable} set, or the agent cannot answer.`;
@@ -3043,6 +3047,7 @@ $("agentSave").onclick = () => {
     .then(showAgent).catch(tell);
 };
 showAgent().catch(() => {});
+$("agentChip").onclick = openSetup;
 $("checkAgain").onclick = () => {
   partsDrawn = "";
   watchParts();
