@@ -754,6 +754,12 @@ def meshed(file, size_cm=0):
         for c in list(o.users_collection):
             c.objects.unlink(o)
         mesh = o.data
+        # The camera looks along y. A long thing seen end-on shows nothing of itself, so one whose
+        # length runs along y is turned broadside.
+        wide = [v.co.x for v in mesh.vertices]
+        deep = [v.co.y for v in mesh.vertices]
+        if max(deep) - min(deep) > 1.25 * (max(wide) - min(wide)):
+            mesh.transform(Matrix.Rotation(math.pi / 2, 4, "Z"))
         xs = [v.co.x for v in mesh.vertices]
         ys = [v.co.y for v in mesh.vertices]
         zs = [v.co.z for v in mesh.vertices]

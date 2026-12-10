@@ -985,4 +985,12 @@ mod tests {
         assert!(told.contains("7 or 8 scenes"), "{told}");
         assert!(told.contains("at most 55 characters"), "{told}");
     }
+
+    #[test]
+    fn a_mesh_whose_length_runs_towards_the_camera_is_turned_broadside() {
+        // Found on a motorbike made from a side photo: it came out end-on and tiny.
+        let world = include_str!("../../../helpers/stage/world.py");
+        assert!(world.contains("turned broadside"), "the rule is explained");
+        assert!(world.contains("1.25 * (max(wide) - min(wide))"));
+    }
 }
