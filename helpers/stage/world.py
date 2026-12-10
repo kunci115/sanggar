@@ -858,6 +858,20 @@ def floor_of(image):
         return (168, 170, 174)
 
 
+INDOORS = ("studio", "room", "office")
+HERO_LENGTH = 2.6  # metres: how long a lone product is drawn at least, so it fills the picture
+
+
+def hero_boost(thing, custom):
+    """How much larger a lone made thing (a shoe, a cup) is drawn so that it is the picture
+    and not a speck: 1 for what already fills it. O(1)."""
+    made = custom.get(thing) or {}
+    if not made.get("mesh"):
+        return 1.0
+    length = drawn_length(made.get("size_cm")) * SPOTS[1][0][3]
+    return max(1.0, min(4.0, HERO_LENGTH / length))
+
+
 def backdrop(path, y=6.5, wide=15.0):
     """A painted picture standing behind the things, lit by itself so it keeps its colours.
     O(1) in the picture; a missing or unreadable file leaves the built place as it was."""
@@ -892,7 +906,8 @@ def backdrop(path, y=6.5, wide=15.0):
 def compose(spec):
     """Builds the scene `spec` names; returns how it moves and how it is looked at."""
     PLACES.get(spec.get("place"), park)()
-    if spec.get("backdrop"):
+    # A painted view replaces only a room: parks and rivers keep their trees and water.
+    if spec.get("backdrop") and spec.get("place") in INDOORS:
         backdrop(spec["backdrop"])
     custom = spec.get("custom") or {}
     listed = [t for t in spec.get("things", []) if t.get("thing") == "person" or t.get("thing") in THINGS or t.get("thing") in custom][:3]
@@ -903,6 +918,8 @@ def compose(spec):
     weather_move, rise = make_weather(spec.get("weather") or [])
     moves.append(weather_move)
     for order, (one, (x, y, z, size)) in enumerate(zip(listed, SPOTS[len(listed)])):
+        if len(listed) == 1 and one["thing"] != "person":
+            size *= hero_boost(one["thing"], custom)
         action = one.get("action") if one.get("action") in ACTIONS else "appear"
         # Only people and vehicles travel; anything else would just leave the picture.
         if action in ("walk_in", "walk_out") and one["thing"] != "person" and one["thing"] not in VEHICLES:

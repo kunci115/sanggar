@@ -175,12 +175,15 @@ impl Agent {
                 url: "https://api.anthropic.com/v1/messages".to_owned(),
                 headers: vec![
                     ("x-api-key".to_owned(), key.to_owned()),
-                    ("anthropic-version".to_owned(), "2023-06-01".to_owned()),
+                    ("anthropic-version".to_owned(), "2026-10-21".to_owned()),
                 ],
+                // The newest models refuse sampling settings and always think first, so
+                // there is no temperature and the budget covers thinking and the answer.
                 body: json!({
-                    "model": self.model_name(), "max_tokens": 4096, "temperature": 0.4,
+                    "model": self.model_name(), "max_tokens": 16000,
                     "system": system,
                     "messages": [{ "role": "user", "content": topic }],
+                    "output_config": { "format": { "type": "json_schema", "schema": strict(schema) } },
                 }),
             };
         }
@@ -210,7 +213,12 @@ impl Agent {
     #[must_use]
     pub fn text_of(&self, answer: &Value) -> Option<String> {
         let text = if self.provider == "anthropic" {
-            answer.pointer("/content/0/text")
+            // The answer may start with thinking blocks: take the first block of text.
+            answer
+                .get("content")
+                .and_then(Value::as_array)
+                .and_then(|blocks| blocks.iter().find(|b| b["type"] == "text"))
+                .and_then(|block| block.get("text"))
         } else {
             answer.pointer("/choices/0/message/content")
         }?
@@ -231,7 +239,8 @@ impl Agent {
             .ok_or_else(|| format!("the cloud agent needs its key in the {name} variable"))?;
         let request = self.request(key.trim(), skill, topic, schema);
         let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(180)))
+            .timeout_global(Some(std::time::Duration::from_secs(300)))
+            .http_status_as_error(false)
             .build()
             .into();
         let mut call = agent
@@ -240,13 +249,54 @@ impl Agent {
         for (name, value) in &request.headers {
             call = call.header(name, value);
         }
-        let answer = call
+        let mut response = call
             .send(request.body.to_string())
-            .and_then(|mut r| r.body_mut().read_to_string())
+            .map_err(|e| format!("the cloud agent could not answer: {e}"))?;
+        let status = response.status().as_u16();
+        let answer = response
+            .body_mut()
+            .read_to_string()
             .map_err(|e| format!("the cloud agent could not answer: {e}"))?;
         let answer: Value = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
+        if status >= 400 {
+            let why = answer
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("no reason given");
+            return Err(format!("the cloud agent refused ({status}): {why}"));
+        }
         self.text_of(&answer)
             .ok_or_else(|| "the cloud agent answered without JSON".to_owned())
+    }
+}
+
+/// The schema in the form the provider's guaranteed-JSON mode takes: every object closed to
+/// other fields, and the size limits it does not know left out (the agent is still told them
+/// in words).
+///
+/// # Complexity
+/// O(n) in the size of the schema.
+#[must_use]
+pub fn strict(schema: &Value) -> Value {
+    match schema {
+        Value::Object(fields) => {
+            let mut kept: serde_json::Map<String, Value> = fields
+                .iter()
+                .filter(|(key, _)| {
+                    !matches!(
+                        key.as_str(),
+                        "minimum" | "maximum" | "minLength" | "maxLength" | "minItems" | "maxItems"
+                    )
+                })
+                .map(|(key, value)| (key.clone(), strict(value)))
+                .collect();
+            if kept.get("type").is_some_and(|t| t == "object") {
+                kept.insert("additionalProperties".to_owned(), Value::Bool(false));
+            }
+            Value::Object(kept)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(strict).collect()),
+        other => other.clone(),
     }
 }
 
@@ -314,6 +364,39 @@ mod tests {
         let system = ask.body["system"].as_str().unwrap();
         assert!(system.starts_with("be brief") && system.contains("\"type\":\"object\""));
         assert_eq!(ask.body["model"], "claude-sonnet-5-5");
+        assert!(
+            ask.body.get("temperature").is_none(),
+            "the newest models refuse it"
+        );
+        assert_eq!(ask.body["output_config"]["format"]["type"], "json_schema");
+    }
+
+    #[test]
+    fn the_schema_is_closed_and_loses_the_limits_the_provider_does_not_know() {
+        let open = json!({ "type": "object", "properties": {
+            "n": { "type": "integer", "minimum": 1, "maximum": 5 },
+            "list": { "type": "array", "minItems": 4, "items": { "type": "object", "properties": {} } },
+            "kind": { "enum": ["a", "b"] } } });
+        let shut = strict(&open);
+        assert_eq!(shut["additionalProperties"], false);
+        assert_eq!(
+            shut["properties"]["list"]["items"]["additionalProperties"],
+            false
+        );
+        assert!(shut["properties"]["n"].get("minimum").is_none());
+        assert!(shut["properties"]["list"].get("minItems").is_none());
+        assert_eq!(shut["properties"]["kind"]["enum"][1], "b");
+    }
+
+    #[test]
+    fn thinking_blocks_before_the_text_are_skipped() {
+        let answer = json!({"content": [
+            {"type": "thinking", "thinking": "{not this}"},
+            {"type": "text", "text": "{\"scenes\": []}"}]});
+        assert_eq!(
+            agent("anthropic").text_of(&answer).as_deref(),
+            Some("{\"scenes\": []}")
+        );
     }
 
     #[test]
@@ -331,7 +414,8 @@ mod tests {
 
     #[test]
     fn the_json_is_picked_out_of_whatever_the_provider_wrapped_it_in() {
-        let wrapped = json!({"content": [{"text": "```json\n{\"scenes\": []}\n```"}]});
+        let wrapped =
+            json!({"content": [{"type": "text", "text": "```json\n{\"scenes\": []}\n```"}]});
         assert_eq!(
             agent("anthropic").text_of(&wrapped).as_deref(),
             Some("{\"scenes\": []}")
