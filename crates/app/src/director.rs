@@ -201,7 +201,7 @@ pub fn instructions(skills: &Path) -> String {
     format!(
         "You write and direct a short vertical 3D explainer. Answer with JSON only, 5 to 7 scenes. \
          'line' is what the narrator says, at most 90 characters, in exactly the language the request is written in: an English request gets English lines, an Indonesian request Indonesian lines, and never another language. \
-         Each scene has a 'place' and 2 or 3 'things', each with an 'action'.\n\n{SKILL}\n{own}\n\
+         Each scene has a 'place' and 1 to 3 'things', each with an 'action'. Put in a scene only what its line is about: never add water, rain, arrows or any other thing just to fill the picture.\n\n{SKILL}\n{own}\n\
          The things and what each can stand for: {}.",
         things.join("; ")
     )
@@ -950,5 +950,13 @@ mod tests {
         assert!(!told.contains("NEVER") && told.contains("piggy_bank = saving up"));
         assert!(instructions(Path::new("/no/such")).contains("Short vertical"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_director_is_told_not_to_fill_a_scene_with_things_its_line_is_not_about() {
+        let told = instructions(Path::new("/nonexistent"));
+        assert!(told.contains("1 to 3 'things'"), "{told}");
+        assert!(told.contains("never add water, rain, arrows"), "{told}");
+        assert!(!told.contains("2 or 3 'things'"), "{told}");
     }
 }

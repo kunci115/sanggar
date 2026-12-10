@@ -65,6 +65,14 @@ fn one(
             explainers.render(id)?;
             Ok(reply(202, &json!({})))
         }
+        ("GET", ["check"]) => Ok(match explainers.check(id) {
+            Ok(report) => reply(200, &json!(report)),
+            Err(why) => refusal(409, &why),
+        }),
+        ("GET", ["sheet"]) => Ok(match explainers.sheet(id) {
+            Ok(path) => sent("image/png", path),
+            Err(why) => refusal(409, &why),
+        }),
         ("GET", ["video"]) => Ok(sent(
             "video/mp4",
             explainers.video(id).ok_or(Error::Missing)?,

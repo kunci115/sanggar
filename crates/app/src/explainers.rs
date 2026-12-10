@@ -67,7 +67,13 @@ pub struct Explainer {
     /// 1080 wide rather than 720.
     #[serde(default)]
     pub hd: bool,
+    /// Words set as an animated card after the last scene; empty for none.
+    #[serde(default)]
+    pub card: String,
 }
+
+/// The most characters an end card carries.
+pub const MOST_CARD: usize = 80;
 
 /// The explainers under one folder.
 pub struct Explainers {
@@ -470,6 +476,27 @@ impl Explainers {
         Ok(())
     }
 
+    /// What the film check finds in a finished film.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    pub fn check(&self, id: u32) -> Result<crate::review::Report, String> {
+        let video = self.video(id).ok_or("the film is not made yet")?;
+        Ok(crate::review::read(&self.tools.inspect(&video)?))
+    }
+
+    /// A contact sheet of a finished film, drawn when asked for and kept beside it.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    pub fn sheet(&self, id: u32) -> Result<PathBuf, String> {
+        let video = self.video(id).ok_or("the film is not made yet")?;
+        let out = self.folder(id).join("sheet.png");
+        let seconds = self.check(id).map(|r| r.seconds).unwrap_or(0.0);
+        self.tools.sheet(&video, seconds, &out)?;
+        Ok(out)
+    }
+
     /// How the last film of a project stands.
     ///
     /// # Complexity
@@ -831,13 +858,32 @@ fn film(
             drawn(&words, size, encoder.as_mut(), progress)?;
         }
         encoder.finish()?;
-        std::fs::rename(&part, &video).map_err(|e| e.to_string())
+        std::fs::rename(&part, &video).map_err(|e| e.to_string())?;
+        add_card(tools, &one.card, &video)
     })();
     if made.is_err() {
         // A half-made file is of no use; it may not even exist.
         let _ = std::fs::remove_file(&part);
     }
     made
+}
+
+/// Sets the closing words as an animated card after the film. A film that cannot be given one
+/// (no Chrome, no Node) stays as it is.
+///
+/// # Complexity
+/// O(f p) for f frames of p pixels.
+fn add_card(tools: &dyn Tools, card: &str, film: &Path) -> Result<(), String> {
+    let words: String = card.chars().take(MOST_CARD).collect();
+    if words.trim().is_empty() {
+        return Ok(());
+    }
+    let carded = film.with_extension("carded");
+    if tools.end_card(film, words.trim(), &carded).is_ok() {
+        std::fs::rename(&carded, film).map_err(|e| e.to_string())?;
+    }
+    let _ = std::fs::remove_file(&carded);
+    Ok(())
 }
 
 /// Refuses what could not be drawn or spoken. A draft may still be unfinished.
@@ -891,6 +937,9 @@ fn check(one: &Explainer) -> Result<(), Error> {
     }
     if one.labels.iter().any(|label| label.chars().count() > 24) {
         return refuse("a label is limited to 24 characters");
+    }
+    if one.card.chars().count() > MOST_CARD {
+        return refuse("the closing card is limited to 80 characters");
     }
     if one.language.chars().count() > 20 {
         return refuse("the language name is too long");
@@ -1073,6 +1122,7 @@ mod tests {
         told: Vec<(String, String)>,
         corner: Vec<u8>,
         left: usize,
+        carded: Vec<String>,
     }
 
     #[derive(Default, Clone)]
@@ -1117,6 +1167,12 @@ mod tests {
         }
         fn can_shape(&self) -> bool {
             true
+        }
+        fn end_card(&self, film: &Path, words: &str, out: &Path) -> Result<(), String> {
+            self.0.lock().unwrap().carded.push(words.to_owned());
+            std::fs::copy(film, out)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         }
         fn shape(&self, picture: &Path, out: &Path) -> Result<(), String> {
             assert!(picture.is_file(), "the picture was drawn first");
@@ -1670,5 +1726,30 @@ mod tests {
         assert_eq!(read_times("0.0\n"), None);
         assert_eq!(read_times("2 1\n"), None);
         assert_eq!(read_times(""), None);
+    }
+
+    #[test]
+    fn a_stage_film_ends_on_its_card_only_when_it_has_one() {
+        let root = home("card");
+        let fake = Fake::default();
+        let explainers = Explainers::new(&root, Arc::new(fake.clone()), (72, 128));
+        let id = explainers.create("Gold").unwrap();
+        explainers.save(id, &on_stage()).unwrap();
+        explainers.render(id).unwrap();
+        assert_eq!(finished(&explainers, id), Render::Done);
+        assert!(fake.0.lock().unwrap().carded.is_empty());
+        let mut with = on_stage();
+        with.card = "Patience finds gold".into();
+        explainers.save(id, &with).unwrap();
+        explainers.render(id).unwrap();
+        assert_eq!(finished(&explainers, id), Render::Done);
+        assert_eq!(
+            fake.0.lock().unwrap().carded,
+            vec!["Patience finds gold".to_owned()]
+        );
+        let mut long = on_stage();
+        long.card = "x".repeat(81);
+        assert!(explainers.save(id, &long).is_err());
+        let _ = std::fs::remove_dir_all(root);
     }
 }
