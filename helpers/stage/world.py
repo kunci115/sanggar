@@ -588,6 +588,15 @@ def space():
     disc(3.4, 0.05, (3.2, 6.3, 6.0), (222, 190, 150))
 
 
+def river():
+    """Grass with a band of water across the middle, where the things stand."""
+    terrain(0.0, lambda x, y: 0.1 * math.sin(x * 0.4 + y * 0.3), (84, 140, 76))
+    box((40, 4.6, 0.3), (0, 0.0, 0.0), (52, 112, 170), bevel=0, rough=0.1, glow=0.08)
+    random.seed(5)
+    for x in (-6.5, -4.2, 4.4, 6.6):
+        parts.tree((x, random.uniform(5.0, 9.0), 0.0), random.uniform(0.9, 1.3))
+
+
 def underwater():
     far_wall((22, 96, 132), (214, 190, 140))
     random.seed(8)
@@ -599,9 +608,9 @@ def underwater():
 
 
 PLACES = {"park": park, "city": city, "room": room, "office": office, "night": night, "desert": desert, "studio": studio,
-          "sea": sea, "beach": beach, "forest": forest, "mountain": mountain, "snow": snow, "space": space, "underwater": underwater}
+          "sea": sea, "beach": beach, "forest": forest, "mountain": mountain, "snow": snow, "space": space, "underwater": underwater, "river": river}
 VEHICLES = {"car", "motorbike", "truck", "bus", "plane", "ship"}
-ACTIONS = ["still", "walk_in", "walk_out", "appear", "grow", "shrink", "fall", "rise", "shake", "spin", "bounce", "sink"]
+ACTIONS = ["still", "walk_in", "walk_out", "appear", "grow", "shrink", "fall", "rise", "shake", "spin", "bounce", "sink", "hop_across"]
 
 # Where the first, second, ... thing stands (x, y, height, size), by how many there are. The
 # third kind of spot hovers above, where nothing can hide it.
@@ -635,6 +644,9 @@ def acting(action, k, t):
         turn = math.tau * ease(k)  # a whole turn, so it ends facing the viewer
     elif action == "bounce":
         off.z = 0.7 * abs(math.sin(t * 5))
+    elif action == "hop_across":
+        # Hops from one side of the picture to the other, landing on whatever is in between.
+        off.x, off.z = -3.4 + 6.8 * ease(min(k, 1.0)), 0.45 + 0.3 * abs(math.sin(k * math.pi * 5))
     elif action == "sink":
         off.z, lean = -2.6 * ease(k), 0.28 * ease(k)  # goes down tilting, below the water
     return off, size, turn, lean

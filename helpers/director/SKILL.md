@@ -23,6 +23,9 @@ description: How to write and picture a short vertical explainer. Read by the st
 - No two scenes in a row with the same things. Change the place when the story moves on.
 - Let the action carry the meaning: money running out shrinks, bad news falls, worry shakes,
   a solution bounces or grows.
+- Crossing something (a river, a bridge made of animals): set the place to river, list the
+  things that make the bridge first with action still, and the one crossing last with action
+  hop_across, so it hops over them from one side to the other.
 
 <!-- Distilled, in our own words, from MIT-licensed skills:
      https://github.com/iart-ai/motion-skills (explainer-video),

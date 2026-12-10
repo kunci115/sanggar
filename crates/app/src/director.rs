@@ -19,7 +19,7 @@ const SKILL: &str = include_str!("../../../helpers/director/SKILL.md");
 const OWN_SKILLS: usize = 6000;
 
 /// Where a scene can be set (`PLACES` in helpers/stage/world.py).
-pub const PLACES: [&str; 14] = [
+pub const PLACES: [&str; 15] = [
     "park",
     "city",
     "room",
@@ -34,11 +34,22 @@ pub const PLACES: [&str; 14] = [
     "snow",
     "space",
     "underwater",
+    "river",
 ];
 
 /// What a thing can do. People and vehicles can also travel, which the 3D program decides.
-pub const ACTIONS: [&str; 10] = [
-    "appear", "grow", "shrink", "fall", "shake", "bounce", "rise", "spin", "still", "sink",
+pub const ACTIONS: [&str; 11] = [
+    "appear",
+    "grow",
+    "shrink",
+    "fall",
+    "shake",
+    "bounce",
+    "rise",
+    "spin",
+    "still",
+    "sink",
+    "hop_across",
 ];
 
 /// Everything that can stand in a scene, with what it can stand for.
@@ -958,5 +969,13 @@ mod tests {
         assert!(told.contains("1 to 3 'things'"), "{told}");
         assert!(told.contains("never add water, rain, arrows"), "{told}");
         assert!(!told.contains("2 or 3 'things'"), "{told}");
+    }
+
+    #[test]
+    fn a_scene_can_be_set_on_a_river_and_a_thing_can_cross_it() {
+        assert!(PLACES.contains(&"river"));
+        assert!(ACTIONS.contains(&"hop_across"));
+        let world = include_str!("../../../helpers/stage/world.py");
+        assert!(world.contains("\"river\": river") && world.contains("\"hop_across\"]"));
     }
 }
