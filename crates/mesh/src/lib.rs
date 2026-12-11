@@ -8,6 +8,7 @@
 mod bake;
 mod bvh;
 mod clean;
+mod cutout;
 mod glb;
 mod read;
 mod refine;
@@ -20,11 +21,13 @@ mod write;
 pub use bake::{Baked, bake};
 pub use bvh::{Bvh, Hit};
 pub use clean::drop_small_islands;
+pub use cutout::{cut_out, cut_out_file};
 pub use glb::read_glb;
 pub use read::read_obj;
-pub use refine::{Light, refine};
+pub use refine::{Light, refine, refine_glb};
 pub use repair::{
-    fill_holes, orient_outward, remove_degenerate, remove_duplicate_faces, tidy, unify_orientations,
+    drop_floor_slab, fill_holes, orient_outward, remove_degenerate, remove_duplicate_faces, tidy,
+    unify_orientations,
 };
 pub use simplify::simplify;
 pub use unwrap::unwrap;

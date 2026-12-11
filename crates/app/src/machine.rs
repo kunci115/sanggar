@@ -447,6 +447,59 @@ impl SystemTools {
             .map_err(|why| format!("the scan could not be made into a light mesh: {why}"))
     }
 
+    /// The TRELLIS.2 model (MLX, 8 bit, in the studio's `trellis2` folder) builds a dense textured
+    /// model from one picture; the mesh is made light and baked here, in Rust. Stops after thirty
+    /// minutes. The model needs about 14 GB, so the studio's other programs must not run with it.
+    ///
+    /// # Complexity
+    /// O(w·h + n log n); the model dominates.
+    pub fn photo_with(&self, picture: &Path, out: &Path) -> Result<(), String> {
+        let folder = self.home.join("trellis2");
+        let program = folder.join(".venv/bin/mlx-spatial-trellis2");
+        let weights = folder.join("weights/trellis2-mlx-8bit");
+        if !program.is_file() || !weights.is_dir() {
+            return Err("the picture-to-3D model is not installed (home/trellis2)".to_owned());
+        }
+        let work = out.parent().unwrap_or(picture).join("trellis");
+        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        let cut = work.join("object.png");
+        sanggar_mesh::cut_out_file(picture, &cut, 24)?;
+        let mut child = Command::new(&program)
+            .current_dir(&work)
+            .arg("generate-textured")
+            .arg(&weights)
+            .arg(&cut)
+            .arg("--dino-root")
+            .arg(weights.join("dinov3"))
+            .arg("--rmbg-root")
+            .arg(weights.join("rmbg"))
+            .args(["--output", "outputs/model/model.glb"])
+            .args(["--pipeline-type", "512", "--seed", "42"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let began = std::time::Instant::now();
+        while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            if began.elapsed() > std::time::Duration::from_secs(1800) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_dir_all(&work);
+                return Err("the model ran longer than thirty minutes".to_owned());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        let glb = work.join("outputs/model/model.glb");
+        let made = if glb.is_file() {
+            sanggar_mesh::refine_glb(&glb, out, 40_000, 2048)
+        } else {
+            Err("the model made no shape from the picture".to_owned())
+        };
+        let _ = std::fs::remove_dir_all(&work);
+        made
+    }
+
     /// Fits the meshes listed in `manifest` into one PLY at `out`, with numpy.
     ///
     /// # Complexity

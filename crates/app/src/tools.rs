@@ -179,6 +179,15 @@ pub trait Tools: Send + Sync {
         Err("no photogrammetry here".to_owned())
     }
 
+    /// Makes a light textured PLY at `out` (with its pictures beside it) from one picture of an
+    /// object on a plain background.
+    ///
+    /// # Complexity
+    /// O(w·h + n log n): the model dominates.
+    fn photo(&self, _picture: &Path, _out: &Path) -> Result<(), String> {
+        Err("no picture-to-3D model here".to_owned())
+    }
+
     /// Writes about `count` sharp, evenly spaced pictures of `video` into `folder`. How many.
     ///
     /// # Complexity
@@ -931,6 +940,15 @@ impl Tools for SystemTools {
     fn scan(&self, photos: &Path, out: &Path) -> Result<(), String> {
         let _turn = self.room.take("Making a 3D model from photographs");
         self.scan_with(photos, out)
+    }
+
+    /// One picture to a 3D model, holding the room while it works.
+    ///
+    /// # Complexity
+    /// O(w·h + n log n): the model dominates.
+    fn photo(&self, picture: &Path, out: &Path) -> Result<(), String> {
+        let _turn = self.room.take("Making a 3D model from one picture");
+        self.photo_with(picture, out)
     }
 
     /// Pictures from a video, with `ffmpeg`.

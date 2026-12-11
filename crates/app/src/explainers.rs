@@ -680,6 +680,41 @@ impl Explainers {
         Library::new(home.join("assets")).put_mesh(name, words, size_cm, &ply)
     }
 
+    /// Makes a 3D shape kept as `name` from one picture of an object on a plain background.
+    ///
+    /// # Complexity
+    /// O(b + w·h + n log n) in the picture's bytes, pixels and the model's faces; the model
+    /// dominates.
+    pub fn keep_photo(
+        &self,
+        name: &str,
+        words: Vec<String>,
+        size_cm: u32,
+        picture: &[u8],
+    ) -> Result<(), String> {
+        if !is_built(name) {
+            return Err("the name is c_ and 1 to 21 of a to z, 0 to 9 or _".to_owned());
+        }
+        if !(5..=3000).contains(&size_cm) {
+            return Err("the size is 5 to 3000 cm".to_owned());
+        }
+        if picture.is_empty() {
+            return Err("send the picture as the body".to_owned());
+        }
+        let work = std::env::temp_dir().join(format!("sanggar-photo-{}-{name}", unique()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        let file = work.join("picture.png");
+        let ply = work.join("model.ply");
+        let home = self.root.parent().unwrap_or(&self.root);
+        let made = std::fs::write(&file, picture)
+            .map_err(|e| e.to_string())
+            .and_then(|()| self.tools.photo(&file, &ply))
+            .and_then(|()| Library::new(home.join("assets")).put_mesh(name, words, size_cm, &ply));
+        let _ = std::fs::remove_dir_all(work);
+        made
+    }
+
     /// Cuts a video that goes once around an object into pictures, and makes them into a 3D shape
     /// kept as `name` (see `keep_scan`).
     ///
@@ -1678,6 +1713,11 @@ mod tests {
             self.0.lock().unwrap().scanned = count;
             std::fs::write(out, "ply\n").map_err(|e| e.to_string())
         }
+        fn photo(&self, picture: &Path, out: &Path) -> Result<(), String> {
+            self.0.lock().unwrap().scanned =
+                std::fs::read(picture).map_err(|e| e.to_string())?.len();
+            std::fs::write(out, "ply\n").map_err(|e| e.to_string())
+        }
         fn frames(&self, video: &Path, folder: &Path, count: usize) -> Result<usize, String> {
             let long = std::fs::read(video).map_err(|e| e.to_string())?.len() > 3;
             std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
@@ -2172,6 +2212,30 @@ mod tests {
                 .keep_scan("c_bike", words(), 200, &root.join("none"))
                 .is_err()
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn one_picture_makes_a_shape_and_a_bad_request_makes_nothing() {
+        let root = home("photo3d");
+        std::fs::create_dir_all(&root).unwrap();
+        let fake = Fake::default();
+        let explainers =
+            Explainers::new(&root.join("explainers"), Arc::new(fake.clone()), (72, 128));
+        let words = || vec!["vase".to_owned()];
+        assert!(explainers.keep_photo("c_vase", words(), 30, b"").is_err());
+        assert!(explainers.keep_photo("vase", words(), 30, b"png").is_err());
+        assert!(explainers.keep_photo("c_vase", words(), 1, b"png").is_err());
+        assert!(!root.join("assets/c_vase.ply").exists(), "nothing was kept");
+        explainers
+            .keep_photo("c_vase", words(), 30, b"picture")
+            .unwrap();
+        assert_eq!(
+            fake.0.lock().unwrap().scanned,
+            7,
+            "the model saw the picture"
+        );
+        assert!(root.join("assets/c_vase.ply").is_file());
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -24,6 +24,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("POST", ["shape"]) => keep_shape(studio, query, body),
         ("POST", ["scan"]) => keep_scan(studio, body),
         ("POST", ["scan-video"]) => keep_scan_video(studio, query, body),
+        ("POST", ["photo-to-3d"]) => keep_photo(studio, query, body),
         ("POST", ["scene"]) => scene(studio, body),
         (_, [id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, id, rest, query, body),
@@ -221,6 +222,29 @@ fn keep_scan_video(studio: &Studio, query: &str, body: &[u8]) -> Result<Outgoing
         .collect();
     Ok(
         match studio.explainers().keep_scan_video(name, words, size, body) {
+            Ok(()) => reply(201, &json!({ "name": name })),
+            Err(why) => refusal(400, &why),
+        },
+    )
+}
+
+/// A 3D shape from one picture (the body) of an object on a plain background.
+///
+/// # Complexity
+/// O(b + w·h + n log n) in the picture and the model's faces; the model dominates.
+fn keep_photo(studio: &Studio, query: &str, body: &[u8]) -> Result<Outgoing, Error> {
+    let name = parameter(query, "name").unwrap_or_default();
+    let Some(size) = parameter(query, "size_cm").and_then(|v| v.parse().ok()) else {
+        return Ok(refusal(400, "`size_cm` must be a number"));
+    };
+    let words: Vec<String> = parameter(query, "words")
+        .unwrap_or_default()
+        .split(',')
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    Ok(
+        match studio.explainers().keep_photo(name, words, size, body) {
             Ok(()) => reply(201, &json!({ "name": name })),
             Err(why) => refusal(400, &why),
         },
@@ -439,6 +463,23 @@ mod tests {
         let bench = Bench::new("scanvideo");
         let said = |query: &str| {
             let out = bench.raw("POST", "/scan-video", query, &json!({}));
+            let why: Value = serde_json::from_slice(&out.body).unwrap_or(Value::Null);
+            (
+                out.status,
+                why["error"].as_str().unwrap_or_default().to_owned(),
+            )
+        };
+        assert_eq!(said("").0, 400, "no size");
+        let (status, why) = said("name=bike&size_cm=200");
+        assert_eq!(status, 400, "bad name");
+        assert!(why.contains("c_"), "{why}");
+    }
+
+    #[test]
+    fn a_picture_to_3d_needs_a_size_a_name_and_a_picture() {
+        let bench = Bench::new("photo3d");
+        let said = |query: &str| {
+            let out = bench.raw("POST", "/photo-to-3d", query, &json!({}));
             let why: Value = serde_json::from_slice(&out.body).unwrap_or(Value::Null);
             (
                 out.status,
