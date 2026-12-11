@@ -2,7 +2,7 @@
 
 use image::RgbImage;
 
-use crate::bake::{Baked, bake};
+use crate::bake::{Baked, bake_with};
 use crate::{Mesh, simplify, tidy, unwrap};
 
 /// A light mesh with the pictures that make it look like the dense one.
@@ -21,13 +21,14 @@ pub struct Light {
 pub fn refine(
     dense: &Mesh,
     colour: Option<&RgbImage>,
+    material: Option<&RgbImage>,
     faces: usize,
     size: u32,
 ) -> Result<Light, String> {
     let mut high = dense.clone();
     tidy(&mut high);
     let mesh = unwrap(&simplify(&high, faces)?, size)?;
-    let baked = bake(&mesh, &high, colour, size);
+    let baked = bake_with(&mesh, &high, colour, material, size);
     Ok(Light { mesh, baked })
 }
 
@@ -43,16 +44,21 @@ pub fn refine_glb(
     faces: usize,
     size: u32,
 ) -> Result<(), String> {
-    let (mut dense, colour) = crate::read_glb(glb)?;
+    let (mut dense, colour, material) = crate::read_glb_pbr(glb)?;
     dense.y_up_to_z_up();
     crate::drop_floor_slab(&mut dense, 0.02);
-    let light = refine(&dense, colour.as_ref(), faces, size)?;
+    let light = refine(&dense, colour.as_ref(), material.as_ref(), faces, size)?;
     crate::write_ply(&light.mesh, out)?;
     light
         .baked
         .albedo
         .save(out.with_extension("albedo.png"))
         .map_err(|e| e.to_string())?;
+    if let Some(material) = &light.baked.material {
+        material
+            .save(out.with_extension("material.png"))
+            .map_err(|e| e.to_string())?;
+    }
     light
         .baked
         .normal

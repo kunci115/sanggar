@@ -438,7 +438,7 @@ impl Library {
         let file = format!("{name}.ply");
         std::fs::copy(ply, self.dir.join(&file)).map_err(|e| e.to_string())?;
         // A scan keeps its colour and surface detail in pictures beside the mesh.
-        for kind in ["albedo", "normal"] {
+        for kind in ["albedo", "normal", "material"] {
             let beside = ply.with_extension(format!("{kind}.png"));
             let kept = self.dir.join(format!("{name}.{kind}.png"));
             if beside.is_file() {
@@ -608,10 +608,12 @@ mod tests {
         std::fs::write(&ply, "ply\n").unwrap();
         std::fs::write(dir.join("in.albedo.png"), "a").unwrap();
         std::fs::write(dir.join("in.normal.png"), "n").unwrap();
+        std::fs::write(dir.join("in.material.png"), "m").unwrap();
         let library = Library::new(dir.join("assets"));
         library.put_mesh("c_bike", vec![], 200, &ply).unwrap();
         assert!(dir.join("assets/c_bike.albedo.png").is_file());
         assert!(dir.join("assets/c_bike.normal.png").is_file());
+        assert!(dir.join("assets/c_bike.material.png").is_file());
         std::fs::remove_file(dir.join("in.albedo.png")).unwrap();
         std::fs::remove_file(dir.join("in.normal.png")).unwrap();
         library.put_mesh("c_bike", vec![], 200, &ply).unwrap();

@@ -10,6 +10,7 @@ mod bvh;
 mod clean;
 mod cutout;
 mod glb;
+mod inpaint;
 mod read;
 mod refine;
 mod repair;
@@ -18,11 +19,12 @@ mod topology;
 mod unwrap;
 mod write;
 
-pub use bake::{Baked, bake};
+pub use bake::{Baked, bake, bake_with};
 pub use bvh::{Bvh, Hit};
 pub use clean::drop_small_islands;
 pub use cutout::{cut_out, cut_out_file};
-pub use glb::read_glb;
+pub use glb::{GlbParts, read_glb, read_glb_pbr};
+pub use inpaint::telea;
 pub use read::read_obj;
 pub use refine::{Light, refine, refine_glb};
 pub use repair::{

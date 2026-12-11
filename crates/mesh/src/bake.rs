@@ -15,6 +15,9 @@ pub struct Baked {
     /// The surface direction in each texel's own frame (x along u, y along v, z out), the way
     /// glTF and Blender read a normal map.
     pub normal: RgbImage,
+    /// Roughness in green and metal in blue, the way glTF packs them, when the dense model had
+    /// such a picture.
+    pub material: Option<RgbImage>,
 }
 
 /// How far a ray starts above the light surface, and the share of the dense mesh's diagonal that
@@ -156,7 +159,7 @@ fn frame(mesh: &Mesh, face: usize, n: [f32; 3]) -> ([f32; 3], [f32; 3]) {
 }
 
 /// What one texel gets: a colour and a normal, or nothing where the dense mesh was not met.
-type Texel = Option<([u8; 3], [u8; 3])>;
+type Texel = Option<([u8; 3], [u8; 3], [u8; 3])>;
 
 /// Bakes the colour and the surface of `high` (whose colours come from `colour`, if any) into
 /// pictures of `size` by `size` that wrap `low`. Rays go from just above the light surface
@@ -166,6 +169,21 @@ type Texel = Option<([u8; 3], [u8; 3])>;
 /// # Complexity
 /// O(s^2 log n) in the texels and the dense faces; the rays run on all cores.
 pub fn bake(low: &Mesh, high: &Mesh, colour: Option<&RgbImage>, size: u32) -> Baked {
+    bake_with(low, high, colour, None, size)
+}
+
+/// Like `bake`, and also copies `material` (roughness in green, metal in blue, with the same
+/// texture coordinates as the colour) when there is one.
+///
+/// # Complexity
+/// O(s^2 log n) in the texels and the dense faces; the rays run on all cores.
+pub fn bake_with(
+    low: &Mesh,
+    high: &Mesh,
+    colour: Option<&RgbImage>,
+    material: Option<&RgbImage>,
+    size: u32,
+) -> Baked {
     let side = size as usize;
     let covered = cover(low, side);
     let (normals_low, normals_high) = (smooth_normals(low), smooth_normals(high));
@@ -221,78 +239,60 @@ pub fn bake(low: &Mesh, high: &Mesh, colour: Option<&RgbImage>, size: u32) -> Ba
                 }
             }
             let hn = unit(hn);
+            let surface = match material {
+                Some(picture) => sample(picture, blend2(&|i| high.uvs[i])),
+                None => [0.0; 3],
+            };
             let (tangent, bitangent) = frame(low, face as usize, n);
             let local = [dot(hn, tangent), dot(hn, bitangent), dot(hn, n)];
             let to_byte = |x: f32| (x.clamp(0.0, 255.0) + 0.5) as u8;
             Some((
                 rgb.map(to_byte),
                 local.map(|x| to_byte((x * 0.5 + 0.5) * 255.0)),
+                surface.map(to_byte),
             ))
         })
         .collect();
-    let (albedo, normal) = grow_edges(texels, side);
-    Baked { albedo, normal }
+    finish(texels, side, material.is_some())
 }
 
-/// Fills the texels no ray reached from the ones around them, a ring at a time, and then makes
-/// the two pictures.
+/// Fills the texels no ray reached from the ones around them (Telea's method, radius 3 for the
+/// colour and 1 for the others, as WanGP does) and makes the pictures.
 ///
 /// # Complexity
-/// O(s^2 r) in the texels and the rings.
-fn grow_edges(mut texels: Vec<Texel>, side: usize) -> (RgbImage, RgbImage) {
-    for _ in 0..(side / 32).max(8) {
-        let before = texels.clone();
-        let mut grew = false;
-        for y in 0..side {
-            for x in 0..side {
-                if before[y * side + x].is_some() {
-                    continue;
-                }
-                let (mut sum_a, mut sum_n, mut count) = ([0u32; 3], [0u32; 3], 0u32);
-                for (dx, dy) in [
-                    (-1i32, -1i32),
-                    (0, -1),
-                    (1, -1),
-                    (-1, 0),
-                    (1, 0),
-                    (-1, 1),
-                    (0, 1),
-                    (1, 1),
-                ] {
-                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                    if nx < 0 || ny < 0 || nx >= side as i32 || ny >= side as i32 {
-                        continue;
-                    }
-                    if let Some((a, n)) = before[ny as usize * side + nx as usize] {
-                        for k in 0..3 {
-                            sum_a[k] += u32::from(a[k]);
-                            sum_n[k] += u32::from(n[k]);
-                        }
-                        count += 1;
-                    }
-                }
-                if count > 0 {
-                    texels[y * side + x] = Some((
-                        sum_a.map(|s| (s / count) as u8),
-                        sum_n.map(|s| (s / count) as u8),
-                    ));
-                    grew = true;
-                }
+/// O(s² log s) in the texels: each picture is one fast march.
+fn finish(texels: Vec<Texel>, side: usize, material: bool) -> Baked {
+    let total = side * side;
+    let known: Vec<bool> = texels.iter().map(Option::is_some).collect();
+    let mut planes = [
+        vec![128u8; total * 3],
+        { [128u8, 128, 255].repeat(total) },
+        vec![0u8; total * 3],
+    ];
+    for (i, texel) in texels.iter().enumerate() {
+        if let Some((a, n, m)) = texel {
+            planes[0][i * 3..i * 3 + 3].copy_from_slice(a);
+            planes[1][i * 3..i * 3 + 3].copy_from_slice(n);
+            planes[2][i * 3..i * 3 + 3].copy_from_slice(m);
+        }
+    }
+    let radii = [3.0, 1.0, 1.0];
+    planes
+        .par_iter_mut()
+        .zip(radii.par_iter())
+        .enumerate()
+        .for_each(|(k, (plane, &radius))| {
+            if k < 2 || material {
+                crate::inpaint::telea(plane, &mut known.clone(), side, 3, radius);
             }
-        }
-        if !grew {
-            break;
-        }
+        });
+    let make = |plane: &Vec<u8>| RgbImage::from_raw(side as u32, side as u32, plane.clone());
+    let [albedo, normal, surface] = &planes;
+    Baked {
+        albedo: make(albedo).unwrap_or_default(),
+        normal: make(normal).unwrap_or_default(),
+        material: if material { make(surface) } else { None },
     }
-    let mut albedo = RgbImage::new(side as u32, side as u32);
-    let mut normal = RgbImage::new(side as u32, side as u32);
-    for (i, texel) in texels.into_iter().enumerate() {
-        let (x, y) = ((i % side) as u32, (i / side) as u32);
-        let (a, n) = texel.unwrap_or(([128; 3], [128, 128, 255]));
-        albedo.put_pixel(x, y, image::Rgb(a));
-        normal.put_pixel(x, y, image::Rgb(n));
-    }
-    (albedo, normal)
 }
 
 #[cfg(test)]
@@ -330,6 +330,19 @@ mod tests {
             n[0].abs_diff(128) <= 2 && n[1].abs_diff(128) <= 2 && n[2] >= 253,
             "{n:?}"
         );
+    }
+
+    #[test]
+    fn roughness_and_metal_are_baked_when_the_dense_model_has_them() {
+        let high = quad(-0.01);
+        let mut surface = RgbImage::new(4, 4);
+        surface
+            .pixels_mut()
+            .for_each(|p| *p = image::Rgb([0, 200, 100]));
+        let with = bake_with(&quad(0.0), &high, None, Some(&surface), 8);
+        let picture = with.material.unwrap();
+        assert_eq!(picture.get_pixel(4, 4).0, [0, 200, 100]);
+        assert!(bake(&quad(0.0), &high, None, 8).material.is_none());
     }
 
     #[test]

@@ -6,6 +6,9 @@ use image::RgbImage;
 
 use crate::Mesh;
 
+/// What a glTF file holds: the mesh, its colour picture and its metal-and-roughness picture.
+pub type GlbParts = (Mesh, Option<RgbImage>, Option<RgbImage>);
+
 /// The mesh in the file at `path` (every primitive joined, each moved by the transforms of its
 /// nodes, texture coordinates turned so that 0 is
 /// at the bottom) and the picture of its first material's colour, if it has one.
@@ -13,9 +16,19 @@ use crate::Mesh;
 /// # Complexity
 /// O(n) in the size of the file.
 pub fn read_glb(path: &Path) -> Result<(Mesh, Option<RgbImage>), String> {
+    read_glb_pbr(path).map(|(mesh, colour, _)| (mesh, colour))
+}
+
+/// Like `read_glb`, and also the picture of the first material's metal and roughness (roughness
+/// in green, metal in blue), if it has one.
+///
+/// # Complexity
+/// O(n) in the size of the file.
+pub fn read_glb_pbr(path: &Path) -> Result<GlbParts, String> {
     let (document, buffers, images) = gltf::import(path).map_err(|e| e.to_string())?;
     let mut mesh = Mesh::default();
     let mut colour = None;
+    let mut material = None;
     let identity = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -64,12 +77,20 @@ pub fn read_glb(path: &Path) -> Result<(Mesh, Option<RgbImage>), String> {
                     .and_then(|t| images.get(t.texture().source().index()))
                     .and_then(rgb);
             }
+            if material.is_none() {
+                material = primitive
+                    .material()
+                    .pbr_metallic_roughness()
+                    .metallic_roughness_texture()
+                    .and_then(|t| images.get(t.texture().source().index()))
+                    .and_then(rgb);
+            }
         }
     }
     if mesh.triangles.is_empty() {
         return Err("the file holds no faces".to_owned());
     }
-    Ok((mesh, colour))
+    Ok((mesh, colour, material))
 }
 
 /// The product of two column-major 4 by 4 matrices (`a` applied after `b`).

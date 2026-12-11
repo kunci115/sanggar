@@ -20,7 +20,7 @@ fn main() -> Result<(), String> {
     dense.y_up_to_z_up();
     println!("read {:?} in {:?}", dense.counts(), began.elapsed());
     let began = Instant::now();
-    let light = sanggar_mesh::refine(&dense, colour.as_ref(), faces, size)?;
+    let light = sanggar_mesh::refine(&dense, colour.as_ref(), None, faces, size)?;
     println!(
         "refined to {:?} in {:?}",
         light.mesh.counts(),
