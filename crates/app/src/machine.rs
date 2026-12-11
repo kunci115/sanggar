@@ -33,7 +33,7 @@ const SHAPE_PACKAGES: [&str; 9] = [
 ];
 
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 24] = [
+const HELPERS: [(&str, &str); 26] = [
     (
         "html/card.html",
         include_str!("../../../helpers/html/card.html"),
@@ -69,6 +69,14 @@ const HELPERS: [(&str, &str); 24] = [
     (
         "shape/enhance.py",
         include_str!("../../../helpers/shape/enhance.py"),
+    ),
+    (
+        "scan/main.swift",
+        include_str!("../../../helpers/scan/main.swift"),
+    ),
+    (
+        "shape/usd_to_ply.py",
+        include_str!("../../../helpers/shape/usd_to_ply.py"),
     ),
     (
         "shape/assemble.py",
@@ -307,6 +315,73 @@ impl SystemTools {
             .ok()
             .and_then(|v| v.get("error")?.as_str().map(str::to_owned));
         Err(why.unwrap_or_else(|| "the shape program failed".to_owned()))
+    }
+
+    /// Makes a coloured PLY at `out` from a folder of photographs taken around one object:
+    /// Apple's Object Capture builds the model (the small program that drives it is compiled
+    /// from the studio's own source the first time), and Blender turns its texture into vertex
+    /// colours. Stops after thirty minutes.
+    ///
+    /// # Complexity
+    /// O(p) in the photographs; the photogrammetry dominates.
+    pub fn scan_with(&self, photos: &Path, out: &Path) -> Result<(), String> {
+        let program = self.home.join("engine/sanggar-scan");
+        if !program.is_file() {
+            std::fs::create_dir_all(self.home.join("engine")).map_err(|e| e.to_string())?;
+            let half = self.home.join("engine/sanggar-scan.new");
+            let built = Command::new("/usr/bin/xcrun")
+                .args(["swiftc", "-O"])
+                .arg(self.home.join("helpers/scan/main.swift"))
+                .arg("-o")
+                .arg(&half)
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !built.status.success() {
+                return Err("the scan program could not be built (Xcode tools?)".to_owned());
+            }
+            std::fs::rename(half, &program).map_err(|e| e.to_string())?;
+        }
+        let model = out.with_extension("usdz");
+        let mut child = Command::new(&program)
+            .arg(photos)
+            .arg(&model)
+            .arg("reduced")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let began = std::time::Instant::now();
+        while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            if began.elapsed() > std::time::Duration::from_secs(1800) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("the scan ran longer than thirty minutes".to_owned());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        if !model.is_file() {
+            return Err(
+                "the photographs did not make a model: they must overlap and \
+                        show the whole object from all sides"
+                    .to_owned(),
+            );
+        }
+        let blender = self.blender().ok_or("Blender is not installed")?;
+        let done = Command::new(blender)
+            .args(["-b", "--python"])
+            .arg(self.home.join("helpers/shape/usd_to_ply.py"))
+            .arg("--")
+            .arg(&model)
+            .arg(out)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&model);
+        if done.status.success() && out.is_file() {
+            Ok(())
+        } else {
+            Err("the model could not be made into a coloured mesh".to_owned())
+        }
     }
 
     /// Fits the meshes listed in `manifest` into one PLY at `out`, with numpy.
@@ -830,6 +905,8 @@ mod tests {
             "shape/views.py",
             "shape/scripted.py",
             "shape/assemble.py",
+            "shape/usd_to_ply.py",
+            "scan/main.swift",
             "shape/tsr/system.py",
             "shape/LICENSE-TripoSR",
         ] {

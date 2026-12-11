@@ -42,8 +42,7 @@ impl Explainers {
         else {
             return false;
         };
-        let work =
-            std::env::temp_dir().join(format!("sanggar-modular-{}-{name}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("sanggar-modular-{}-{name}", super::unique()));
         let mut notes = vec![format!("{} parts planned", parts.len())];
         let kept = self.fit_parts(library, name, want, &about, &work, &mut parts, &mut notes);
         let _ = std::fs::remove_dir_all(&work);

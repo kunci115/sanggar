@@ -171,6 +171,14 @@ pub trait Tools: Send + Sync {
         Err("no 3D program here".to_owned())
     }
 
+    /// Makes a coloured PLY at `out` from a folder of photographs taken around one object.
+    ///
+    /// # Complexity
+    /// O(p) in the photographs.
+    fn scan(&self, _photos: &Path, _out: &Path) -> Result<(), String> {
+        Err("no photogrammetry here".to_owned())
+    }
+
     /// Fits the meshes of `manifest` (see `assemble.py`) together into one PLY at `out`.
     ///
     /// # Complexity
@@ -906,6 +914,15 @@ impl Tools for SystemTools {
     /// O(n) in the sizes of request and answer; the model dominates.
     fn deep(&self) -> bool {
         crate::cloud::Agent::load(&self.home.join("agent.json")).is_cloud()
+    }
+
+    /// Photogrammetry, holding the room while it works.
+    ///
+    /// # Complexity
+    /// O(p) in the photographs.
+    fn scan(&self, photos: &Path, out: &Path) -> Result<(), String> {
+        let _turn = self.room.take("Making a 3D model from photographs");
+        self.scan_with(photos, out)
     }
 
     /// Fits meshes together with the shape program's Python.

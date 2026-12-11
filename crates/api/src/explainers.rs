@@ -22,6 +22,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("POST", ["direct"]) => direct(studio, body),
         ("POST", ["next"]) => next(studio, body),
         ("POST", ["shape"]) => keep_shape(studio, query, body),
+        ("POST", ["scan"]) => keep_scan(studio, body),
         ("POST", ["scene"]) => scene(studio, body),
         (_, [id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, id, rest, query, body),
@@ -160,6 +161,41 @@ fn keep_shape(studio: &Studio, query: &str, body: &[u8]) -> Result<Outgoing, Err
     };
     Ok(
         match studio.explainers().keep_shape(name, words, size, body) {
+            Ok(()) => reply(201, &json!({ "name": name })),
+            Err(why) => refusal(400, &why),
+        },
+    )
+}
+
+/// Makes the photographs in a folder of this machine, taken all around one object, into a 3D
+/// shape: `folder`, `name`, `size_cm` and `words` (a list) come in the body.
+///
+/// # Complexity
+/// O(p) in the photographs; the photogrammetry dominates.
+fn keep_scan(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
+    let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let text = |key: &str| asked.get(key).and_then(Value::as_str).unwrap_or_default();
+    let Some(size) = asked
+        .get("size_cm")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+    else {
+        return Ok(refusal(400, "`size_cm` must be a number"));
+    };
+    let words: Vec<String> = asked
+        .get("words")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w.as_str().map(|w| w.trim().to_lowercase()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let name = text("name");
+    Ok(
+        match studio
+            .explainers()
+            .keep_scan(name, words, size, std::path::Path::new(text("folder")))
+        {
             Ok(()) => reply(201, &json!({ "name": name })),
             Err(why) => refusal(400, &why),
         },
@@ -355,6 +391,21 @@ mod tests {
                 .raw("GET", "1/preview", "line=40", &json!(null))
                 .status,
             404
+        );
+    }
+
+    #[test]
+    fn a_scan_needs_a_size_a_name_and_a_folder_of_photographs() {
+        let bench = Bench::new("scan");
+        assert_eq!(bench.call("POST", "/scan", &json!({})).0, 400, "no size");
+        let bad = json!({ "name": "bike", "size_cm": 200, "folder": "/nonexistent" });
+        assert_eq!(bench.call("POST", "/scan", &bad).0, 400, "bad name");
+        let none = json!({ "name": "c_bike", "size_cm": 200, "folder": "/nonexistent" });
+        let (status, why) = bench.call("POST", "/scan", &none);
+        assert_eq!(status, 400, "no such folder");
+        assert!(
+            why["error"].as_str().unwrap_or_default().contains("folder"),
+            "{why}"
         );
     }
 

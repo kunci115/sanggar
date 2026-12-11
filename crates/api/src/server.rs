@@ -185,6 +185,7 @@ fn slow(url: &str) -> bool {
     path.ends_with("/export")
         || path.ends_with("/explainers/direct")
         || path.ends_with("/explainers/next")
+        || path.ends_with("/explainers/scan")
         || (path.starts_with("/api/publish/")
             && (path.ends_with("/write") || path.ends_with("/research")))
 }

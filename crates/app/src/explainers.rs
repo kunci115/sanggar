@@ -27,6 +27,20 @@ use crate::recipes;
 use crate::recipes::{Library, NEW_PER_DRAFT, Recipes, is_built, name_for};
 use crate::tools::{Encoder, Tools, VOICE_DELAY, read_marks, read_times};
 
+/// A name part that no other call in this process, or another process, shares: for the files
+/// a build leaves in the temporary folder while it works.
+///
+/// # Complexity
+/// O(1).
+fn unique() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
 /// Frames in a second of film.
 const FPS: u32 = 30;
 
@@ -408,10 +422,8 @@ impl Explainers {
             let Ok(picture) = draw(&prompt) else {
                 return false;
             };
-            let mesh = std::env::temp_dir().join(format!(
-                "sanggar-shape-{}-{name}-{turn}.ply",
-                std::process::id()
-            ));
+            let mesh =
+                std::env::temp_dir().join(format!("sanggar-shape-{}-{name}-{turn}.ply", unique()));
             if self.tools.shape(&picture, &mesh).is_err() {
                 continue;
             }
@@ -475,10 +487,8 @@ impl Explainers {
                 notes.push(format!("try {turn}: no script"));
                 break;
             };
-            let mesh = std::env::temp_dir().join(format!(
-                "sanggar-sculpt-{}-{name}-{turn}.ply",
-                std::process::id()
-            ));
+            let mesh =
+                std::env::temp_dir().join(format!("sanggar-sculpt-{}-{name}-{turn}.ply", unique()));
             if let Err(why) = self.tools.sculpt(&code, &mesh) {
                 notes.push(format!("try {turn}: failed: {why}"));
                 feedback = format!(
@@ -486,10 +496,8 @@ impl Explainers {
                 );
                 continue;
             }
-            let folder = std::env::temp_dir().join(format!(
-                "sanggar-views-{}-{name}-{turn}",
-                std::process::id()
-            ));
+            let folder =
+                std::env::temp_dir().join(format!("sanggar-views-{}-{name}-{turn}", unique()));
             let seen = self.tools.views(&mesh, &folder);
             let judged = seen.ok().and_then(|views| {
                 let answer =
@@ -537,7 +545,7 @@ impl Explainers {
         }
         let folder = std::env::temp_dir().join(format!(
             "sanggar-views-{}-{}",
-            std::process::id(),
+            unique(),
             mesh.file_stem()?.to_string_lossy()
         ));
         let mut seen = vec![picture.to_path_buf()];
@@ -587,7 +595,7 @@ impl Explainers {
             return Err("the picture is a PNG or JPEG of at most 8 MiB".to_owned());
         }
         let home = self.root.parent().unwrap_or(&self.root);
-        let work = std::env::temp_dir().join(format!("sanggar-keep-{}-{name}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("sanggar-keep-{}-{name}", unique()));
         let png = work.with_extension("png");
         let ply = work.with_extension("ply");
         let made = std::fs::write(&png, picture)
@@ -596,6 +604,63 @@ impl Explainers {
             .and_then(|()| Library::new(home.join("assets")).put_mesh(name, words, size_cm, &ply));
         let _ = std::fs::remove_file(png);
         let _ = std::fs::remove_file(ply);
+        made
+    }
+
+    /// Makes the photographs in `folder`, taken all around one object, into a 3D mesh kept as
+    /// the built thing `name`. The folder holds 20 to 400 PNG, JPEG or HEIC photographs of at
+    /// most 40 MB each that overlap and show the object from every side.
+    ///
+    /// # Complexity
+    /// O(p) in the photographs; the photogrammetry dominates.
+    pub fn keep_scan(
+        &self,
+        name: &str,
+        words: Vec<String>,
+        size_cm: u32,
+        folder: &Path,
+    ) -> Result<(), String> {
+        if !is_built(name) {
+            return Err("the name is c_ and 1 to 21 of a to z, 0 to 9 or _".to_owned());
+        }
+        if !(5..=3000).contains(&size_cm) {
+            return Err("the size is 5 to 3000 cm".to_owned());
+        }
+        let photos: Vec<PathBuf> = std::fs::read_dir(folder)
+            .map_err(|_| "the folder cannot be read".to_owned())?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    ["png", "jpg", "jpeg", "heic"].contains(&e.to_lowercase().as_str())
+                }) && path
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() <= 40 << 20)
+            })
+            .collect();
+        if !(20..=400).contains(&photos.len()) {
+            return Err(format!(
+                "the folder holds {} usable photographs; it needs 20 to 400",
+                photos.len()
+            ));
+        }
+        let work = std::env::temp_dir().join(format!("sanggar-scan-{}-{name}", unique()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        let mut copied = Ok(());
+        for (i, photo) in photos.iter().enumerate() {
+            let ext = photo.extension().and_then(|e| e.to_str()).unwrap_or("jpg");
+            if let Err(e) = std::fs::copy(photo, work.join(format!("p{i:04}.{ext}"))) {
+                copied = Err(e.to_string());
+                break;
+            }
+        }
+        let ply = work.join("model.ply");
+        let home = self.root.parent().unwrap_or(&self.root);
+        let made = copied
+            .and_then(|()| self.tools.scan(&work, &ply))
+            .and_then(|()| Library::new(home.join("assets")).put_mesh(name, words, size_cm, &ply));
+        let _ = std::fs::remove_dir_all(work);
         made
     }
 
@@ -1446,6 +1511,7 @@ mod tests {
         scripts: Vec<String>,
         modular: bool,
         manifests: Vec<String>,
+        scanned: usize,
     }
 
     #[derive(Default, Clone)]
@@ -1545,6 +1611,13 @@ mod tests {
         }
         fn deep(&self) -> bool {
             self.0.lock().unwrap().deep
+        }
+        fn scan(&self, photos: &Path, out: &Path) -> Result<(), String> {
+            let count = std::fs::read_dir(photos)
+                .map_err(|e| e.to_string())?
+                .count();
+            self.0.lock().unwrap().scanned = count;
+            std::fs::write(out, "ply\n").map_err(|e| e.to_string())
         }
         fn assemble(&self, manifest: &Path, out: &Path) -> Result<(), String> {
             let text = std::fs::read_to_string(manifest).map_err(|e| e.to_string())?;
@@ -1987,6 +2060,50 @@ mod tests {
         let (verdict, _, moved) = assembly_in(moves).unwrap();
         assert_eq!(verdict, Verdict::Redraw);
         assert_eq!(moved.len(), 1, "a move that cannot be read is left out");
+    }
+
+    #[test]
+    fn photographs_taken_all_around_an_object_are_made_into_a_kept_shape() {
+        let root = home("scanned");
+        let photos = root.join("photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        let fake = Fake::default();
+        let explainers =
+            Explainers::new(&root.join("explainers"), Arc::new(fake.clone()), (72, 128));
+        let words = || vec!["bike".to_owned()];
+        assert!(
+            explainers
+                .keep_scan("c_bike", words(), 200, &photos)
+                .is_err(),
+            "no photographs"
+        );
+        for i in 0..25 {
+            std::fs::write(photos.join(format!("{i}.JPG")), "jpg").unwrap();
+        }
+        std::fs::write(photos.join("notes.txt"), "not a photograph").unwrap();
+        assert!(
+            explainers.keep_scan("bike", words(), 200, &photos).is_err(),
+            "bad name"
+        );
+        assert!(
+            explainers.keep_scan("c_bike", words(), 2, &photos).is_err(),
+            "bad size"
+        );
+        explainers
+            .keep_scan("c_bike", words(), 200, &photos)
+            .unwrap();
+        assert_eq!(
+            fake.0.lock().unwrap().scanned,
+            25,
+            "only the photographs went to the scan"
+        );
+        assert!(root.join("assets/c_bike.ply").is_file());
+        assert!(
+            explainers
+                .keep_scan("c_bike", words(), 200, &root.join("none"))
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
