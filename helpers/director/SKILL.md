@@ -18,6 +18,17 @@ description: How to write and picture a short vertical explainer. Read by the st
 - The sign names the beat in 1 to 3 words. It does not repeat the line.
 - Two scenes in a row never say the same fact: each line and picture adds something new.
 
+## Plain words
+- Say only what is given. A number, a name, a testimonial or a claim that is not in the request
+  is never made up: leave it out.
+- No hype: not "revolusioner", "terbaik", "tanpa kompromi", "game changer", "solusi lengkap",
+  "revolutionary", "seamless", "unlock", "next level". Say what the thing does.
+- No "not only X but also Y", no list of exactly three adjectives, no closing line that sounds
+  like a slogan. No em dash; use a full stop or a comma.
+- The call to action names the one next step ("coba duduk dulu"), never "klik sekarang".
+- Before answering check each line: is it a fact from the request, spoken plainly, in the
+  language of the request? If not, rewrite it.
+
 ## Pictures
 - Each picture shows what its line says. Do not decorate.
 - The first thing listed is what the line is about.
@@ -38,6 +49,7 @@ description: How to write and picture a short vertical explainer. Read by the st
   hop_across, so it hops over them from one side to the other.
 
 <!-- Distilled, in our own words, from MIT-licensed skills:
+     https://github.com/miqdadbadjuber/anti-slop (plain words, never invent, self-check),
      https://github.com/iart-ai/motion-skills (explainer-video),
      https://github.com/craftlab-ai/skillcraft (docs/techniques.md),
      https://github.com/developer-shanawar/documentary-video-skill (engaging-scripting.md);

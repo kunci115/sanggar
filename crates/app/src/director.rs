@@ -241,7 +241,8 @@ pub const REVIEW_TASK: &str = "You are the editor of a short vertical 3D film. Y
     line at most 55 characters, spoken, in the language of the request? Does each action mean \
     something (otherwise 'still'), and is at least one scene still? Does each cut either keep one \
     thing as a bridge or change place and things together? Is the hardest scene in the first half? \
-    Is any thing there only to fill the picture? Does the 'backdrop' fit the plan? Does the last \
+    Is any thing there only to fill the picture? Does any line use hype words, an invented number, \
+    name or claim, or an em dash? Does the 'backdrop' fit the plan? Does the last \
     line say what to do next? Fix what fails, keep what works, and add nothing that is not asked for.";
 
 /// What a capable agent that can see is asked about a made 3D object before it is put in a
@@ -1299,6 +1300,19 @@ mod tests {
         assert!(told.contains("1 to 3 'things'"), "{told}");
         assert!(told.contains("never add water, rain, arrows"), "{told}");
         assert!(!told.contains("2 or 3 'things'"), "{told}");
+    }
+
+    #[test]
+    fn the_director_and_its_editor_are_told_to_use_plain_words_and_invent_nothing() {
+        let told = instructions(Path::new("/nonexistent"));
+        for rule in [
+            "Say only what is given",
+            "No hype",
+            "language of the request",
+        ] {
+            assert!(told.contains(rule), "{rule}");
+        }
+        assert!(REVIEW_TASK.contains("invented number"));
     }
 
     #[test]
