@@ -849,8 +849,18 @@ mod tests {
             Self(dir)
         }
 
+        /// Starts a studio. A studio that was just dropped may still hold the folder's lock for
+        /// a moment, so a start that finds it taken tries again for a while.
         fn start(&self, finishes: bool) -> Studio {
-            self.try_start(finishes, Vec::new()).unwrap()
+            let began = Instant::now();
+            loop {
+                match self.try_start(finishes, Vec::new()) {
+                    Err(Error::AlreadyRunning) if began.elapsed() < Duration::from_secs(5) => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    other => return other.unwrap(),
+                }
+            }
         }
 
         fn try_start(
