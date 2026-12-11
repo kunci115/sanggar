@@ -5,6 +5,7 @@
 // made by this crate or checked when it is read.
 #![allow(clippy::indexing_slicing)]
 
+mod atlas;
 mod bake;
 mod bvh;
 mod clean;
@@ -17,9 +18,9 @@ mod remesh;
 mod repair;
 mod simplify;
 mod topology;
-mod unwrap;
 mod write;
 
+pub use atlas::smart_unwrap;
 pub use bake::{Baked, bake, bake_with};
 pub use bvh::{Bvh, Hit};
 pub use clean::drop_small_islands;
@@ -34,7 +35,6 @@ pub use repair::{
     unify_orientations,
 };
 pub use simplify::simplify;
-pub use unwrap::unwrap;
 pub use write::write_ply;
 
 /// A triangle mesh with one position and one texture coordinate for each vertex.

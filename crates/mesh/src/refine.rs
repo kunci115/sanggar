@@ -3,7 +3,7 @@
 use image::RgbImage;
 
 use crate::bake::{Baked, bake_with};
-use crate::{Mesh, simplify, tidy, unwrap};
+use crate::{Mesh, simplify, smart_unwrap, tidy};
 
 /// A light mesh with the pictures that make it look like the dense one.
 pub struct Light {
@@ -27,7 +27,7 @@ pub fn refine(
 ) -> Result<Light, String> {
     let mut high = dense.clone();
     tidy(&mut high);
-    let mesh = unwrap(&simplify(&high, faces)?, size)?;
+    let mesh = smart_unwrap(&simplify(&high, faces)?, size, 80.0)?;
     let baked = bake_with(&mesh, &high, colour, material, size);
     Ok(Light { mesh, baked })
 }
