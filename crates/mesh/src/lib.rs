@@ -5,12 +5,29 @@
 // made by this crate or checked when it is read.
 #![allow(clippy::indexing_slicing)]
 
+mod bake;
+mod bvh;
 mod clean;
+mod glb;
 mod read;
+mod refine;
+mod repair;
+mod simplify;
+mod topology;
+mod unwrap;
 mod write;
 
+pub use bake::{Baked, bake};
+pub use bvh::{Bvh, Hit};
 pub use clean::drop_small_islands;
+pub use glb::read_glb;
 pub use read::read_obj;
+pub use refine::{Light, refine};
+pub use repair::{
+    fill_holes, orient_outward, remove_degenerate, remove_duplicate_faces, tidy, unify_orientations,
+};
+pub use simplify::simplify;
+pub use unwrap::unwrap;
 pub use write::write_ply;
 
 /// A triangle mesh with one position and one texture coordinate for each vertex.

@@ -3,18 +3,7 @@
 use std::collections::HashMap;
 
 use crate::Mesh;
-
-/// The root of `i` in the groups kept in `parent`, shortening the way as it goes.
-///
-/// # Complexity
-/// O(log n) amortised.
-fn root(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-    i
-}
+use crate::topology::root;
 
 /// The area of the triangle `t` of `mesh`.
 ///
@@ -39,14 +28,8 @@ fn area(mesh: &Mesh, t: [u32; 3]) -> f32 {
 /// # Complexity
 /// O(n log n) in the faces and vertices.
 pub fn drop_small_islands(mesh: &mut Mesh, share: f32) -> usize {
-    let mut place: HashMap<[i64; 3], usize> = HashMap::new();
-    let mut weld = Vec::with_capacity(mesh.positions.len());
-    for p in &mesh.positions {
-        let key = p.map(|v| (f64::from(v) * 1.0e6).round() as i64);
-        let next = place.len();
-        weld.push(*place.entry(key).or_insert(next));
-    }
-    let mut parent: Vec<usize> = (0..place.len()).collect();
+    let (weld, places) = crate::topology::weld(mesh);
+    let mut parent: Vec<usize> = (0..places).collect();
     for t in &mesh.triangles {
         let a = root(&mut parent, weld[t[0] as usize]);
         for k in [1, 2] {
@@ -79,7 +62,7 @@ pub fn drop_small_islands(mesh: &mut Mesh, share: f32) -> usize {
 ///
 /// # Complexity
 /// O(n) in the vertices and faces.
-fn compact(mesh: &mut Mesh) {
+pub(crate) fn compact(mesh: &mut Mesh) {
     let mut at = vec![u32::MAX; mesh.positions.len()];
     let (mut positions, mut uvs) = (Vec::new(), Vec::new());
     for t in &mut mesh.triangles {

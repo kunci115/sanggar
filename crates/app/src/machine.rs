@@ -425,7 +425,7 @@ impl SystemTools {
         let folder = model.parent().unwrap_or(photos);
         let kept = sanggar_mesh::read_obj(&obj).and_then(|mut mesh| {
             mesh.y_up_to_z_up();
-            sanggar_mesh::drop_small_islands(&mut mesh, 0.03);
+            sanggar_mesh::tidy(&mut mesh);
             sanggar_mesh::write_ply(&mesh, out)
         });
         let pictures = [

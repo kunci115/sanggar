@@ -11,10 +11,10 @@ fn main() -> Result<(), String> {
     let began = std::time::Instant::now();
     let mut mesh = sanggar_mesh::read_obj(std::path::Path::new(from))?;
     let before = mesh.counts();
-    let dropped = sanggar_mesh::drop_small_islands(&mut mesh, 0.03);
+    let dropped = sanggar_mesh::tidy(&mut mesh);
     sanggar_mesh::write_ply(&mesh, std::path::Path::new(to))?;
     println!(
-        "{before:?} -> {:?}, dropped {dropped} faces, {:?}",
+        "{before:?} -> {:?}, {dropped:?}, {:?}",
         mesh.counts(),
         began.elapsed()
     );

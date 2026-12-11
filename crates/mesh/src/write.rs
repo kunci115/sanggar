@@ -5,47 +5,13 @@ use std::path::Path;
 
 use crate::Mesh;
 
-/// Smooth normals: each vertex gets the area-weighted mean of the faces around it.
-///
-/// # Complexity
-/// O(n) in the faces and vertices.
-fn normals(mesh: &Mesh) -> Vec<[f32; 3]> {
-    let mut sums = vec![[0.0f32; 3]; mesh.positions.len()];
-    for t in &mesh.triangles {
-        let p = |i: u32| mesh.positions[i as usize];
-        let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
-        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        for i in t {
-            for (s, x) in sums[*i as usize].iter_mut().zip(n) {
-                *s += x;
-            }
-        }
-    }
-    sums.into_iter()
-        .map(|n| {
-            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            if length > 0.0 {
-                n.map(|x| x / length)
-            } else {
-                [0.0, 0.0, 1.0]
-            }
-        })
-        .collect()
-}
-
 /// Writes `mesh` to `path` as a little-endian binary PLY with `x y z nx ny nz s t` for each
 /// vertex.
 ///
 /// # Complexity
 /// O(n) in the size of the mesh.
 pub fn write_ply(mesh: &Mesh, path: &Path) -> Result<(), String> {
-    let normal = normals(mesh);
+    let normal = crate::topology::smooth_normals(mesh);
     let mut out = Vec::with_capacity(mesh.positions.len() * 32 + mesh.triangles.len() * 13 + 300);
     write!(
         out,

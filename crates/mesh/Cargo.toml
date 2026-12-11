@@ -5,7 +5,12 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+gltf = "1.4.1"
+image = "0.25.10"
+meshopt = "0.7.0"
+rayon = "1.12.0"
 tobj = "4.0.5"
+uvunwrap = "0.3.0"
 
 [lints]
 workspace = true
