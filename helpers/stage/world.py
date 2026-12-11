@@ -859,7 +859,7 @@ def floor_of(image):
 
 
 INDOORS = ("studio", "room", "office")
-HERO_LENGTH = 2.6  # metres: how long a lone product is drawn at least, so it fills the picture
+HERO_LENGTH = 3.3  # metres: how long a lone product is drawn at least, so it fills the picture (a portrait frame is narrow)
 
 
 def hero_boost(thing, custom):
