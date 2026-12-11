@@ -3,7 +3,10 @@
 use image::RgbImage;
 
 use crate::bake::{Baked, bake_with};
-use crate::{Mesh, simplify, smart_unwrap, tidy};
+use crate::{Mesh, remesh_narrow_band, simplify, smart_unwrap, tidy};
+
+/// Voxels along the longest side of the grid the closed shell is made on.
+const SHELL_GRID: usize = 320;
 
 /// A light mesh with the pictures that make it look like the dense one.
 pub struct Light {
@@ -27,7 +30,10 @@ pub fn refine(
 ) -> Result<Light, String> {
     let mut high = dense.clone();
     tidy(&mut high);
-    let mesh = smart_unwrap(&simplify(&high, faces)?, size, 80.0)?;
+    // The light mesh is made from the closed shell a voxel outside the dense one (WanGP's order:
+    // remesh, decimate, unwrap, bake); if the dense mesh cannot be shelled, from itself.
+    let base = remesh_narrow_band(&high, SHELL_GRID, 1.0).unwrap_or_else(|_| high.clone());
+    let mesh = smart_unwrap(&simplify(&base, faces)?, size, 80.0)?;
     let baked = bake_with(&mesh, &high, colour, material, size);
     Ok(Light { mesh, baked })
 }
