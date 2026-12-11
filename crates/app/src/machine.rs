@@ -33,7 +33,7 @@ const SHAPE_PACKAGES: [&str; 9] = [
 ];
 
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 26] = [
+const HELPERS: [(&str, &str); 25] = [
     (
         "html/card.html",
         include_str!("../../../helpers/html/card.html"),
@@ -73,10 +73,6 @@ const HELPERS: [(&str, &str); 26] = [
     (
         "scan/main.swift",
         include_str!("../../../helpers/scan/main.swift"),
-    ),
-    (
-        "shape/refine.py",
-        include_str!("../../../helpers/shape/refine.py"),
     ),
     (
         "shape/assemble.py",
@@ -376,9 +372,9 @@ impl SystemTools {
     }
 
     /// Apple's Object Capture builds the model (the small program that drives it is compiled
-    /// from the studio's own source the first time), and Blender then cleans it, rebuilds it with
-    /// fewer faces, unwraps it and bakes its colour and surface detail into pictures beside the
-    /// mesh. Stops after thirty minutes.
+    /// from the studio's own source the first time) and writes the model with its pictures. The
+    /// mesh is read and cleaned here, in Rust, and kept with its colour and surface pictures
+    /// beside it. Stops after thirty minutes.
     ///
     /// # Complexity
     /// O(p) in the photographs; the photogrammetry dominates.
@@ -425,22 +421,30 @@ impl SystemTools {
                     .to_owned(),
             );
         }
-        let blender = self.blender().ok_or("Blender is not installed")?;
-        let done = Command::new(blender)
-            .args(["-b", "--python"])
-            .arg(self.home.join("helpers/shape/refine.py"))
-            .arg("--")
-            .arg(&model)
-            .arg(out)
-            .args(["30000", "2048"])
-            .output()
-            .map_err(|e| e.to_string())?;
+        let obj = model.with_extension("obj");
+        let folder = model.parent().unwrap_or(photos);
+        let kept = sanggar_mesh::read_obj(&obj).and_then(|mut mesh| {
+            mesh.y_up_to_z_up();
+            sanggar_mesh::drop_small_islands(&mut mesh, 0.03);
+            sanggar_mesh::write_ply(&mesh, out)
+        });
+        let pictures = [
+            ("Texture_diffuseColor.png", "albedo"),
+            ("Texture_normal.png", "normal"),
+        ]
+        .iter()
+        .try_for_each(|(from, to)| {
+            let from = folder.join(from);
+            if from.is_file() {
+                std::fs::copy(from, out.with_extension(format!("{to}.png"))).map(|_| ())
+            } else {
+                Ok(())
+            }
+        });
         let _ = std::fs::remove_file(&model);
-        if done.status.success() && out.is_file() {
-            Ok(())
-        } else {
-            Err("the model could not be cleaned and baked into a light mesh".to_owned())
-        }
+        let _ = std::fs::remove_file(&obj);
+        kept.and_then(|()| pictures.map_err(|e| e.to_string()))
+            .map_err(|why| format!("the scan could not be made into a light mesh: {why}"))
     }
 
     /// Fits the meshes listed in `manifest` into one PLY at `out`, with numpy.
@@ -964,7 +968,6 @@ mod tests {
             "shape/views.py",
             "shape/scripted.py",
             "shape/assemble.py",
-            "shape/refine.py",
             "scan/main.swift",
             "shape/tsr/system.py",
             "shape/LICENSE-TripoSR",

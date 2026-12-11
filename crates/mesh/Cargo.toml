@@ -1,0 +1,11 @@
+[package]
+name = "sanggar-mesh"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tobj = "4.0.5"
+
+[lints]
+workspace = true

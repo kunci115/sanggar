@@ -11,6 +11,7 @@ sanggar-ad = { version = "0.1.0", path = "../ad" }
 sanggar-core = { path = "../core" }
 sanggar-engine = { path = "../engine" }
 sanggar-media = { path = "../media" }
+sanggar-mesh = { path = "../mesh" }
 sanggar-models = { path = "../models" }
 sanggar-publish = { path = "../publish" }
 sanggar-store = { path = "../store" }
