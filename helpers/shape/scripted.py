@@ -79,7 +79,7 @@ def main():
     if len(bpy.context.active_object.data.vertices) > 400000:
         print(json.dumps({"error": "the model is too heavy: use fewer segments"}))
         sys.exit(1)
-    bpy.ops.wm.ply_export(filepath=out, export_selected_objects=True, export_colors="SRGB", apply_modifiers=False)
+    bpy.ops.wm.ply_export(filepath=out, export_selected_objects=True, export_colors="SRGB", apply_modifiers=False, export_triangulated_mesh=True)
     print(json.dumps({"vertices": len(bpy.context.active_object.data.vertices)}))
 
 

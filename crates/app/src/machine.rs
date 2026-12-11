@@ -33,7 +33,7 @@ const SHAPE_PACKAGES: [&str; 9] = [
 ];
 
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 23] = [
+const HELPERS: [(&str, &str); 24] = [
     (
         "html/card.html",
         include_str!("../../../helpers/html/card.html"),
@@ -69,6 +69,10 @@ const HELPERS: [(&str, &str); 23] = [
     (
         "shape/enhance.py",
         include_str!("../../../helpers/shape/enhance.py"),
+    ),
+    (
+        "shape/assemble.py",
+        include_str!("../../../helpers/shape/assemble.py"),
     ),
     (
         "shape/scripted.py",
@@ -303,6 +307,31 @@ impl SystemTools {
             .ok()
             .and_then(|v| v.get("error")?.as_str().map(str::to_owned));
         Err(why.unwrap_or_else(|| "the shape program failed".to_owned()))
+    }
+
+    /// Fits the meshes listed in `manifest` into one PLY at `out`, with numpy.
+    ///
+    /// # Complexity
+    /// O(v) in the vertices.
+    pub fn assemble_with(&self, manifest: &Path, out: &Path) -> Result<(), String> {
+        let python = self.shape_folder().join("bin/python");
+        let done = Command::new(python)
+            .arg(self.home.join("helpers/shape/assemble.py"))
+            .arg(manifest)
+            .arg(out)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .output()
+            .map_err(|e| e.to_string())?;
+        if done.status.success() && out.is_file() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&done.stdout);
+        let why = said
+            .lines()
+            .last()
+            .and_then(|l| serde_json::from_str::<Value>(l).ok())
+            .and_then(|v| v.get("error")?.as_str().map(str::to_owned));
+        Err(why.unwrap_or_else(|| "the parts could not be fitted together".to_owned()))
     }
 
     /// Runs a model's Blender script, if it passes [`script_problem`], and writes the object it
@@ -800,6 +829,7 @@ mod tests {
             "shape/enhance.py",
             "shape/views.py",
             "shape/scripted.py",
+            "shape/assemble.py",
             "shape/tsr/system.py",
             "shape/LICENSE-TripoSR",
         ] {

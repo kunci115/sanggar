@@ -12,11 +12,14 @@ use sanggar_media::wav;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod modular;
+
 use crate::ads::{Error, Render, SPEAKERS, STYLES, manner};
 use crate::director::{
-    APPRAISE_TASK, Draft, PLAN_TASK, REVIEW_TASK, SCULPT_REVIEW_TASK, SCULPT_TASK, Shot, Verdict,
-    appraisal_in, appraisal_schema, code_in, instructions, instructions_open, plan_schema, read,
-    read_open, schema, schema_open, sculpt_schema,
+    APPRAISE_TASK, ASSEMBLY_REVIEW_TASK, Draft, PART_PICTURE_TASK, PARTS_TASK, PLAN_TASK,
+    REVIEW_TASK, SCULPT_REVIEW_TASK, SCULPT_TASK, Shot, Verdict, appraisal_in, appraisal_schema,
+    code_in, instructions, instructions_open, plan_schema, read, read_open, schema, schema_open,
+    sculpt_schema,
 };
 use crate::entities::{Entity, Policy, Wanted, tokens};
 use crate::paint::{Ruler, over, over_png, pixels, png};
@@ -616,7 +619,7 @@ impl Explainers {
         }
         // A capable agent builds what people make from a script it can see and fix; the rest,
         // and what it could not build, is shaped from a picture.
-        if self.sculpt(library, &name, want) {
+        if self.modular(library, &name, want) || self.sculpt(library, &name, want) {
             return true;
         }
         // The catalog already stands in for what was shaped from a picture; a primitive recipe
@@ -1371,6 +1374,8 @@ mod tests {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
+    use crate::director::{assembly_in, parts_in};
+
     use sanggar_ad::raster::Picture;
 
     use super::*;
@@ -1439,6 +1444,8 @@ mod tests {
         looked: usize,
         builds: bool,
         scripts: Vec<String>,
+        modular: bool,
+        manifests: Vec<String>,
     }
 
     #[derive(Default, Clone)]
@@ -1539,6 +1546,11 @@ mod tests {
         fn deep(&self) -> bool {
             self.0.lock().unwrap().deep
         }
+        fn assemble(&self, manifest: &Path, out: &Path) -> Result<(), String> {
+            let text = std::fs::read_to_string(manifest).map_err(|e| e.to_string())?;
+            self.0.lock().unwrap().manifests.push(text);
+            std::fs::write(out, "ply\n").map_err(|e| e.to_string())
+        }
         fn sculpt(&self, _: &str, out: &Path) -> Result<(), String> {
             if !self.0.lock().unwrap().builds {
                 return Err("not here".into());
@@ -1569,6 +1581,17 @@ mod tests {
         fn write(&self, skill: &str, topic: &str, _: &Value) -> Result<String, String> {
             let told = (skill.to_owned(), topic.to_owned());
             self.0.lock().unwrap().told.push(told);
+            if skill.contains("'modular'") {
+                let on = self.0.lock().unwrap().modular;
+                let part = |n: &str, how: &str, x: f64| {
+                    json!({ "name": n, "how": how, "draw": "a part", "center": [x, 0.0, 0.3],
+                        "size": [0.4, 0.2, 0.4] })
+                };
+                return Ok(json!({ "modular": on, "parts": if on {
+                    vec![part("wheel", "photo", 0.5), part("fork", "photo", 0.2), part("frame", "script", -0.2)]
+                } else { vec![] } })
+                .to_string());
+            }
             if skill.contains("Blender 4 Python") {
                 self.0.lock().unwrap().scripts.push(topic.to_owned());
                 return Ok(r#"{"code":"import bpy"}"#.to_owned());
@@ -1886,6 +1909,84 @@ mod tests {
         let _ = explainers.direct("SHIPTEST").unwrap();
         assert!(fake.0.lock().unwrap().scripts.is_empty());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_machine_is_built_from_parts_that_are_checked_fitted_judged_and_moved() {
+        let root = home("modular");
+        std::fs::create_dir_all(&root).unwrap();
+        let picture = root.join("picture.png");
+        std::fs::write(&picture, "png").unwrap();
+        let fake = Fake::default();
+        {
+            let mut seen = fake.0.lock().unwrap();
+            seen.deep = true;
+            seen.builds = true;
+            seen.modular = true;
+            seen.verdicts = vec![
+                r#"{"verdict":"redraw","flaw":"the whole object","fix":"the part alone"}"#.into(),
+                r#"{"verdict":"keep","flaw":"","fix":""}"#.into(),
+                r#"{"verdict":"keep","flaw":"","fix":""}"#.into(),
+                r#"{"verdict":"redraw","flaw":"wheel too small","moves":[{"name":"wheel","center":[0.5,0,0.4],"size":[0.8,0.2,0.8]}]}"#.into(),
+                r#"{"verdict":"keep","flaw":"","moves":[]}"#.into(),
+            ];
+        }
+        let drawn = Arc::new(Mutex::new(Vec::<String>::new()));
+        let kept = drawn.clone();
+        let explainers = Explainers::new(&root.join("a"), Arc::new(fake.clone()), (72, 128))
+            .drawing_with(Arc::new(move |prompt: &str| {
+                kept.lock().unwrap().push(prompt.to_owned());
+                Ok(picture.clone())
+            }));
+        let draft = explainers.direct("SHIPTEST").unwrap();
+        assert!(
+            draft.recipes.values().any(|r| r.mesh.is_some()),
+            "the assembly is kept"
+        );
+        let seen = fake.0.lock().unwrap();
+        assert_eq!(seen.manifests.len(), 2, "fitted, moved, fitted again");
+        assert!(seen.manifests[0].contains("\"remap\":true"));
+        assert!(
+            seen.manifests[1].contains("0.8"),
+            "the agent's move was applied"
+        );
+        assert_eq!(
+            seen.scripts.len(),
+            1,
+            "the frame has no picture, it is a script"
+        );
+        let prompts = drawn.lock().unwrap();
+        assert!(
+            prompts.iter().any(|p| p.contains("the part alone")),
+            "the first picture was drawn again with the agent's fix: {prompts:?}"
+        );
+        drop(seen);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn parts_and_moves_are_read_with_care() {
+        let said = json!({ "modular": true, "parts": [
+            { "name": "Front Wheel!", "how": "photo", "draw": "d", "center": [0, 0, 0.3], "size": [0.5, 0.2, 0.5] },
+            { "name": "b", "how": "script", "draw": "d", "center": [0, 0, 0], "size": [1, 1, 1] },
+            { "name": "c", "how": "photo", "draw": "d", "center": [0, 0, 0], "size": [1, 1, 1] }] })
+        .to_string();
+        let (modular, parts) = parts_in(&said).unwrap();
+        assert!(modular && parts.len() == 3);
+        assert_eq!(parts[0].name, "rontheel", "only a to z, 0 to 9 and _ stay");
+        assert!(parts[0].photo && !parts[1].photo);
+        assert_eq!(
+            parts_in(r#"{"modular":false,"parts":[]}"#),
+            Some((false, vec![]))
+        );
+        let few = json!({ "modular": true, "parts": [] }).to_string();
+        assert_eq!(parts_in(&few), None, "too few parts");
+        let flat = said.replace("[0.5,0.2,0.5]", "[0.0,0.2,0.5]");
+        assert_eq!(parts_in(&flat), None, "a part with no size");
+        let moves = r#"{"verdict":"redraw","flaw":"x","moves":[{"name":"a","center":[1,2,3],"size":[1,1,1]},{"name":"b","center":[1,2],"size":[1,1,1]}]}"#;
+        let (verdict, _, moved) = assembly_in(moves).unwrap();
+        assert_eq!(verdict, Verdict::Redraw);
+        assert_eq!(moved.len(), 1, "a move that cannot be read is left out");
     }
 
     #[test]

@@ -278,6 +278,176 @@ pub const SCULPT_REVIEW_TASK: &str = "You inspect one 3D object made by a Blende
     if it is hopeless. In 'flaw' say in one sentence what is wrong (or empty). In 'fix' say what \
     to change in the script, concretely (lengths, positions, parts), in at most 40 words (or empty).";
 
+/// What a capable agent is asked first about a made object: one piece or many parts.
+pub const PARTS_TASK: &str = "You plan how to build one real object for a 3D film. Decide \
+    'modular': false if one script can build it as a single piece (an umbrella, a bottle, a \
+    chair, a speaker), true if it is a machine of many different components (a vehicle, an \
+    appliance, an instrument). If modular, list 6 to 12 'parts'. Each part: 'name' (snake_case), \
+    'how' = 'photo' when that part, detached, can be photographed alone as a spare part (a wheel, \
+    a fork, a seat, an exhaust, a mirror, a lamp, a tank, an engine block, a propeller), or \
+    'script' for structure that only exists attached (a frame, a swingarm, a body shell, a tail \
+    section, connecting bars), 'draw' = for a photo part the prompt for a picture model: 'spare \
+    part catalogue photo of the detached <part> alone, seen from the object's left side with its \
+    front pointing to the right, plain white background, nothing else'; for a script part a short \
+    description of its shape, 'center' [x, y, z] and 'size' [x, y, z] of its bounding box in \
+    metres, all in ONE frame: x along the length (front at +x, centred on 0), y across the width \
+    (centred on 0), z up from the ground (z = 0). Parts touch their neighbours; a symmetric pair \
+    (two fork legs) is ONE part. If not modular, leave 'parts' empty.";
+
+/// What the agent is asked about a picture drawn for one part.
+pub const PART_PICTURE_TASK: &str = "A picture model was asked to draw ONE detached part of an \
+    object, alone, to be turned into a 3D mesh. Look at the picture. Answer 'keep' if it shows \
+    that single part alone on a plain background, whole and unobstructed, seen from the side; \
+    'redraw' if it shows more than the part (the whole object, a rider, other parts), is cropped, \
+    or is seen from the wrong side; 'drop' if it is hopeless. In 'flaw' say what is wrong \
+    (or empty); in 'fix' give at most 20 English words to add to the prompt (or empty).";
+
+/// What the agent is asked about an object assembled from parts.
+pub const ASSEMBLY_REVIEW_TASK: &str = "You inspect an object assembled from separately made \
+    parts, before it is placed in a short film. The four pictures show it from the front, the \
+    side, the back and from above. Judge only what you see: is it one recognisable whole, parts \
+    in the right places and proportions, nothing floating apart, mirrored, too big or too small, \
+    no stray whole objects inside it? Answer 'keep' if it can be shown large on screen, 'redraw' \
+    if moving or resizing parts would fix it, 'drop' if it is hopeless. In 'flaw' say what is \
+    wrong (or empty). In 'moves' list the parts to change: 'name', and the new 'center' and \
+    'size' [x, y, z] of its box in metres, in the same frame as the parts list you are given.";
+
+/// One part of a modular object: where it goes and how it is made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// Snake-case name, also the file of its mesh.
+    pub name: String,
+    /// Photographed (`true`) or built from a script (`false`).
+    pub photo: bool,
+    /// The prompt for a picture, or the description for a script.
+    pub draw: String,
+    /// The middle of its box, in metres, in the shared frame.
+    pub center: [f64; 3],
+    /// The size of its box, in metres.
+    pub size: [f64; 3],
+}
+
+/// The schema of the answer about how to build an object.
+///
+/// # Complexity
+/// O(1).
+pub fn parts_schema() -> Value {
+    let text = json!({ "type": "string" });
+    let three = json!({ "type": "array", "items": { "type": "number" } });
+    json!({ "type": "object", "required": ["modular", "parts"], "properties": {
+        "modular": { "type": "boolean" },
+        "parts": { "type": "array", "items": { "type": "object",
+            "required": ["name", "how", "draw", "center", "size"],
+            "properties": { "name": text, "how": { "enum": ["photo", "script"] },
+                "draw": text, "center": three, "size": three } } } } })
+}
+
+/// Three finite numbers, none beyond a hundred, from a JSON list.
+///
+/// # Complexity
+/// O(1).
+fn three(value: &Value) -> Option<[f64; 3]> {
+    let list = value.as_array()?;
+    let at = |i: usize| {
+        list.get(i)?
+            .as_f64()
+            .filter(|n| n.is_finite() && n.abs() <= 100.0)
+    };
+    (list.len() == 3).then_some([at(0)?, at(1)?, at(2)?])
+}
+
+/// Whether to build modularly, and the parts, from the agent's answer. Parts that cannot be
+/// read, or that are too many or too few, give none.
+///
+/// # Complexity
+/// O(p) for p parts.
+pub fn parts_in(answer: &str) -> Option<(bool, Vec<Part>)> {
+    let value: Value = serde_json::from_str(answer).ok()?;
+    let modular = value.get("modular")?.as_bool()?;
+    if !modular {
+        return Some((false, Vec::new()));
+    }
+    let mut parts = Vec::new();
+    for one in value.get("parts")?.as_array()? {
+        let name: String = one
+            .get("name")?
+            .as_str()?
+            .chars()
+            .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+            .take(30)
+            .collect();
+        let size = three(one.get("size")?)?;
+        if name.is_empty()
+            || size.iter().any(|n| *n <= 0.0)
+            || parts.iter().any(|p: &Part| p.name == name)
+        {
+            return None;
+        }
+        parts.push(Part {
+            name,
+            photo: one.get("how")?.as_str()? == "photo",
+            draw: one.get("draw")?.as_str()?.chars().take(400).collect(),
+            center: three(one.get("center")?)?,
+            size,
+        });
+    }
+    (3..=12).contains(&parts.len()).then_some((true, parts))
+}
+
+/// The schema of the verdict on an assembled object.
+///
+/// # Complexity
+/// O(1).
+pub fn assembly_schema() -> Value {
+    let text = json!({ "type": "string" });
+    let three = json!({ "type": "array", "items": { "type": "number" } });
+    json!({ "type": "object", "required": ["verdict", "flaw", "moves"], "properties": {
+        "verdict": { "enum": ["keep", "redraw", "drop"] }, "flaw": text,
+        "moves": { "type": "array", "items": { "type": "object",
+            "required": ["name", "center", "size"],
+            "properties": { "name": text, "center": three, "size": three } } } } })
+}
+
+/// A part to move: its name, new centre and new size.
+pub type Move = (String, [f64; 3], [f64; 3]);
+
+/// The verdict, the flaw and the moves from the agent's answer about an assembly.
+///
+/// # Complexity
+/// O(m) for m moves.
+pub fn assembly_in(answer: &str) -> Option<(Verdict, String, Vec<Move>)> {
+    let value: Value = serde_json::from_str(answer).ok()?;
+    let verdict = match value.get("verdict")?.as_str()? {
+        "keep" => Verdict::Keep,
+        "redraw" => Verdict::Redraw,
+        "drop" => Verdict::Drop,
+        _ => return None,
+    };
+    let flaw = value
+        .get("flaw")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let moves = value
+        .get("moves")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let size = three(m.get("size")?)?;
+            (size.iter().all(|n| *n > 0.0)).then(|| {
+                Some((
+                    m.get("name")?.as_str()?.to_owned(),
+                    three(m.get("center")?)?,
+                    size,
+                ))
+            })?
+        })
+        .collect();
+    Some((verdict, flaw, moves))
+}
+
 /// The schema of a script answer.
 ///
 /// # Complexity
