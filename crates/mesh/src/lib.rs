@@ -13,6 +13,7 @@ mod glb;
 mod inpaint;
 mod read;
 mod refine;
+mod remesh;
 mod repair;
 mod simplify;
 mod topology;
@@ -27,6 +28,7 @@ pub use glb::{GlbParts, read_glb, read_glb_pbr};
 pub use inpaint::telea;
 pub use read::read_obj;
 pub use refine::{Light, refine, refine_glb};
+pub use remesh::remesh_narrow_band;
 pub use repair::{
     drop_floor_slab, fill_holes, orient_outward, remove_degenerate, remove_duplicate_faces, tidy,
     unify_orientations,
