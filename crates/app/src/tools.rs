@@ -163,6 +163,14 @@ pub trait Tools: Send + Sync {
         false
     }
 
+    /// Runs a model's Blender script and writes the object it makes as a coloured PLY.
+    ///
+    /// # Complexity
+    /// O(1) in the script: it is bounded in size and time.
+    fn sculpt(&self, _script: &str, _out: &Path) -> Result<(), String> {
+        Err("no 3D program here".to_owned())
+    }
+
     /// Four pictures of a mesh in `folder`, for judging it. Without a 3D program, none.
     ///
     /// # Complexity
@@ -890,6 +898,15 @@ impl Tools for SystemTools {
     /// O(n) in the sizes of request and answer; the model dominates.
     fn deep(&self) -> bool {
         crate::cloud::Agent::load(&self.home.join("agent.json")).is_cloud()
+    }
+
+    /// Runs the script in Blender, after checking it, with a time limit.
+    ///
+    /// # Complexity
+    /// O(n) in the script; Blender dominates.
+    fn sculpt(&self, script: &str, out: &Path) -> Result<(), String> {
+        let _turn = self.room.take("Building a 3D object from a script");
+        self.sculpt_with(script, out)
     }
 
     /// Four pictures of the mesh, drawn by Blender.

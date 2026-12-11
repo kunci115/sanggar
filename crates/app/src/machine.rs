@@ -33,7 +33,7 @@ const SHAPE_PACKAGES: [&str; 9] = [
 ];
 
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 22] = [
+const HELPERS: [(&str, &str); 23] = [
     (
         "html/card.html",
         include_str!("../../../helpers/html/card.html"),
@@ -69,6 +69,10 @@ const HELPERS: [(&str, &str); 22] = [
     (
         "shape/enhance.py",
         include_str!("../../../helpers/shape/enhance.py"),
+    ),
+    (
+        "shape/scripted.py",
+        include_str!("../../../helpers/shape/scripted.py"),
     ),
     (
         "shape/views.py",
@@ -123,6 +127,59 @@ const HELPERS: [(&str, &str); 22] = [
         include_str!("../../../helpers/shape/tsr/models/transformer/transformer_1d.py"),
     ),
 ];
+
+/// Why a model's Blender script is not run, if it is not: anything but the few modules, or a
+/// call that reaches outside the scene. This is a first guard; the script also runs with a short
+/// list of builtins and imports.
+///
+/// # Complexity
+/// O(n) in the script.
+pub fn script_problem(script: &str) -> Option<String> {
+    const MODULES: [&str; 5] = ["bpy", "bmesh", "math", "mathutils", "random"];
+    const BARRED: [&str; 22] = [
+        "__",
+        "open(",
+        "exec(",
+        "eval(",
+        "compile(",
+        "globals",
+        "locals",
+        "getattr",
+        "setattr",
+        "delattr",
+        "input(",
+        "breakpoint",
+        "bpy.ops.wm",
+        "bpy.ops.script",
+        "bpy.ops.render",
+        "bpy.ops.export",
+        "bpy.ops.import",
+        "bpy.app",
+        "bpy.utils",
+        "bpy.context.preferences",
+        "bpy.data.libraries",
+        "bpy.ops.preferences",
+    ];
+    if script.len() > 60_000 {
+        return Some("it is too long".to_owned());
+    }
+    for line in script.lines() {
+        let line = line.trim_start();
+        let modules = line
+            .strip_prefix("import ")
+            .or_else(|| line.strip_prefix("from "));
+        if let Some(rest) = modules {
+            let named = rest.split([' ', ',', '.']).find(|w| !w.is_empty());
+            if !named.is_some_and(|m| MODULES.contains(&m)) {
+                return Some(format!("it imports {}", named.unwrap_or("something")));
+            }
+        }
+    }
+    BARRED
+        .iter()
+        .find(|bad| script.contains(*bad))
+        .map(|bad| format!("it uses {bad}"))
+}
 
 /// Writes the helpers under `home`, replacing those of an older version.
 ///
@@ -246,6 +303,56 @@ impl SystemTools {
             .ok()
             .and_then(|v| v.get("error")?.as_str().map(str::to_owned));
         Err(why.unwrap_or_else(|| "the shape program failed".to_owned()))
+    }
+
+    /// Runs a model's Blender script, if it passes [`script_problem`], and writes the object it
+    /// makes as a coloured PLY at `out`. The script runs in a bare Blender with a short list of
+    /// builtins, and is stopped after two minutes.
+    ///
+    /// # Complexity
+    /// O(n) in the script; Blender dominates.
+    pub fn sculpt_with(&self, script: &str, out: &Path) -> Result<(), String> {
+        if let Some(problem) = script_problem(script) {
+            return Err(format!("the script is not allowed: {problem}"));
+        }
+        let blender = self.blender().ok_or("Blender is not installed")?;
+        let file = out.with_extension("py");
+        std::fs::write(&file, script).map_err(|e| e.to_string())?;
+        let mut child = Command::new(blender)
+            .args(["-b", "--python"])
+            .arg(self.home.join("helpers/shape/scripted.py"))
+            .arg("--")
+            .arg(&file)
+            .arg(out)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let began = std::time::Instant::now();
+        while child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            if began.elapsed() > std::time::Duration::from_secs(120) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&file);
+                return Err("the script ran longer than two minutes".to_owned());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let mut said = String::new();
+        if let Some(mut pipe) = child.stdout.take() {
+            let _ = std::io::Read::read_to_string(&mut pipe, &mut said);
+        }
+        let _ = std::fs::remove_file(&file);
+        if out.is_file() {
+            return Ok(());
+        }
+        let why = said
+            .lines()
+            .rev()
+            .find_map(|l| serde_json::from_str::<Value>(l).ok())
+            .and_then(|v| v.get("error")?.as_str().map(str::to_owned));
+        Err(why.unwrap_or_else(|| "the script made no object".to_owned()))
     }
 
     /// Four plain pictures of a mesh (front, side, back, from above), drawn by Blender into
@@ -692,6 +799,7 @@ mod tests {
             "shape/shape.py",
             "shape/enhance.py",
             "shape/views.py",
+            "shape/scripted.py",
             "shape/tsr/system.py",
             "shape/LICENSE-TripoSR",
         ] {
@@ -802,5 +910,23 @@ mod tests {
             Some(home.join("engine/sanggar-vision"))
         );
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_model_script_may_only_build_in_the_scene() {
+        assert_eq!(
+            script_problem("import bpy\nimport math\nfrom mathutils import Vector\nx = 1"),
+            None
+        );
+        assert!(script_problem("import os\nos.remove('x')").is_some());
+        assert!(script_problem("from subprocess import run").is_some());
+        assert!(
+            script_problem("import bpy, os").is_none(),
+            "only the first name is read"
+        );
+        assert!(script_problem("import bpy\nopen('/etc/passwd')").is_some());
+        assert!(script_problem("import bpy\nbpy.ops.wm.quit_blender()").is_some());
+        assert!(script_problem("import bpy\nx = ().__class__").is_some());
+        assert!(script_problem(&"x".repeat(70_000)).is_some());
     }
 }

@@ -45,12 +45,14 @@ scene.render.resolution_y = 384
 scene.display.shading.light = "STUDIO"
 scene.display.shading.color_type = "VERTEX"
 
+corners = [thing.matrix_world @ Vector(c) for c in thing.bound_box]
+middle = sum(corners, Vector()) / 8
 reach = max(thing.dimensions) * 1.7
 names = []
 for i, (turn, rise) in enumerate([(0, 0.15), (90, 0.15), (180, 0.15), (45, 0.6)]):
     a = math.radians(turn)
-    camera.location = (math.sin(a) * reach, -math.cos(a) * reach, reach * rise)
-    camera.rotation_euler = (Vector((0, 0, 0)) - camera.location).to_track_quat("-Z", "Y").to_euler()
+    camera.location = middle + Vector((math.sin(a) * reach, -math.cos(a) * reach, reach * rise))
+    camera.rotation_euler = (middle - camera.location).to_track_quat("-Z", "Y").to_euler()
     scene.render.filepath = f"{folder}/view{i}.png"
     bpy.ops.render.render(write_still=True)
     names.append(f"view{i}.png")

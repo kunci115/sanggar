@@ -256,6 +256,46 @@ pub const APPRAISE_TASK: &str = "You inspect one 3D object before it is placed i
     sentence what is wrong (or empty). In 'fix' give at most 20 English words to add to the \
     drawing prompt so the next drawing avoids the flaw (or empty).";
 
+/// What a capable agent is asked to write to make a man-made object: a Blender script.
+pub const SCULPT_TASK: &str = "You write Blender 4 Python (bpy) scripts that model ONE object \
+    for a short film. Only import bpy, bmesh, math, mathutils or random; no files, no network, \
+    no lights, no camera, no world, no rendering: the scene is empty and the studio does the rest. \
+    Z is up. Build the object standing on z = 0, centred on x and y, in real proportions. Make it \
+    read at a glance: its defining parts all there and clearly separate (a handle, a lid, buttons, \
+    legs), bevelled edges, smooth shading, and every part TOUCHING OR OVERLAPPING the part it hangs \
+    from: nothing may float. Give each part a Principled BSDF material with a believable base \
+    colour (a glowing part: a bright flat colour); the studio reads only that base colour. Keep it \
+    under 150000 vertices. Answer JSON: {\"code\": \"...python...\"}. If you are given an \
+    earlier script with an error or a flaw to fix, return the whole corrected script.";
+
+/// What the agent that can see is asked about a scripted object: four views of it, no drawing.
+pub const SCULPT_REVIEW_TASK: &str = "You inspect one 3D object made by a Blender script, before it \
+    is placed in a short film. The four pictures show it from the front, the side, the back and \
+    from above. Judge only what you see. Is it recognisably the named thing, whole, in real \
+    proportions, with its defining parts present, all parts connected (nothing floating or \
+    detached), upright, with plausible colours and nothing too dark or too bright to read? Answer \
+    'keep' if it can be shown large on screen, or 'redraw' if the script can be fixed, or 'drop' \
+    if it is hopeless. In 'flaw' say in one sentence what is wrong (or empty). In 'fix' say what \
+    to change in the script, concretely (lengths, positions, parts), in at most 40 words (or empty).";
+
+/// The schema of a script answer.
+///
+/// # Complexity
+/// O(1).
+pub fn sculpt_schema() -> Value {
+    json!({ "type": "object", "required": ["code"], "properties": { "code": { "type": "string" } } })
+}
+
+/// The script in an answer; empty or missing is no script.
+///
+/// # Complexity
+/// O(n) in the answer.
+pub fn code_in(answer: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(answer).ok()?;
+    let code = value.get("code")?.as_str()?.trim();
+    (!code.is_empty() && code.len() <= 60_000).then(|| code.to_owned())
+}
+
 /// The schema of the verdict on an object.
 ///
 /// # Complexity

@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 
 use crate::ads::{Error, Render, SPEAKERS, STYLES, manner};
 use crate::director::{
-    APPRAISE_TASK, Draft, PLAN_TASK, REVIEW_TASK, Shot, Verdict, appraisal_in, appraisal_schema,
-    instructions, instructions_open, plan_schema, read, read_open, schema, schema_open,
+    APPRAISE_TASK, Draft, PLAN_TASK, REVIEW_TASK, SCULPT_REVIEW_TASK, SCULPT_TASK, Shot, Verdict,
+    appraisal_in, appraisal_schema, code_in, instructions, instructions_open, plan_schema, read,
+    read_open, schema, schema_open, sculpt_schema,
 };
 use crate::entities::{Entity, Policy, Wanted, tokens};
 use crate::paint::{Ruler, over, over_png, pixels, png};
@@ -443,6 +444,81 @@ impl Explainers {
         false
     }
 
+    /// Has a capable agent write a Blender script for `want`, runs it, shows the agent four
+    /// views of the result and lets it fix the script, up to three times; keeps the object
+    /// when the agent is content. Only for things people make (objects and buildings), and
+    /// only when a cloud agent that can see is on. Whether an object was kept.
+    ///
+    /// # Complexity
+    /// O(1) in the object; the model and Blender dominate.
+    fn sculpt(&self, library: &Library, name: &str, want: &Wanted) -> bool {
+        if !self.tools.deep() || !matches!(want.kind.as_str(), "object" | "building") {
+            return false;
+        }
+        let about = format!(
+            "Object: {} ({}), about {} cm in its longest side. How it looks: {}",
+            want.name, want.english, want.size_cm, want.about
+        );
+        let mut feedback = String::new();
+        let mut notes = Vec::new();
+        for turn in 1..=MOST_REDRAWS {
+            let ask = format!("{about}{feedback}");
+            let Some(code) = self
+                .tools
+                .write(SCULPT_TASK, &ask, &sculpt_schema())
+                .ok()
+                .and_then(|answer| code_in(&answer))
+            else {
+                notes.push(format!("try {turn}: no script"));
+                break;
+            };
+            let mesh = std::env::temp_dir().join(format!(
+                "sanggar-sculpt-{}-{name}-{turn}.ply",
+                std::process::id()
+            ));
+            if let Err(why) = self.tools.sculpt(&code, &mesh) {
+                notes.push(format!("try {turn}: failed: {why}"));
+                feedback = format!(
+                    "\n\nYour previous script:\n{code}\n\nIt failed with: {why}\nReturn the corrected script."
+                );
+                continue;
+            }
+            let folder = std::env::temp_dir().join(format!(
+                "sanggar-views-{}-{name}-{turn}",
+                std::process::id()
+            ));
+            let seen = self.tools.views(&mesh, &folder);
+            let judged = seen.ok().and_then(|views| {
+                let answer =
+                    self.tools
+                        .look(SCULPT_REVIEW_TASK, &about, &views, &appraisal_schema());
+                answer.ok().and_then(|a| appraisal_in(&a))
+            });
+            let _ = std::fs::remove_dir_all(folder);
+            notes.push(format!("try {turn}: {judged:?}"));
+            // An agent that could not look leaves the script as it is: it did build something.
+            let content = matches!(judged, Some((Verdict::Keep, ..)) | None);
+            if content {
+                let words = tokens(&format!("{} {}", want.english, want.name));
+                let kept = library.put_mesh(name, words, want.size_cm, &mesh).is_ok();
+                let _ = std::fs::remove_file(&mesh);
+                self.note_review(name, &notes);
+                return kept;
+            }
+            let _ = std::fs::remove_file(&mesh);
+            match judged {
+                Some((Verdict::Drop, ..)) | None => break,
+                Some((_, flaw, fix)) => {
+                    feedback = format!(
+                        "\n\nYour previous script:\n{code}\n\nThe inspector saw: {flaw} Fix: {fix}\nReturn the whole corrected script."
+                    );
+                }
+            }
+        }
+        self.note_review(name, &notes);
+        false
+    }
+
     /// The agent's verdict on the mesh made from `picture`, if an agent that can see is on.
     ///
     /// # Complexity
@@ -536,6 +612,11 @@ impl Explainers {
             return false;
         };
         if library.get(&name).is_some() {
+            return true;
+        }
+        // A capable agent builds what people make from a script it can see and fix; the rest,
+        // and what it could not build, is shaped from a picture.
+        if self.sculpt(library, &name, want) {
             return true;
         }
         // The catalog already stands in for what was shaped from a picture; a primitive recipe
@@ -1356,6 +1437,8 @@ mod tests {
         deep: bool,
         verdicts: Vec<String>,
         looked: usize,
+        builds: bool,
+        scripts: Vec<String>,
     }
 
     #[derive(Default, Clone)]
@@ -1456,6 +1539,12 @@ mod tests {
         fn deep(&self) -> bool {
             self.0.lock().unwrap().deep
         }
+        fn sculpt(&self, _: &str, out: &Path) -> Result<(), String> {
+            if !self.0.lock().unwrap().builds {
+                return Err("not here".into());
+            }
+            std::fs::write(out, "ply\n").map_err(|e| e.to_string())
+        }
         fn views(&self, _: &Path, folder: &Path) -> Result<Vec<PathBuf>, String> {
             std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
             let one = folder.join("view0.png");
@@ -1469,7 +1558,7 @@ mod tests {
             pictures: &[PathBuf],
             _: &Value,
         ) -> Result<String, String> {
-            assert!(pictures.len() >= 2, "the drawing and a view are sent");
+            assert!(!pictures.is_empty(), "something to look at is sent");
             let mut seen = self.0.lock().unwrap();
             seen.looked += 1;
             if seen.verdicts.is_empty() {
@@ -1480,6 +1569,10 @@ mod tests {
         fn write(&self, skill: &str, topic: &str, _: &Value) -> Result<String, String> {
             let told = (skill.to_owned(), topic.to_owned());
             self.0.lock().unwrap().told.push(told);
+            if skill.contains("Blender 4 Python") {
+                self.0.lock().unwrap().scripts.push(topic.to_owned());
+                return Ok(r#"{"code":"import bpy"}"#.to_owned());
+            }
             if skill.contains("3D model out of basic shapes") {
                 return Ok(r#"{"parts":[
                     {"shape":"cylinder","size":[6,6,90],"at":[0,0,45],"colour":[146,104,66],"tilt":0},
@@ -1739,6 +1832,59 @@ mod tests {
             "three redraws and still a blob: no mesh stands"
         );
         assert_eq!(fake.0.lock().unwrap().looked, 3);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_made_object_is_scripted_looked_at_and_fixed_before_it_is_kept() {
+        let root = home("scripted");
+        std::fs::create_dir_all(&root).unwrap();
+        let fake = Fake::default();
+        {
+            let mut seen = fake.0.lock().unwrap();
+            seen.deep = true;
+            seen.builds = true;
+            seen.verdicts = vec![
+                r#"{"verdict":"redraw","flaw":"the handle floats","fix":"lengthen the shaft"}"#
+                    .into(),
+                r#"{"verdict":"keep","flaw":"","fix":""}"#.into(),
+            ];
+        }
+        let drawn = Arc::new(Mutex::new(0usize));
+        let counted = drawn.clone();
+        let explainers = Explainers::new(&root.join("a"), Arc::new(fake.clone()), (72, 128))
+            .drawing_with(Arc::new(move |_| {
+                *counted.lock().unwrap() += 1;
+                Err("no picture".into())
+            }));
+        let draft = explainers.direct("SHIPTEST").unwrap();
+        assert!(
+            draft.recipes.values().any(|r| r.mesh.is_some()),
+            "the second script is kept"
+        );
+        let seen = fake.0.lock().unwrap();
+        assert_eq!(
+            seen.scripts.len(),
+            2,
+            "written, then written again after the review"
+        );
+        assert!(seen.scripts[1].contains("the handle floats"));
+        assert!(seen.scripts[1].contains("lengthen the shaft"));
+        assert_eq!(seen.looked, 2);
+        assert_eq!(*drawn.lock().unwrap(), 0, "no picture was needed");
+        drop(seen);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_small_local_agent_builds_nothing_from_scripts() {
+        let root = home("unscripted");
+        std::fs::create_dir_all(&root).unwrap();
+        let fake = Fake::default();
+        fake.0.lock().unwrap().builds = true;
+        let explainers = Explainers::new(&root.join("a"), Arc::new(fake.clone()), (72, 128));
+        let _ = explainers.direct("SHIPTEST").unwrap();
+        assert!(fake.0.lock().unwrap().scripts.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 
