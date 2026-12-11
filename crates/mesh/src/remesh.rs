@@ -128,6 +128,15 @@ const CORNERS: [[usize; 3]; 8] = [
 /// O(f·(e/h + 2r)³ + R³): the splat touches the (2r + e/h)³ corners around each of the f faces
 /// (edge length e, voxel size h, reach r), and the cell scan visits the R³ cells once.
 pub fn remesh_narrow_band(mesh: &Mesh, resolution: usize, band: f32) -> Result<Mesh, String> {
+    remesh_shell(mesh, resolution, band).map(|(shell, _)| shell)
+}
+
+/// Like `remesh_narrow_band`, and also how far (in the units of `mesh`) the shell stands from the
+/// surface: the band, in voxels, times the voxel size.
+///
+/// # Complexity
+/// O(f·(e/h + 2r)³ + R³), the same as `remesh_narrow_band`.
+pub fn remesh_shell(mesh: &Mesh, resolution: usize, band: f32) -> Result<(Mesh, f32), String> {
     if mesh.triangles.is_empty() || resolution < 8 {
         return Err("nothing to remesh, or a grid under 8".to_owned());
     }
@@ -313,7 +322,7 @@ pub fn remesh_narrow_band(mesh: &Mesh, resolution: usize, band: f32) -> Result<M
     out.uvs = vec![[0.0, 0.0]; out.positions.len()];
     crate::clean::compact(&mut out);
     drop_inner_shells(&mut out);
-    Ok(out)
+    Ok((out, band / scale))
 }
 
 /// Removes the pieces whose signed volume is not positive: with outward windings those are the

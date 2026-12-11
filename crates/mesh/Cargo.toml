@@ -10,6 +10,7 @@ image = "0.25.10"
 meshopt = "0.7.0"
 rayon = "1.12.0"
 tobj = "4.0.5"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [lints]
 workspace = true

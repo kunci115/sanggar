@@ -18,10 +18,12 @@ mod remesh;
 mod repair;
 mod simplify;
 mod topology;
+mod trellis;
+mod voxel;
 mod write;
 
 pub use atlas::smart_unwrap;
-pub use bake::{Baked, bake, bake_with};
+pub use bake::{Baked, Shaded, Spot, bake, bake_core, bake_with};
 pub use bvh::{Bvh, Hit};
 pub use clean::drop_small_islands;
 pub use cutout::{cut_out, cut_out_file};
@@ -29,12 +31,14 @@ pub use glb::{GlbParts, read_glb, read_glb_pbr};
 pub use inpaint::telea;
 pub use read::read_obj;
 pub use refine::{Light, refine, refine_glb};
-pub use remesh::remesh_narrow_band;
+pub use remesh::{remesh_narrow_band, remesh_shell};
 pub use repair::{
     drop_floor_slab, fill_holes, orient_outward, remove_degenerate, remove_duplicate_faces, tidy,
     unify_orientations,
 };
 pub use simplify::simplify;
+pub use trellis::export_decoded;
+pub use voxel::{Array, Voxels, dual_grid_mesh, read_npz};
 pub use write::write_ply;
 
 /// A triangle mesh with one position and one texture coordinate for each vertex.

@@ -463,7 +463,11 @@ impl SystemTools {
         let work = out.parent().unwrap_or(picture).join("trellis");
         std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
         let cut = work.join("object.png");
-        sanggar_mesh::cut_out_file(picture, &cut, 24)?;
+        // A plain background is cut out here; any other is left to the model's own remover.
+        let share = sanggar_mesh::cut_out_file(picture, &cut, 24)?;
+        if !(0.03..=0.97).contains(&share) {
+            std::fs::copy(picture, &cut).map_err(|e| e.to_string())?;
+        }
         let mut child = Command::new(&program)
             .current_dir(&work)
             .arg("generate-textured")
@@ -480,7 +484,16 @@ impl SystemTools {
             .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
+        let decoded = work.join("outputs/model/decoded");
+        let ready = |name: &str| {
+            std::fs::metadata(decoded.join(name))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        };
         let began = std::time::Instant::now();
+        let mut last = (0, 0, 0);
+        // The networks are done once both decoded files are written and have stopped growing;
+        // the slow Python export after them is not needed, Rust makes the mesh from the files.
         while child.try_wait().map_err(|e| e.to_string())?.is_none() {
             if began.elapsed() > std::time::Duration::from_secs(1800) {
                 let _ = child.kill();
@@ -488,10 +501,24 @@ impl SystemTools {
                 let _ = std::fs::remove_dir_all(&work);
                 return Err("the model ran longer than thirty minutes".to_owned());
             }
-            std::thread::sleep(std::time::Duration::from_millis(250));
+            let now = (
+                ready("shape_decoder_fields.npz"),
+                ready("texture_decoder_pbr.npz"),
+                1,
+            );
+            if now.0 > 0 && now.1 > 0 && now == last {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+            last = now;
+            std::thread::sleep(std::time::Duration::from_secs(2));
         }
         let glb = work.join("outputs/model/model.glb");
-        let made = if glb.is_file() {
+        let made = if ready("shape_decoder_fields.npz") > 0 && ready("texture_decoder_pbr.npz") > 0
+        {
+            sanggar_mesh::export_decoded(&decoded, out, 40_000, 2048)
+        } else if glb.is_file() {
             sanggar_mesh::refine_glb(&glb, out, 40_000, 2048)
         } else {
             Err("the model made no shape from the picture".to_owned())

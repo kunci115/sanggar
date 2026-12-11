@@ -54,6 +54,14 @@ pub fn refine_glb(
     dense.y_up_to_z_up();
     crate::drop_floor_slab(&mut dense, 0.02);
     let light = refine(&dense, colour.as_ref(), material.as_ref(), faces, size)?;
+    save(&light, out)
+}
+
+/// Writes `light`'s mesh at `out` and its pictures beside it.
+///
+/// # Complexity
+/// O(s^2) in the texels.
+pub(crate) fn save(light: &Light, out: &std::path::Path) -> Result<(), String> {
     crate::write_ply(&light.mesh, out)?;
     light
         .baked

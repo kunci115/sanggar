@@ -184,6 +184,46 @@ pub fn bake_with(
     material: Option<&RgbImage>,
     size: u32,
 ) -> Baked {
+    let shade = |spot: &Spot| {
+        let rgb = match colour {
+            Some(picture) => sample(picture, spot.uv),
+            None => [153.0; 3],
+        };
+        let surface = match material {
+            Some(picture) => sample(picture, spot.uv),
+            None => [0.0; 3],
+        };
+        Some((rgb, surface))
+    };
+    bake_core(low, high, size, material.is_some(), &shade)
+}
+
+/// What a shader says about one place: its colour and its material, each 0 to 255.
+pub type Shaded = Option<([f32; 3], [f32; 3])>;
+
+/// Where a ray from the light mesh met the dense one.
+pub struct Spot {
+    /// The point on the dense surface.
+    pub point: [f32; 3],
+    /// The smooth normal of the dense surface there.
+    pub normal: [f32; 3],
+    /// Its texture coordinates, if the dense mesh has any.
+    pub uv: [f32; 2],
+}
+
+/// Bakes by letting `shade` say what colour (0 to 255 each) and what material (roughness in
+/// green, metal in blue) lie at each place the rays meet `high`. A texel for which it says
+/// nothing is filled in from the others. The surface detail is copied from `high` itself.
+///
+/// # Complexity
+/// O(s^2 log n) in the texels and the dense faces; the rays run on all cores.
+pub fn bake_core(
+    low: &Mesh,
+    high: &Mesh,
+    size: u32,
+    material: bool,
+    shade: &(dyn Fn(&Spot) -> Shaded + Sync),
+) -> Baked {
     let side = size as usize;
     let covered = cover(low, side);
     let (normals_low, normals_high) = (smooth_normals(low), smooth_normals(high));
@@ -219,30 +259,31 @@ pub fn bake_with(
             let hit = bvh.closest(origin, n.map(|x| -x), 2.0 * cage)?;
             let h = high.triangles[hit.face].map(|i| i as usize);
             let hw = [1.0 - hit.u - hit.v, hit.u, hit.v];
-            let blend2 = |values: &dyn Fn(usize) -> [f32; 2]| {
-                let mut out = [0.0f32; 2];
+            let blend = |values: &dyn Fn(usize) -> [f32; 3]| {
+                let mut out = [0.0f32; 3];
                 for k in 0..3 {
                     let v = values(h[k]);
-                    out[0] += hw[k] * v[0];
-                    out[1] += hw[k] * v[1];
+                    for a in 0..3 {
+                        out[a] += hw[k] * v[a];
+                    }
                 }
                 out
             };
-            let rgb = match colour {
-                Some(picture) => sample(picture, blend2(&|i| high.uvs[i])),
-                None => [153.0; 3],
-            };
-            let mut hn = [0.0f32; 3];
-            for k in 0..3 {
-                for a in 0..3 {
-                    hn[a] += hw[k] * normals_high[h[k]][a];
+            let uv = {
+                let mut out = [0.0f32; 2];
+                for k in 0..3 {
+                    out[0] += hw[k] * high.uvs[h[k]][0];
+                    out[1] += hw[k] * high.uvs[h[k]][1];
                 }
-            }
-            let hn = unit(hn);
-            let surface = match material {
-                Some(picture) => sample(picture, blend2(&|i| high.uvs[i])),
-                None => [0.0; 3],
+                out
             };
+            let hn = unit(blend(&|i| normals_high[i]));
+            let point = blend(&|i| high.positions[i]);
+            let (rgb, surface) = shade(&Spot {
+                point,
+                normal: hn,
+                uv,
+            })?;
             let (tangent, bitangent) = frame(low, face as usize, n);
             let local = [dot(hn, tangent), dot(hn, bitangent), dot(hn, n)];
             let to_byte = |x: f32| (x.clamp(0.0, 255.0) + 0.5) as u8;
@@ -253,7 +294,7 @@ pub fn bake_with(
             ))
         })
         .collect();
-    finish(texels, side, material.is_some())
+    finish(texels, side, material)
 }
 
 /// Fills the texels no ray reached from the ones around them (Telea's method, radius 3 for the
