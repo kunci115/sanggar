@@ -23,6 +23,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("POST", ["next"]) => next(studio, body),
         ("POST", ["shape"]) => keep_shape(studio, query, body),
         ("POST", ["scan"]) => keep_scan(studio, body),
+        ("POST", ["scan-video"]) => keep_scan_video(studio, query, body),
         ("POST", ["scene"]) => scene(studio, body),
         (_, [id, rest @ ..]) => match id.parse() {
             Ok(id) => one(studio, method, id, rest, query, body),
@@ -196,6 +197,30 @@ fn keep_scan(studio: &Studio, body: &[u8]) -> Result<Outgoing, Error> {
             .explainers()
             .keep_scan(name, words, size, std::path::Path::new(text("folder")))
         {
+            Ok(()) => reply(201, &json!({ "name": name })),
+            Err(why) => refusal(400, &why),
+        },
+    )
+}
+
+/// Makes a video that goes once around one object, sent as the body, into a 3D shape:
+/// `name`, `size_cm` and `words` (a comma list) come in the query.
+///
+/// # Complexity
+/// O(f) in the frames of the video; the photogrammetry dominates.
+fn keep_scan_video(studio: &Studio, query: &str, body: &[u8]) -> Result<Outgoing, Error> {
+    let name = parameter(query, "name").unwrap_or_default();
+    let Some(size) = parameter(query, "size_cm").and_then(|v| v.parse().ok()) else {
+        return Ok(refusal(400, "`size_cm` must be a number"));
+    };
+    let words: Vec<String> = parameter(query, "words")
+        .unwrap_or_default()
+        .split(',')
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    Ok(
+        match studio.explainers().keep_scan_video(name, words, size, body) {
             Ok(()) => reply(201, &json!({ "name": name })),
             Err(why) => refusal(400, &why),
         },
@@ -407,6 +432,23 @@ mod tests {
             why["error"].as_str().unwrap_or_default().contains("folder"),
             "{why}"
         );
+    }
+
+    #[test]
+    fn a_scan_video_needs_a_size_a_name_and_a_video() {
+        let bench = Bench::new("scanvideo");
+        let said = |query: &str| {
+            let out = bench.raw("POST", "/scan-video", query, &json!({}));
+            let why: Value = serde_json::from_slice(&out.body).unwrap_or(Value::Null);
+            (
+                out.status,
+                why["error"].as_str().unwrap_or_default().to_owned(),
+            )
+        };
+        assert_eq!(said("").0, 400, "no size");
+        let (status, why) = said("name=bike&size_cm=200");
+        assert_eq!(status, 400, "bad name");
+        assert!(why.contains("c_"), "{why}");
     }
 
     #[test]

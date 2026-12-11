@@ -283,6 +283,18 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     </div>
   </section>
 
+  <section class="group" aria-labelledby="g4">
+    <h2 id="g4">Scan a real object</h2>
+    <p class="why">For a product you can walk around. The 3D shape comes from your video, not from a guess, so films of it keep the real shape.</p>
+    <div class="tools">
+      <button type="button" class="tool" data-open="scan">
+        <span class="txt"><em>Scan</em><b>Scan a product</b><span>Film one slow turn all around a product, with no cuts. Sanggar cuts the video into pictures and builds a 3D model of the real thing, ready for the Explainer.</span>
+          <span class="facts"><i>You give</i><i>A video of one turn around it, 10 seconds or longer</i><i>You get</i><i>A coloured 3D model in your library</i></span>
+          <span class="meta">About 2 to 10 minutes. Needs a Mac with Blender.</span></span>
+      </button>
+    </div>
+  </section>
+
   <div class="work" id="work" hidden>
     <h2>Your work</h2>
     <p class="why">Pick up where you left off. Everything you started is saved here.</p>
@@ -673,6 +685,19 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       </div>
     </div>
   </div>
+</section>
+
+<section data-screen="scan" hidden>
+  <h2>Scan a product</h2>
+  <p class="lead">Put the product on a table with plain light. Walk once slowly around it, the whole way, keeping it in view. Hold the phone steady and do not cut the video.</p>
+  <label for="scanVideo">Video of the turn</label>
+  <input id="scanVideo" type="file" accept="video/*">
+  <label for="scanName">What is it? <span class="meta">one or two words, like "red scooter"</span></label>
+  <input id="scanName" maxlength="40" placeholder="red scooter">
+  <label for="scanSize">Longest side, in centimetres <span class="meta">sets its size in the film</span></label>
+  <input id="scanSize" type="number" min="5" max="3000" value="150">
+  <p><button type="button" class="btn primary" id="scanGo" disabled>Pick a video first</button> <span class="meta" id="scanSay" role="status"></span></p>
+  <p class="meta">Keeps the model in your library under the name you gave. Then write an Explainer about it with that name in the words, and it appears in the film. Shiny or see-through things scan badly, and a video from only one side cannot be scanned.</p>
 </section>
 
 <section data-screen="studio" hidden>
@@ -1246,6 +1271,38 @@ function show(name, stay) {
   if (!stay) scrollTo(0, 0);
 }
 
+// A product filmed once around becomes a 3D model in the library.
+const scanner = (() => {
+  const slug = (text) => "c_" + text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 19);
+  const ready = () => $("scanVideo").files.length && $("scanName").value.trim() && slug($("scanName").value).length > 2;
+  const sync = () => {
+    $("scanGo").disabled = !ready();
+    $("scanGo").textContent = !$("scanVideo").files.length ? "Pick a video first" : !$("scanName").value.trim() ? "Say what it is" : "Make the 3D model";
+  };
+  $("scanVideo").onchange = $("scanName").oninput = sync;
+  $("scanGo").onclick = async () => {
+    const file = $("scanVideo").files[0];
+    const name = slug($("scanName").value);
+    const words = $("scanName").value.trim().toLowerCase().split(/\s+/).join(",");
+    $("scanGo").disabled = true;
+    $("scanSay").textContent = "Working. Sending the video, then building the model. This can take up to ten minutes; keep this page open.";
+    try {
+      const response = await fetch(`/api/explainers/scan-video?name=${name}&size_cm=${Number($("scanSize").value) || 150}&words=${encodeURIComponent(words)}`, {
+        method: "POST", headers: { Authorization: "Bearer " + token }, body: file,
+      });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error || response.status);
+      $("scanSay").textContent = `Done. "${value.name}" is in your library. Write an Explainer with "${$("scanName").value.trim()}" in the words to see it.`;
+    } catch (error) {
+      $("scanSay").textContent = "";
+      tell(error);
+    } finally {
+      sync();
+    }
+  };
+  return { sync };
+})();
+
 function reachable(flow, step) {
   if (flow === "story") return story.reachable(step);
   if (flow === "explain") return step === 1 || explain.ready();
@@ -1262,7 +1319,7 @@ async function go(name) {
   if (name === "home" || name === "publish") backTo = null;
   try {
     if (name === "home") await home();
-    else if (name === "studio") show(name);
+    else if (name === "studio" || name === "scan") show(name);
     else if (name === "publish") await publish.open();
     else if (name.startsWith("anime")) await anime.go(name);
     else if (name.startsWith("story")) await story.go(stepOf(name));
@@ -1284,7 +1341,7 @@ function footer() {
     next.disabled = !!why;
     say(why || "");
   };
-  bar.hidden = ["home", "setup", "publish", "studio", "ad4", "anime1", "anime3", "story4", "explain2"].includes(screen);
+  bar.hidden = ["home", "setup", "publish", "studio", "scan", "ad4", "anime1", "anime3", "story4", "explain2"].includes(screen);
   if (bar.hidden) return;
   $("back").onclick = () => go(stepOf(screen) > 1 ? flowOf(screen) + (stepOf(screen) - 1) : "home");
   if (screen === "ad1") {
@@ -1312,6 +1369,7 @@ const WHAT = {
   explain: "Explainer: give a topic, Sanggar writes it, builds the 3D things and adds a voice.",
   anime: "Anime look: restyle one picture, then make it move.",
   studio: "Image & clip: type one sentence and get a picture or a short clip.",
+  scan: "Scan a product: one video turning around it becomes a 3D model.",
 };
 document.querySelectorAll("[data-have]").forEach((chip) => {
   chip.onclick = () => {
@@ -1339,6 +1397,8 @@ document.querySelectorAll("[data-open]").forEach((node) => {
     } else if (node.dataset.open === "anime") {
       anime.reset();
       go("anime1");
+    } else if (node.dataset.open === "scan") {
+      go("scan");
     } else {
       go("studio");
     }

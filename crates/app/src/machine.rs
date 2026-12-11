@@ -318,6 +318,63 @@ impl SystemTools {
     }
 
     /// Makes a coloured PLY at `out` from a folder of photographs taken around one object:
+    /// Spreads `count` pictures over the length of `video` (`count` more are looked at, and the
+    /// sharpest of each pair is kept, because a blurred frame hurts a scan), each at most 1920
+    /// pixels wide.
+    ///
+    /// # Complexity
+    /// O(f) in the frames of the video.
+    pub fn frames_with(&self, video: &Path, folder: &Path, count: usize) -> Result<usize, String> {
+        let ffmpeg = self.ffmpeg_path().ok_or("ffmpeg is not installed")?;
+        let seconds = Command::new(ffmpeg.with_file_name("ffprobe"))
+            .args(["-v", "error", "-show_entries", "format=duration"])
+            .args(["-of", "default=nw=1:nk=1"])
+            .arg(video)
+            .output()
+            .ok()
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .filter(|s| *s >= 3.0)
+            .ok_or("the video is not readable, or shorter than 3 seconds")?;
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        let rate = (count as f64 * 2.0 / seconds).clamp(0.2, 30.0);
+        let done = Command::new(&ffmpeg)
+            .args(["-v", "error", "-y", "-i"])
+            .arg(video)
+            .args(["-vf", &format!("fps={rate:.4},scale='min(1920,iw)':-2")])
+            .args(["-q:v", "2"])
+            .arg(folder.join("raw%04d.jpg"))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !done.status.success() {
+            return Err("the video could not be cut into pictures".to_owned());
+        }
+        let mut raw: Vec<PathBuf> = std::fs::read_dir(folder)
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect();
+        raw.sort();
+        let mut kept = 0;
+        for pair in raw.chunks(2) {
+            let sharpest = pair
+                .iter()
+                .max_by_key(|path| std::fs::metadata(path).map_or(0, |m| m.len()))
+                .cloned();
+            for path in pair {
+                if Some(path) == sharpest.as_ref() {
+                    let to = folder.join(format!("f{kept:04}.jpg"));
+                    std::fs::rename(path, to).map_err(|e| e.to_string())?;
+                    kept += 1;
+                } else {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        Ok(kept)
+    }
+
     /// Apple's Object Capture builds the model (the small program that drives it is compiled
     /// from the studio's own source the first time), and Blender turns its texture into vertex
     /// colours. Stops after thirty minutes.

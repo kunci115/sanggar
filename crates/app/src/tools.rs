@@ -179,6 +179,14 @@ pub trait Tools: Send + Sync {
         Err("no photogrammetry here".to_owned())
     }
 
+    /// Writes about `count` sharp, evenly spaced pictures of `video` into `folder`. How many.
+    ///
+    /// # Complexity
+    /// O(f) in the frames of the video.
+    fn frames(&self, _video: &Path, _folder: &Path, _count: usize) -> Result<usize, String> {
+        Err("no video program here".to_owned())
+    }
+
     /// Fits the meshes of `manifest` (see `assemble.py`) together into one PLY at `out`.
     ///
     /// # Complexity
@@ -923,6 +931,14 @@ impl Tools for SystemTools {
     fn scan(&self, photos: &Path, out: &Path) -> Result<(), String> {
         let _turn = self.room.take("Making a 3D model from photographs");
         self.scan_with(photos, out)
+    }
+
+    /// Pictures from a video, with `ffmpeg`.
+    ///
+    /// # Complexity
+    /// O(f) in the frames of the video.
+    fn frames(&self, video: &Path, folder: &Path, count: usize) -> Result<usize, String> {
+        self.frames_with(video, folder, count)
     }
 
     /// Fits meshes together with the shape program's Python.

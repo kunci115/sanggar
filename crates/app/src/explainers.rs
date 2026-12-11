@@ -101,6 +101,9 @@ pub const MOST_CARD: usize = 80;
 /// How many times a capable agent reviews its own draft.
 const REVIEWS: usize = 2;
 
+/// How many pictures a video turn is cut into for a scan.
+const SCAN_FRAMES: usize = 60;
+
 /// The most drawings of one object when the agent looks at what was made from each.
 const MOST_REDRAWS: usize = 3;
 
@@ -655,11 +658,67 @@ impl Explainers {
                 break;
             }
         }
+        let made = copied.and_then(|()| self.scan_folder(name, words, size_cm, &work));
+        let _ = std::fs::remove_dir_all(work);
+        made
+    }
+
+    /// Makes the photographs in `work` into a 3D shape and keeps it as `name`.
+    ///
+    /// # Complexity
+    /// O(p) in the photographs; the photogrammetry dominates.
+    fn scan_folder(
+        &self,
+        name: &str,
+        words: Vec<String>,
+        size_cm: u32,
+        work: &Path,
+    ) -> Result<(), String> {
         let ply = work.join("model.ply");
         let home = self.root.parent().unwrap_or(&self.root);
-        let made = copied
-            .and_then(|()| self.tools.scan(&work, &ply))
-            .and_then(|()| Library::new(home.join("assets")).put_mesh(name, words, size_cm, &ply));
+        self.tools.scan(work, &ply)?;
+        Library::new(home.join("assets")).put_mesh(name, words, size_cm, &ply)
+    }
+
+    /// Cuts a video that goes once around an object into pictures, and makes them into a 3D shape
+    /// kept as `name` (see `keep_scan`).
+    ///
+    /// # Complexity
+    /// O(f) in the frames of the video; the photogrammetry dominates.
+    pub fn keep_scan_video(
+        &self,
+        name: &str,
+        words: Vec<String>,
+        size_cm: u32,
+        video: &[u8],
+    ) -> Result<(), String> {
+        if !is_built(name) {
+            return Err("the name is c_ and 1 to 21 of a to z, 0 to 9 or _".to_owned());
+        }
+        if !(5..=3000).contains(&size_cm) {
+            return Err("the size is 5 to 3000 cm".to_owned());
+        }
+        if video.is_empty() {
+            return Err("send the video as the body".to_owned());
+        }
+        let work = std::env::temp_dir().join(format!("sanggar-scanvideo-{}-{name}", unique()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        let file = work.join("orbit.video");
+        let photos = work.join("photos");
+        let made = std::fs::write(&file, video)
+            .map_err(|e| e.to_string())
+            .and_then(|()| self.tools.frames(&file, &photos, SCAN_FRAMES))
+            .and_then(|n| {
+                if n < 20 {
+                    Err(format!(
+                        "only {n} usable pictures came from the video; it needs a slow, \
+                         complete turn around the object, at least 10 seconds long"
+                    ))
+                } else {
+                    self.scan_folder(name, words, size_cm, &photos)
+                }
+            });
         let _ = std::fs::remove_dir_all(work);
         made
     }
@@ -1619,6 +1678,16 @@ mod tests {
             self.0.lock().unwrap().scanned = count;
             std::fs::write(out, "ply\n").map_err(|e| e.to_string())
         }
+        fn frames(&self, video: &Path, folder: &Path, count: usize) -> Result<usize, String> {
+            let long = std::fs::read(video).map_err(|e| e.to_string())?.len() > 3;
+            std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+            let made = if long { count } else { 2 };
+            for i in 0..made {
+                std::fs::write(folder.join(format!("f{i:04}.jpg")), "jpg")
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(made)
+        }
         fn assemble(&self, manifest: &Path, out: &Path) -> Result<(), String> {
             let text = std::fs::read_to_string(manifest).map_err(|e| e.to_string())?;
             self.0.lock().unwrap().manifests.push(text);
@@ -2103,6 +2172,37 @@ mod tests {
                 .keep_scan("c_bike", words(), 200, &root.join("none"))
                 .is_err()
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_video_turned_around_an_object_is_cut_into_pictures_and_scanned() {
+        let root = home("scanvideo");
+        std::fs::create_dir_all(&root).unwrap();
+        let fake = Fake::default();
+        let explainers =
+            Explainers::new(&root.join("explainers"), Arc::new(fake.clone()), (72, 128));
+        let words = || vec!["bike".to_owned()];
+        assert!(
+            explainers
+                .keep_scan_video("c_bike", words(), 200, b"")
+                .is_err()
+        );
+        assert!(
+            explainers
+                .keep_scan_video("bike", words(), 200, b"video")
+                .is_err()
+        );
+        let why = explainers
+            .keep_scan_video("c_bike", words(), 200, b"v")
+            .unwrap_err();
+        assert!(why.contains("usable pictures"), "{why}");
+        assert!(!root.join("assets/c_bike.ply").exists(), "nothing was kept");
+        explainers
+            .keep_scan_video("c_bike", words(), 200, b"a long enough video")
+            .unwrap();
+        assert_eq!(fake.0.lock().unwrap().scanned, SCAN_FRAMES);
+        assert!(root.join("assets/c_bike.ply").is_file());
         let _ = std::fs::remove_dir_all(root);
     }
 
