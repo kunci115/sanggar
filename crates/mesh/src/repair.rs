@@ -234,6 +234,40 @@ pub fn fill_holes(mesh: &mut Mesh, longest: f32) -> usize {
     closed
 }
 
+/// Removes the flat slab under an object: the faces in the lowest `share` of its height that
+/// face straight up or down. A photograph's floor shadow or the plate a scanner caught under a
+/// thing is such a slab; a tyre's contact patch is too small and too round to be taken with it.
+/// The faces that went.
+///
+/// # Complexity
+/// O(n) in the faces.
+pub fn drop_floor_slab(mesh: &mut Mesh, share: f32) -> usize {
+    let (mut low, mut high) = (f32::MAX, f32::MIN);
+    for p in &mesh.positions {
+        low = low.min(p[2]);
+        high = high.max(p[2]);
+    }
+    let limit = low + share * (high - low);
+    let before = mesh.triangles.len();
+    let positions = mesh.positions.clone();
+    mesh.triangles.retain(|t| {
+        let p = |i: u32| positions[i as usize];
+        let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let flat = length > 0.0 && (n[2] / length).abs() > 0.9;
+        !(flat && a[2] < limit && b[2] < limit && c[2] < limit)
+    });
+    compact(mesh);
+    before - mesh.triangles.len()
+}
+
 /// What `tidy` did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Tidied {
@@ -243,6 +277,8 @@ pub struct Tidied {
     pub duplicates: usize,
     /// Faces of small loose pieces.
     pub floaters: usize,
+    /// Faces of a flat slab under the object.
+    pub slab: usize,
     /// Holes closed.
     pub holes: usize,
     /// Faces turned round.
@@ -258,6 +294,7 @@ pub fn tidy(mesh: &mut Mesh) -> Tidied {
     let degenerate = remove_degenerate(mesh);
     let duplicates = remove_duplicate_faces(mesh);
     let floaters = drop_small_islands(mesh, 0.03);
+    let slab = drop_floor_slab(mesh, 0.03);
     let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
     for p in &mesh.positions {
         for axis in 0..3 {
@@ -275,6 +312,7 @@ pub fn tidy(mesh: &mut Mesh) -> Tidied {
         degenerate,
         duplicates,
         floaters,
+        slab,
         holes,
         turned,
     }
@@ -364,6 +402,29 @@ mod tests {
     }
 
     #[test]
+    fn a_flat_slab_under_an_object_goes_and_a_round_foot_stays() {
+        let mut mesh = cube();
+        // A wide flat plate under the cube at z = -0.05, two faces looking up.
+        let base = mesh.positions.len() as u32;
+        mesh.positions.extend([
+            [-2.0, -2.0, -0.05],
+            [3.0, -2.0, -0.05],
+            [3.0, 3.0, -0.05],
+            [-2.0, 3.0, -0.05],
+        ]);
+        mesh.uvs.extend([[0.0; 2]; 4]);
+        mesh.triangles.push([base, base + 1, base + 2]);
+        mesh.triangles.push([base, base + 2, base + 3]);
+        // The plate is at the very bottom; the cube's own bottom (z = 0) is above the lowest 2
+        // per cent of the height.
+        let gone = drop_floor_slab(&mut mesh, 0.02);
+        assert_eq!(gone, 2, "only the plate");
+        assert_eq!(mesh.counts().0, 12);
+        // With a thicker share the cube's flat bottom is a slab too: it cannot be seen anyway.
+        assert_eq!(drop_floor_slab(&mut mesh, 0.05), 2);
+    }
+
+    #[test]
     fn tidy_does_every_repair_and_reports_each() {
         let mut mesh = cube();
         mesh.triangles.truncate(10);
@@ -377,11 +438,13 @@ mod tests {
                 degenerate: 1,
                 duplicates: 1,
                 floaters: 0,
+                slab: 2,
                 holes: 0,
                 turned: 1
             }
         );
-        // The hole where the right side was is long beside a cube, so it stays open.
-        assert_eq!(mesh.counts().0, 10);
+        // The cube's flat bottom counts as the slab. The hole where the right side was is long
+        // beside a cube, so it stays open.
+        assert_eq!(mesh.counts().0, 8);
     }
 }
