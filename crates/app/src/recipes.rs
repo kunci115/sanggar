@@ -437,6 +437,16 @@ impl Library {
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let file = format!("{name}.ply");
         std::fs::copy(ply, self.dir.join(&file)).map_err(|e| e.to_string())?;
+        // A scan keeps its colour and surface detail in pictures beside the mesh.
+        for kind in ["albedo", "normal"] {
+            let beside = ply.with_extension(format!("{kind}.png"));
+            let kept = self.dir.join(format!("{name}.{kind}.png"));
+            if beside.is_file() {
+                std::fs::copy(&beside, &kept).map_err(|e| e.to_string())?;
+            } else {
+                let _ = std::fs::remove_file(&kept);
+            }
+        }
         let recipe = Recipe {
             words,
             parts: Vec::new(),
@@ -587,6 +597,26 @@ mod tests {
     fn the_agent_is_told_how_to_build_and_what_shape_to_answer_with() {
         assert!(instructions().contains("centimetres"));
         assert!(schema().to_string().contains("cylinder"));
+    }
+
+    #[test]
+    fn a_scan_keeps_its_baked_pictures_beside_the_mesh_and_a_plain_mesh_drops_old_ones() {
+        let dir = std::env::temp_dir().join(format!("sanggar-baked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ply = dir.join("in.ply");
+        std::fs::write(&ply, "ply\n").unwrap();
+        std::fs::write(dir.join("in.albedo.png"), "a").unwrap();
+        std::fs::write(dir.join("in.normal.png"), "n").unwrap();
+        let library = Library::new(dir.join("assets"));
+        library.put_mesh("c_bike", vec![], 200, &ply).unwrap();
+        assert!(dir.join("assets/c_bike.albedo.png").is_file());
+        assert!(dir.join("assets/c_bike.normal.png").is_file());
+        std::fs::remove_file(dir.join("in.albedo.png")).unwrap();
+        std::fs::remove_file(dir.join("in.normal.png")).unwrap();
+        library.put_mesh("c_bike", vec![], 200, &ply).unwrap();
+        assert!(!dir.join("assets/c_bike.albedo.png").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

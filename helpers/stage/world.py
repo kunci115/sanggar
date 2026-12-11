@@ -772,7 +772,21 @@ def meshed(file, size_cm=0):
         m = bpy.data.materials.new("mesh")
         m.use_nodes = True
         node = m.node_tree.nodes["Principled BSDF"]
-        if mesh.color_attributes:
+        albedo = path[:-4] + ".albedo.png"
+        normal = path[:-4] + ".normal.png"
+        if mesh.uv_layers and os.path.isfile(albedo):
+            # A scan: colour and surface detail were baked into pictures kept beside the mesh.
+            colour = m.node_tree.nodes.new("ShaderNodeTexImage")
+            colour.image = bpy.data.images.load(albedo)
+            m.node_tree.links.new(colour.outputs["Color"], node.inputs["Base Color"])
+            if os.path.isfile(normal):
+                detail = m.node_tree.nodes.new("ShaderNodeTexImage")
+                detail.image = bpy.data.images.load(normal)
+                detail.image.colorspace_settings.name = "Non-Color"
+                bump = m.node_tree.nodes.new("ShaderNodeNormalMap")
+                m.node_tree.links.new(detail.outputs["Color"], bump.inputs["Color"])
+                m.node_tree.links.new(bump.outputs["Normal"], node.inputs["Normal"])
+        elif mesh.color_attributes:
             look = m.node_tree.nodes.new("ShaderNodeVertexColor")
             look.layer_name = mesh.color_attributes[0].name
             m.node_tree.links.new(look.outputs[0], node.inputs["Base Color"])

@@ -75,8 +75,8 @@ const HELPERS: [(&str, &str); 26] = [
         include_str!("../../../helpers/scan/main.swift"),
     ),
     (
-        "shape/usd_to_ply.py",
-        include_str!("../../../helpers/shape/usd_to_ply.py"),
+        "shape/refine.py",
+        include_str!("../../../helpers/shape/refine.py"),
     ),
     (
         "shape/assemble.py",
@@ -376,8 +376,9 @@ impl SystemTools {
     }
 
     /// Apple's Object Capture builds the model (the small program that drives it is compiled
-    /// from the studio's own source the first time), and Blender turns its texture into vertex
-    /// colours. Stops after thirty minutes.
+    /// from the studio's own source the first time), and Blender then cleans it, rebuilds it with
+    /// fewer faces, unwraps it and bakes its colour and surface detail into pictures beside the
+    /// mesh. Stops after thirty minutes.
     ///
     /// # Complexity
     /// O(p) in the photographs; the photogrammetry dominates.
@@ -402,7 +403,7 @@ impl SystemTools {
         let mut child = Command::new(&program)
             .arg(photos)
             .arg(&model)
-            .arg("reduced")
+            .arg("full")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -427,17 +428,18 @@ impl SystemTools {
         let blender = self.blender().ok_or("Blender is not installed")?;
         let done = Command::new(blender)
             .args(["-b", "--python"])
-            .arg(self.home.join("helpers/shape/usd_to_ply.py"))
+            .arg(self.home.join("helpers/shape/refine.py"))
             .arg("--")
             .arg(&model)
             .arg(out)
+            .args(["30000", "2048"])
             .output()
             .map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&model);
         if done.status.success() && out.is_file() {
             Ok(())
         } else {
-            Err("the model could not be made into a coloured mesh".to_owned())
+            Err("the model could not be cleaned and baked into a light mesh".to_owned())
         }
     }
 
@@ -962,7 +964,7 @@ mod tests {
             "shape/views.py",
             "shape/scripted.py",
             "shape/assemble.py",
-            "shape/usd_to_ply.py",
+            "shape/refine.py",
             "scan/main.swift",
             "shape/tsr/system.py",
             "shape/LICENSE-TripoSR",
