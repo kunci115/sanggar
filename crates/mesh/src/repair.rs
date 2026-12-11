@@ -264,8 +264,51 @@ pub fn drop_floor_slab(mesh: &mut Mesh, share: f32) -> usize {
         let flat = length > 0.0 && (n[2] / length).abs() > 0.9;
         !(flat && a[2] < limit && b[2] < limit && c[2] < limit)
     });
+    drop_rim(mesh, limit);
     compact(mesh);
     before - mesh.triangles.len()
+}
+
+/// Removes the pieces that lie wholly below `limit`: what is left of a slab's rim once its flat
+/// faces are gone is a thin ring that touches nothing above it.
+///
+/// # Complexity
+/// O(n α(n)) in the faces and vertices: one union-find pass.
+fn drop_rim(mesh: &mut Mesh, limit: f32) {
+    let mut parent: Vec<u32> = (0..mesh.positions.len() as u32).collect();
+    /// The set a vertex belongs to, flattening the path on the way.
+    ///
+    /// # Complexity
+    /// O(α(n)) amortised.
+    fn root(parent: &mut [u32], mut i: u32) -> u32 {
+        while parent[i as usize] != i {
+            parent[i as usize] = parent[parent[i as usize] as usize];
+            i = parent[i as usize];
+        }
+        i
+    }
+    for t in &mesh.triangles {
+        let (a, b, c) = (
+            root(&mut parent, t[0]),
+            root(&mut parent, t[1]),
+            root(&mut parent, t[2]),
+        );
+        parent[b as usize] = a;
+        let c = root(&mut parent, c);
+        parent[c as usize] = root(&mut parent, a);
+    }
+    let mut high = vec![f32::MIN; mesh.positions.len()];
+    for (i, p) in mesh.positions.iter().enumerate() {
+        let r = root(&mut parent, i as u32) as usize;
+        high[r] = high[r].max(p[2]);
+    }
+    let kept: Vec<[u32; 3]> = mesh
+        .triangles
+        .iter()
+        .copied()
+        .filter(|t| high[root(&mut parent, t[0]) as usize] >= limit)
+        .collect();
+    mesh.triangles = kept;
 }
 
 /// What `tidy` did.
@@ -365,6 +408,27 @@ mod tests {
             "the cube's [0,2,1] again"
         );
         assert_eq!(mesh.counts(), (12, 8));
+    }
+
+    #[test]
+    fn a_thin_ring_left_under_the_object_goes_with_the_slab() {
+        let mut mesh = cube();
+        for p in &mut mesh.positions {
+            p[2] += 0.5; // the cube floats clear of the floor band
+        }
+        // A small separate triangle lying wholly in the lowest 2 per cent, upright.
+        let base = mesh.positions.len() as u32;
+        mesh.positions.push([5.0, 0.0, 0.0]);
+        mesh.positions.push([6.0, 0.0, 0.0]);
+        mesh.positions.push([5.5, 0.0, 0.005]);
+        mesh.uvs.extend([[0.0, 0.0]; 3]);
+        mesh.triangles.push([base, base + 1, base + 2]);
+        assert_eq!(drop_floor_slab(&mut mesh, 0.02), 1);
+        assert_eq!(
+            mesh.counts().0,
+            12,
+            "the cube is whole and the ring is gone"
+        );
     }
 
     #[test]
