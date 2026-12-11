@@ -167,6 +167,42 @@ impl Agent {
     /// O(n) in the size of the texts.
     #[must_use]
     pub fn request(&self, key: &str, skill: &str, topic: &str, schema: &Value) -> Request {
+        self.request_with(key, skill, topic, &[], schema)
+    }
+
+    /// Like [`Agent::request`], with PNG pictures for the agent to look at.
+    ///
+    /// # Complexity
+    /// O(n) in the size of the texts and pictures.
+    #[must_use]
+    pub fn request_with(
+        &self,
+        key: &str,
+        skill: &str,
+        topic: &str,
+        pictures: &[Vec<u8>],
+        schema: &Value,
+    ) -> Request {
+        use base64::Engine as _;
+        let seen = |anthropic: bool| -> Value {
+            let mut parts: Vec<Value> = pictures
+                .iter()
+                .map(|png| {
+                    let data = base64::engine::general_purpose::STANDARD.encode(png);
+                    if anthropic {
+                        json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": data } })
+                    } else {
+                        json!({ "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{data}") } })
+                    }
+                })
+                .collect();
+            parts.push(json!({ "type": "text", "text": topic }));
+            if pictures.is_empty() {
+                json!(topic)
+            } else {
+                Value::Array(parts)
+            }
+        };
         let system = format!(
             "{skill}\n\nAnswer with one JSON object only, no other words, that follows this JSON schema:\n{schema}"
         );
@@ -182,7 +218,7 @@ impl Agent {
                 body: json!({
                     "model": self.model_name(), "max_tokens": 16000,
                     "system": system,
-                    "messages": [{ "role": "user", "content": topic }],
+                    "messages": [{ "role": "user", "content": seen(true) }],
                     "output_config": { "format": { "type": "json_schema", "schema": strict(schema) } },
                 }),
             };
@@ -200,7 +236,7 @@ impl Agent {
                 "response_format": { "type": "json_object" },
                 "messages": [
                     { "role": "system", "content": system },
-                    { "role": "user", "content": topic },
+                    { "role": "user", "content": seen(false) },
                 ],
             }),
         }
@@ -232,12 +268,26 @@ impl Agent {
     /// # Complexity
     /// O(n) in the sizes of request and answer; the provider dominates.
     pub fn ask(&self, skill: &str, topic: &str, schema: &Value) -> Result<String, String> {
+        self.ask_with(skill, topic, &[], schema)
+    }
+
+    /// Like [`Agent::ask`], with PNG pictures for the agent to look at.
+    ///
+    /// # Complexity
+    /// O(n) in the sizes of request, pictures and answer; the provider dominates.
+    pub fn ask_with(
+        &self,
+        skill: &str,
+        topic: &str,
+        pictures: &[Vec<u8>],
+        schema: &Value,
+    ) -> Result<String, String> {
         let name = self.key_name();
         let key = std::env::var(&name)
             .ok()
             .filter(|k| !k.trim().is_empty())
             .ok_or_else(|| format!("the cloud agent needs its key in the {name} variable"))?;
-        let request = self.request(key.trim(), skill, topic, schema);
+        let request = self.request_with(key.trim(), skill, topic, pictures, schema);
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(300)))
             .http_status_as_error(false)
@@ -435,5 +485,32 @@ mod tests {
         let why = one.ask("s", "t", &json!({})).unwrap_err();
         assert!(why.contains("SANGGAR_TEST_NO_SUCH_KEY"), "{why}");
         assert!(!one.has_key());
+    }
+
+    #[test]
+    fn pictures_travel_with_the_question_in_the_form_each_provider_takes() {
+        let claude = Agent {
+            provider: "anthropic".into(),
+            ..Agent::default()
+        };
+        let asked = claude.request_with("k", "skill", "look", &[b"png".to_vec()], &json!({}));
+        let parts = &asked.body["messages"][0]["content"];
+        assert_eq!(parts[0]["type"], "image");
+        assert_eq!(parts[0]["source"]["media_type"], "image/png");
+        assert_eq!(parts[1]["text"], "look");
+        let plain = claude.request("k", "skill", "look", &json!({}));
+        assert_eq!(
+            plain.body["messages"][0]["content"], "look",
+            "no pictures, plain text"
+        );
+        let other = Agent {
+            provider: "openai".into(),
+            ..Agent::default()
+        };
+        let asked = other.request_with("k", "skill", "look", &[b"png".to_vec()], &json!({}));
+        let url = asked.body["messages"][1]["content"][0]["image_url"]["url"]
+            .as_str()
+            .unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
     }
 }

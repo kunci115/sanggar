@@ -792,6 +792,7 @@ dependencies = [
 name = "sanggar-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "resvg",
  "sanggar-ad",
  "sanggar-core",

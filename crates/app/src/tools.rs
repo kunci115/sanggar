@@ -162,6 +162,28 @@ pub trait Tools: Send + Sync {
     fn deep(&self) -> bool {
         false
     }
+
+    /// Four pictures of a mesh in `folder`, for judging it. Without a 3D program, none.
+    ///
+    /// # Complexity
+    /// O(1) in the mesh.
+    fn views(&self, _mesh: &Path, _folder: &Path) -> Result<Vec<PathBuf>, String> {
+        Err("no views here".to_owned())
+    }
+
+    /// Asks an agent that can see: `topic` and the `pictures`, answered as JSON by `schema`.
+    ///
+    /// # Complexity
+    /// O(p) in the size of the pictures; the model dominates.
+    fn look(
+        &self,
+        _skill: &str,
+        _topic: &str,
+        _pictures: &[PathBuf],
+        _schema: &Value,
+    ) -> Result<String, String> {
+        Err("no agent that can see here".to_owned())
+    }
     /// Lays `voice` over `music` into `out`, the voice starting [`VOICE_DELAY`] seconds in.
     ///
     /// # Complexity
@@ -868,6 +890,37 @@ impl Tools for SystemTools {
     /// O(n) in the sizes of request and answer; the model dominates.
     fn deep(&self) -> bool {
         crate::cloud::Agent::load(&self.home.join("agent.json")).is_cloud()
+    }
+
+    /// Four pictures of the mesh, drawn by Blender.
+    ///
+    /// # Complexity
+    /// O(1) in the mesh.
+    fn views(&self, mesh: &Path, folder: &Path) -> Result<Vec<PathBuf>, String> {
+        let _turn = self.room.take("Looking at a 3D shape from four sides");
+        self.views_of(mesh, folder)
+    }
+
+    /// Asks the cloud agent with pictures; never a local model, which cannot see them.
+    ///
+    /// # Complexity
+    /// O(p) in the size of the pictures; the model dominates.
+    fn look(
+        &self,
+        skill: &str,
+        topic: &str,
+        pictures: &[PathBuf],
+        schema: &Value,
+    ) -> Result<String, String> {
+        let chosen = crate::cloud::Agent::load(&self.home.join("agent.json"));
+        if !chosen.is_cloud() {
+            return Err("only a cloud agent looks at pictures".to_owned());
+        }
+        let bytes = pictures
+            .iter()
+            .map(|p| std::fs::read(p).map_err(|e| e.to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        chosen.ask_with(skill, topic, &bytes, schema)
     }
 
     /// Asks the chosen agent.

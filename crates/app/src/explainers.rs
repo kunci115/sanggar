@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use crate::ads::{Error, Render, SPEAKERS, STYLES, manner};
 use crate::director::{
-    Draft, PLAN_TASK, REVIEW_TASK, Shot, instructions, instructions_open, plan_schema, read,
-    read_open, schema, schema_open,
+    APPRAISE_TASK, Draft, PLAN_TASK, REVIEW_TASK, Shot, Verdict, appraisal_in, appraisal_schema,
+    instructions, instructions_open, plan_schema, read, read_open, schema, schema_open,
 };
 use crate::entities::{Entity, Policy, Wanted, tokens};
 use crate::paint::{Ruler, over, over_png, pixels, png};
@@ -82,6 +82,9 @@ pub const MOST_CARD: usize = 80;
 
 /// How many times a capable agent reviews its own draft.
 const REVIEWS: usize = 2;
+
+/// The most drawings of one object when the agent looks at what was made from each.
+const MOST_REDRAWS: usize = 3;
 
 /// The most characters a backdrop description carries.
 pub const MOST_BACKDROP: usize = 200;
@@ -387,27 +390,99 @@ impl Explainers {
         let Some(draw) = &self.drawer else {
             return false;
         };
-        let prompt = format!(
-            "{}, {}, single object, product photo, centered, plain pure white background, soft studio light",
-            want.english, want.about
+        let words = tokens(&format!("{} {}", want.english, want.name));
+        // A capable agent that can see judges the mesh before it is kept, and may ask for the
+        // picture to be drawn again; a small local one cannot, so the first mesh stands.
+        let tries = if self.tools.deep() { MOST_REDRAWS } else { 1 };
+        let mut fix = String::new();
+        let mut notes = Vec::new();
+        for turn in 1..=tries {
+            let prompt = format!(
+                "{}, {}, {fix} single object, product photo, centered, plain pure white background, soft studio light",
+                want.english, want.about
+            );
+            let Ok(picture) = draw(&prompt) else {
+                return false;
+            };
+            let mesh = std::env::temp_dir().join(format!(
+                "sanggar-shape-{}-{name}-{turn}.ply",
+                std::process::id()
+            ));
+            if self.tools.shape(&picture, &mesh).is_err() {
+                continue;
+            }
+            let judged = self.appraise(want, &picture, &mesh);
+            notes.push(format!("try {turn}: {judged:?}"));
+            let kept = match &judged {
+                // Not good enough and there is a try left: draw again, with the agent's fix.
+                Some((Verdict::Drop | Verdict::Redraw, _, more)) if turn < tries => {
+                    if matches!(judged, Some((Verdict::Redraw, ..))) && !more.is_empty() {
+                        fix = format!("{more},");
+                    }
+                    false
+                }
+                // Not good enough on the last try: nothing is kept; the thing is built from
+                // shapes instead, which is better than a broken mesh.
+                Some((Verdict::Drop | Verdict::Redraw, ..)) => {
+                    let _ = std::fs::remove_file(&mesh);
+                    self.note_review(name, &notes);
+                    return false;
+                }
+                // Kept, or not judged (no agent that can see): it stands.
+                _ => library
+                    .put_mesh(name, words.clone(), want.size_cm, &mesh)
+                    .is_ok(),
+            };
+            let _ = std::fs::remove_file(&mesh);
+            if kept {
+                self.note_review(name, &notes);
+                return true;
+            }
+        }
+        self.note_review(name, &notes);
+        false
+    }
+
+    /// The agent's verdict on the mesh made from `picture`, if an agent that can see is on.
+    ///
+    /// # Complexity
+    /// O(1) in the mesh; the model dominates.
+    fn appraise(
+        &self,
+        want: &Wanted,
+        picture: &Path,
+        mesh: &Path,
+    ) -> Option<(Verdict, String, String)> {
+        if !self.tools.deep() {
+            return None;
+        }
+        let folder = std::env::temp_dir().join(format!(
+            "sanggar-views-{}-{}",
+            std::process::id(),
+            mesh.file_stem()?.to_string_lossy()
+        ));
+        let mut seen = vec![picture.to_path_buf()];
+        seen.extend(self.tools.views(mesh, &folder).ok()?);
+        let about = format!(
+            "The object: {} ({}). {}",
+            want.name, want.english, want.about
         );
-        let Ok(picture) = draw(&prompt) else {
-            return false;
-        };
-        let mesh =
-            std::env::temp_dir().join(format!("sanggar-shape-{}-{name}.ply", std::process::id()));
-        let made = self.tools.shape(&picture, &mesh).is_ok();
-        let kept = made
-            && library
-                .put_mesh(
-                    name,
-                    tokens(&format!("{} {}", want.english, want.name)),
-                    want.size_cm,
-                    &mesh,
-                )
-                .is_ok();
-        let _ = std::fs::remove_file(mesh);
-        kept
+        let answer = self
+            .tools
+            .look(APPRAISE_TASK, &about, &seen, &appraisal_schema());
+        let _ = std::fs::remove_dir_all(folder);
+        appraisal_in(&answer.ok()?)
+    }
+
+    /// Keeps what the agent said about an object, for the person to read.
+    ///
+    /// # Complexity
+    /// O(n) in the notes.
+    fn note_review(&self, name: &str, notes: &[String]) {
+        let folder = self.root.parent().unwrap_or(&self.root).join("reviews");
+        if !notes.is_empty() && std::fs::create_dir_all(&folder).is_ok() {
+            let _ = std::fs::write(folder.join(format!("{name}.txt")), notes.join("\n"));
+        }
     }
 
     /// Makes the picture a person gives into a 3D mesh, kept as the built thing `name`, which
@@ -1279,6 +1354,8 @@ mod tests {
         left: usize,
         carded: Vec<String>,
         deep: bool,
+        verdicts: Vec<String>,
+        looked: usize,
     }
 
     #[derive(Default, Clone)]
@@ -1378,6 +1455,27 @@ mod tests {
         }
         fn deep(&self) -> bool {
             self.0.lock().unwrap().deep
+        }
+        fn views(&self, _: &Path, folder: &Path) -> Result<Vec<PathBuf>, String> {
+            std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+            let one = folder.join("view0.png");
+            std::fs::write(&one, "png").map_err(|e| e.to_string())?;
+            Ok(vec![one])
+        }
+        fn look(
+            &self,
+            _: &str,
+            _: &str,
+            pictures: &[PathBuf],
+            _: &Value,
+        ) -> Result<String, String> {
+            assert!(pictures.len() >= 2, "the drawing and a view are sent");
+            let mut seen = self.0.lock().unwrap();
+            seen.looked += 1;
+            if seen.verdicts.is_empty() {
+                return Err("nothing to say".into());
+            }
+            Ok(seen.verdicts.remove(0))
         }
         fn write(&self, skill: &str, topic: &str, _: &Value) -> Result<String, String> {
             let told = (skill.to_owned(), topic.to_owned());
@@ -1578,6 +1676,98 @@ mod tests {
             "it stands before the catalog"
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_capable_agent_looks_at_the_mesh_and_may_have_it_drawn_again_before_it_is_kept() {
+        let root = home("appraised");
+        std::fs::create_dir_all(&root).unwrap();
+        let picture = root.join("picture.png");
+        std::fs::write(&picture, "png").unwrap();
+        let fake = Fake::default();
+        {
+            let mut seen = fake.0.lock().unwrap();
+            seen.deep = true;
+            seen.verdicts = vec![
+                r#"{"verdict":"redraw","flaw":"flat","fix":"three-quarter view, solid hull"}"#
+                    .into(),
+                r#"{"verdict":"keep","flaw":"","fix":""}"#.into(),
+            ];
+        }
+        let prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+        let asked = prompts.clone();
+        let shaping = Explainers::new(&root.join("a"), Arc::new(fake.clone()), (72, 128))
+            .drawing_with(Arc::new(move |prompt: &str| {
+                asked.lock().unwrap().push(prompt.to_owned());
+                Ok(picture.clone())
+            }));
+        let draft = shaping.direct("SHIPTEST").unwrap();
+        assert!(
+            draft.recipes.values().any(|r| r.mesh.is_some()),
+            "the second mesh is kept"
+        );
+        let drawn = prompts.lock().unwrap().clone();
+        let ship: Vec<_> = drawn.iter().filter(|p| !p.contains("backdrop")).collect();
+        assert!(ship.len() >= 2, "drawn again: {drawn:?}");
+        assert!(
+            ship.iter().any(|p| p.contains("solid hull")),
+            "the agent's fix is in the next drawing"
+        );
+        assert_eq!(fake.0.lock().unwrap().looked, 2);
+        let notes = std::fs::read_dir(root.join("reviews")).unwrap().count();
+        assert_eq!(notes, 1, "what it said is kept for the person to read");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_mesh_the_agent_keeps_finding_wanting_is_not_kept_at_all() {
+        let root = home("refused");
+        std::fs::create_dir_all(&root).unwrap();
+        let picture = root.join("picture.png");
+        std::fs::write(&picture, "png").unwrap();
+        let fake = Fake::default();
+        {
+            let mut seen = fake.0.lock().unwrap();
+            seen.deep = true;
+            seen.verdicts = vec![r#"{"verdict":"redraw","flaw":"blob","fix":"solid"}"#.into(); 3];
+        }
+        let shaping = Explainers::new(&root.join("a"), Arc::new(fake.clone()), (72, 128))
+            .drawing_with(Arc::new(move |_| Ok(picture.clone())));
+        let draft = shaping.direct("SHIPTEST").unwrap();
+        assert!(
+            !draft.recipes.values().any(|r| r.mesh.is_some()),
+            "three redraws and still a blob: no mesh stands"
+        );
+        assert_eq!(fake.0.lock().unwrap().looked, 3);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_small_local_agent_is_not_asked_to_look_and_its_first_mesh_stands() {
+        let root = home("unappraised");
+        std::fs::create_dir_all(&root).unwrap();
+        let picture = root.join("picture.png");
+        std::fs::write(&picture, "png").unwrap();
+        let fake = Fake::default();
+        let shaping = Explainers::new(&root.join("a"), Arc::new(fake.clone()), (72, 128))
+            .drawing_with(Arc::new(move |_| Ok(picture.clone())));
+        let draft = shaping.direct("SHIPTEST").unwrap();
+        assert!(draft.recipes.values().any(|r| r.mesh.is_some()));
+        assert_eq!(fake.0.lock().unwrap().looked, 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_verdict_is_read_and_one_that_cannot_be_read_is_none() {
+        let said = r#"{"verdict":"redraw","flaw":"flat","fix":"solid"}"#;
+        assert_eq!(
+            appraisal_in(said),
+            Some((Verdict::Redraw, "flat".into(), "solid".into()))
+        );
+        assert_eq!(appraisal_in(r#"{"verdict":"maybe"}"#), None);
+        assert_eq!(appraisal_in("nope"), None);
+        assert!(APPRAISE_TASK.contains("Picture 1"));
+        assert!(appraisal_schema()["properties"]["verdict"]["enum"].is_array());
     }
 
     #[test]

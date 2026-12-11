@@ -33,7 +33,7 @@ const SHAPE_PACKAGES: [&str; 9] = [
 ];
 
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 21] = [
+const HELPERS: [(&str, &str); 22] = [
     (
         "html/card.html",
         include_str!("../../../helpers/html/card.html"),
@@ -69,6 +69,10 @@ const HELPERS: [(&str, &str); 21] = [
     (
         "shape/enhance.py",
         include_str!("../../../helpers/shape/enhance.py"),
+    ),
+    (
+        "shape/views.py",
+        include_str!("../../../helpers/shape/views.py"),
     ),
     (
         "shape/shape.py",
@@ -242,6 +246,41 @@ impl SystemTools {
             .ok()
             .and_then(|v| v.get("error")?.as_str().map(str::to_owned));
         Err(why.unwrap_or_else(|| "the shape program failed".to_owned()))
+    }
+
+    /// Four plain pictures of a mesh (front, side, back, from above), drawn by Blender into
+    /// `folder`, for someone or something to judge it by.
+    ///
+    /// # Complexity
+    /// O(1) in the mesh: four small pictures.
+    pub fn views_of(&self, mesh: &Path, folder: &Path) -> Result<Vec<PathBuf>, String> {
+        let mut program = Command::new(self.blender().ok_or("Blender is not installed")?);
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        let done = program
+            .args(["-b", "--python"])
+            .arg(self.home.join("helpers/shape/views.py"))
+            .arg("--")
+            .arg(mesh)
+            .arg(folder)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let said = String::from_utf8_lossy(&done.stdout);
+        let names: Vec<String> = said
+            .lines()
+            .rev()
+            .find_map(|l| serde_json::from_str::<Value>(l).ok())
+            .and_then(|v| serde_json::from_value(v.get("views")?.clone()).ok())
+            .unwrap_or_default();
+        let found: Vec<PathBuf> = names
+            .iter()
+            .map(|n| folder.join(n))
+            .filter(|p| p.is_file())
+            .collect();
+        if done.status.success() && !found.is_empty() {
+            Ok(found)
+        } else {
+            Err("Blender drew no views of the mesh".to_owned())
+        }
     }
 
     /// How the voice program is started, if all it needs is there.
@@ -652,6 +691,7 @@ mod tests {
         for file in [
             "shape/shape.py",
             "shape/enhance.py",
+            "shape/views.py",
             "shape/tsr/system.py",
             "shape/LICENSE-TripoSR",
         ] {

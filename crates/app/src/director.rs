@@ -244,6 +244,68 @@ pub const REVIEW_TASK: &str = "You are the editor of a short vertical 3D film. Y
     Is any thing there only to fill the picture? Does the 'backdrop' fit the plan? Does the last \
     line say what to do next? Fix what fails, keep what works, and add nothing that is not asked for.";
 
+/// What a capable agent that can see is asked about a made 3D object before it is put in a
+/// film. The first picture is the one the mesh was made from, then four views of the mesh.
+pub const APPRAISE_TASK: &str = "You inspect one 3D object before it is placed in a short \
+    product or explainer film. Picture 1 is the drawing the mesh was made from; pictures 2 to 5 \
+    are the mesh seen from the front, the side, the back and from above. Judge only what you see. \
+    Is it recognisably the named thing, whole and in one piece (not flat, melted, hollow or \
+    broken into fragments), with the parts that make the thing what it is, standing the right way \
+    up, with plausible colours? Answer 'keep' if it can be shown large on screen, 'redraw' if a \
+    better drawing would probably fix it, or 'drop' if it is hopeless. In 'flaw' say in one \
+    sentence what is wrong (or empty). In 'fix' give at most 20 English words to add to the \
+    drawing prompt so the next drawing avoids the flaw (or empty).";
+
+/// The schema of the verdict on an object.
+///
+/// # Complexity
+/// O(1).
+pub fn appraisal_schema() -> Value {
+    let text = json!({ "type": "string" });
+    json!({ "type": "object", "required": ["verdict", "flaw", "fix"],
+        "properties": { "verdict": { "enum": ["keep", "redraw", "drop"] },
+            "flaw": text, "fix": text } })
+}
+
+/// What the agent decided about an object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// Good enough for the film.
+    Keep,
+    /// Draw it again, with `fix` added to the prompt.
+    Redraw,
+    /// Not worth showing.
+    Drop,
+}
+
+/// The verdict, the flaw and the words to add to the next drawing, from the agent's answer.
+/// An answer that cannot be read is no verdict.
+///
+/// # Complexity
+/// O(n) in the answer.
+pub fn appraisal_in(answer: &str) -> Option<(Verdict, String, String)> {
+    let value: Value = serde_json::from_str(answer).ok()?;
+    let word = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned()
+    };
+    let verdict = match word("verdict").as_str() {
+        "keep" => Verdict::Keep,
+        "redraw" => Verdict::Redraw,
+        "drop" => Verdict::Drop,
+        _ => return None,
+    };
+    Some((
+        verdict,
+        word("flaw"),
+        word("fix").chars().take(200).collect(),
+    ))
+}
+
 /// The schema of the plan.
 ///
 /// # Complexity
