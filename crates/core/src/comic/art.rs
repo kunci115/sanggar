@@ -82,46 +82,41 @@ impl Mood {
 ///
 /// # Complexity
 /// O(p) in the number of people drawn, at most a few hundred.
-pub(super) fn picture(scene: &Scene, cast: &[Character]) -> String {
+pub(super) fn picture(scene: &Scene, cast: &[Character], index: usize) -> String {
+    let seed = (index as u64).wrapping_mul(7919).wrapping_add(13);
     let mut svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">"#
     );
-    sky(&mut svg, scene.mood);
-    land(&mut svg, scene.setting, scene.mood.light());
+    sky(&mut svg, scene.mood, seed);
+    land(&mut svg, scene.setting, scene.mood.light(), seed);
     let who = cast
         .get(scene.who)
         .or_else(|| cast.first())
         .cloned()
         .unwrap_or_default();
     match scene.shot {
-        Shot::Crowd { rows } => crowd(&mut svg, rows, scene.face),
-        Shot::Close => person(
-            &mut svg,
-            WIDTH / 2.0,
-            HEIGHT + 260.0,
-            1500.0,
-            &who,
-            scene.face,
-        ),
-        Shot::Lone { melting } => lone(&mut svg, &who, scene.face, melting),
+        Shot::Crowd { rows } => crowd(&mut svg, rows, scene.face, seed),
+        Shot::Close => close(&mut svg, &who, scene.face, seed),
+        Shot::Lone { melting } => lone(&mut svg, &who, scene.face, melting, seed),
         Shot::Empty => {}
     }
     if !matches!(scene.shot, Shot::Crowd { .. } | Shot::Close) {
-        prop(&mut svg, scene.prop, scene.mood.light());
+        prop(&mut svg, scene.prop, scene.mood.light(), seed);
     }
     if scene.mood == Mood::Storm {
-        rain(&mut svg);
+        rain(&mut svg, seed);
     }
     svg.push_str("</svg>");
     svg
 }
 
-/// The sky, with its sun or moon.
+/// The sky, with its sun or moon in a different place and different clouds in every scene.
 ///
 /// # Complexity
 /// O(1).
-fn sky(svg: &mut String, mood: Mood) {
+fn sky(svg: &mut String, mood: Mood, seed: u64) {
     let (top, low, orb) = mood.sky();
+    let mut dice = Dice(seed ^ 0x51);
     let _ = write!(
         svg,
         r#"<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{low}"/></linearGradient></defs><rect width="{WIDTH}" height="{HEIGHT}" fill="url(#s)"/>"#
@@ -129,16 +124,38 @@ fn sky(svg: &mut String, mood: Mood) {
     if let Some(orb) = orb {
         let _ = write!(
             svg,
-            r#"<circle cx="560" cy="170" r="48" fill="{orb}" opacity="0.95"/>"#
+            r#"<circle cx="{:.0}" cy="{:.0}" r="{:.0}" fill="{orb}" opacity="0.95"/>"#,
+            120.0 + dice.next() * 480.0,
+            110.0 + dice.next() * 200.0,
+            38.0 + dice.next() * 26.0,
         );
     }
+    let cloud = shade(low, 1.08);
+    let _ = write!(svg, r#"<g fill="{cloud}" opacity="0.55">"#);
+    for _ in 0..(2 + (dice.next() * 3.0) as u32) {
+        let (x, y, w) = (
+            dice.next() * WIDTH,
+            80.0 + dice.next() * 380.0,
+            120.0 + dice.next() * 160.0,
+        );
+        let _ = write!(
+            svg,
+            r#"<ellipse cx="{x:.0}" cy="{y:.0}" rx="{w:.0}" ry="{:.0}"/><ellipse cx="{:.0}" cy="{:.0}" rx="{:.0}" ry="{:.0}"/>"#,
+            w * 0.22,
+            x + w * 0.4,
+            y - w * 0.1,
+            w * 0.5,
+            w * 0.2,
+        );
+    }
+    svg.push_str("</g>");
 }
 
 /// The land below the horizon and what stands far off on it.
 ///
 /// # Complexity
 /// O(1): a fixed number of shapes for each kind of land.
-fn land(svg: &mut String, setting: Setting, light: f64) {
+fn land(svg: &mut String, setting: Setting, light: f64, seed: u64) {
     let (far, ground) = match setting {
         Setting::Desert => ("#6c5a73", "#c8873f"),
         Setting::Sea => ("#5b6f8e", "#3f78a8"),
@@ -164,7 +181,7 @@ fn land(svg: &mut String, setting: Setting, light: f64) {
                 c = h - 95.0,
             );
             if setting == Setting::Ice {
-                cracks(svg, &shade("#7f9bb5", light));
+                cracks(svg, &shade("#7f9bb5", light), seed);
             }
         }
         Setting::Sea => {
@@ -173,11 +190,11 @@ fn land(svg: &mut String, setting: Setting, light: f64) {
                 r#"<rect y="{}" width="{WIDTH}" height="14" fill="{far}"/>"#,
                 h - 14.0
             );
-            waves(svg, &shade("#a9d0ea", light));
+            waves(svg, &shade("#a9d0ea", light), seed);
         }
-        Setting::City => skyline(svg, &far, light),
-        Setting::Forest => trees(svg, &far, light),
-        Setting::Village => houses(svg, &far, light),
+        Setting::City => skyline(svg, &far, light, seed),
+        Setting::Forest => trees(svg, &far, light, seed),
+        Setting::Village => houses(svg, &far, light, seed),
     }
 }
 
@@ -185,8 +202,8 @@ fn land(svg: &mut String, setting: Setting, light: f64) {
 ///
 /// # Complexity
 /// O(1).
-fn cracks(svg: &mut String, colour: &str) {
-    let mut dice = Dice(5);
+fn cracks(svg: &mut String, colour: &str, seed: u64) {
+    let mut dice = Dice(5 ^ seed);
     let _ = write!(
         svg,
         r#"<g stroke="{colour}" stroke-width="4" fill="none" stroke-linecap="round">"#
@@ -211,8 +228,8 @@ fn cracks(svg: &mut String, colour: &str) {
 ///
 /// # Complexity
 /// O(1).
-fn waves(svg: &mut String, colour: &str) {
-    let mut dice = Dice(9);
+fn waves(svg: &mut String, colour: &str, seed: u64) {
+    let mut dice = Dice(9 ^ seed);
     let _ = write!(
         svg,
         r#"<g stroke="{colour}" stroke-width="5" fill="none" stroke-linecap="round" opacity="0.7">"#
@@ -231,9 +248,9 @@ fn waves(svg: &mut String, colour: &str) {
 ///
 /// # Complexity
 /// O(b) for the few buildings.
-fn skyline(svg: &mut String, colour: &str, light: f64) {
+fn skyline(svg: &mut String, colour: &str, light: f64, seed: u64) {
     let lamp = shade("#f4d26b", light);
-    let mut dice = Dice(3);
+    let mut dice = Dice(3 ^ seed);
     let mut x = 0.0;
     while x < WIDTH {
         let (w, h) = (50.0 + dice.next() * 60.0, 120.0 + dice.next() * 260.0);
@@ -261,9 +278,9 @@ fn skyline(svg: &mut String, colour: &str, light: f64) {
 ///
 /// # Complexity
 /// O(t) for the few trees.
-fn trees(svg: &mut String, colour: &str, light: f64) {
+fn trees(svg: &mut String, colour: &str, light: f64, seed: u64) {
     let trunk = shade("#4a3426", light);
-    let mut dice = Dice(4);
+    let mut dice = Dice(4 ^ seed);
     let mut x = -20.0;
     while x < WIDTH + 40.0 {
         let h = 150.0 + dice.next() * 130.0;
@@ -295,9 +312,9 @@ fn trees(svg: &mut String, colour: &str, light: f64) {
 ///
 /// # Complexity
 /// O(h) for the few houses.
-fn houses(svg: &mut String, colour: &str, light: f64) {
+fn houses(svg: &mut String, colour: &str, light: f64, seed: u64) {
     let wall = shade("#d9c29a", light);
-    let mut dice = Dice(6);
+    let mut dice = Dice(6 ^ seed);
     let mut x = 10.0;
     while x < WIDTH {
         let w = 70.0 + dice.next() * 40.0;
@@ -333,8 +350,12 @@ fn house(svg: &mut String, x: f64, base: f64, w: f64, wall: &str, roof: &str) {
 ///
 /// # Complexity
 /// O(1).
-fn prop(svg: &mut String, prop: Prop, light: f64) {
-    let (x, y) = (WIDTH * 0.72, HORIZON + 140.0);
+fn prop(svg: &mut String, prop: Prop, light: f64, seed: u64) {
+    let mut dice = Dice(seed ^ 0x77);
+    let (x, y) = (
+        WIDTH * (0.3 + 0.42 * dice.next()),
+        HORIZON + 110.0 + dice.next() * 80.0,
+    );
     let wood = shade("#8a5a34", light);
     match prop {
         Prop::None => {}
@@ -669,9 +690,9 @@ fn features(svg: &mut String, x: f64, cy: f64, r: f64, face: Face) {
 ///
 /// # Complexity
 /// O(r w) for r rows of at most w people.
-fn crowd(svg: &mut String, rows: u32, face: Face) {
+fn crowd(svg: &mut String, rows: u32, face: Face, seed: u64) {
     let rows = rows.clamp(1, 12);
-    let mut dice = Dice(7);
+    let mut dice = Dice(7 ^ seed);
     for row in 0..rows {
         let depth = f64::from(row) / f64::from(rows.max(2) - 1).max(1.0);
         let height = 60.0 + 260.0 * depth * depth;
@@ -697,12 +718,37 @@ fn crowd(svg: &mut String, rows: u32, face: Face) {
     }
 }
 
+/// One big face, a little different in place, size and tilt every time.
+///
+/// # Complexity
+/// O(1).
+fn close(svg: &mut String, who: &Character, face: Face, seed: u64) {
+    let mut dice = Dice(seed ^ 0x99);
+    let (dx, size, tilt) = (
+        (dice.next() - 0.5) * 120.0,
+        1350.0 + dice.next() * 300.0,
+        (dice.next() - 0.5) * 12.0,
+    );
+    let _ = write!(
+        svg,
+        r#"<g transform="rotate({tilt:.1} {:.0} {:.0})">"#,
+        WIDTH / 2.0,
+        HEIGHT * 0.5
+    );
+    person(svg, WIDTH / 2.0 + dx, HEIGHT + 260.0, size, who, face);
+    svg.push_str("</g>");
+}
+
 /// One small figure far off, maybe melting into a puddle.
 ///
 /// # Complexity
 /// O(1).
-fn lone(svg: &mut String, who: &Character, face: Face, melting: bool) {
-    let (x, base) = (WIDTH * 0.36, HORIZON + 130.0);
+fn lone(svg: &mut String, who: &Character, face: Face, melting: bool, seed: u64) {
+    let mut dice = Dice(seed ^ 0x33);
+    let (x, base) = (
+        WIDTH * (0.2 + 0.6 * dice.next()),
+        HORIZON + 100.0 + dice.next() * 120.0,
+    );
     if melting {
         let _ = write!(
             svg,
@@ -717,8 +763,8 @@ fn lone(svg: &mut String, who: &Character, face: Face, melting: bool) {
 ///
 /// # Complexity
 /// O(1): a fixed number of streaks.
-fn rain(svg: &mut String) {
-    let mut dice = Dice(11);
+fn rain(svg: &mut String, seed: u64) {
+    let mut dice = Dice(11 ^ seed);
     svg.push_str(r##"<g stroke="#d8dde0" stroke-width="2" opacity="0.45">"##);
     for _ in 0..120 {
         let (x, y) = (dice.next() * WIDTH, dice.next() * HEIGHT);

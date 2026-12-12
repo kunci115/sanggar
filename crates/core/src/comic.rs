@@ -148,12 +148,211 @@ pub struct Scene {
     pub line: String,
 }
 
-/// The picture of a scene as SVG, `WIDTH` by `HEIGHT` drawing units, with `cast` to draw from.
+/// The picture of scene number `index` as SVG, `WIDTH` by `HEIGHT` drawing units, with `cast`
+/// to draw from. The number changes the clouds, the crowd, the place of the sun and of the
+/// things, so two scenes of one kind never look the same.
 ///
 /// # Complexity
 /// O(p) in the number of people drawn, which is at most a few hundred.
-pub fn scene_svg(scene: &Scene, cast: &[Character]) -> String {
-    art::picture(scene, cast)
+pub fn scene_svg(scene: &Scene, cast: &[Character], index: usize) -> String {
+    art::picture(scene, cast, index)
+}
+
+/// How the camera moves over a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// Slowly closer, to the middle.
+    PushIn,
+    /// Slowly away: starts close and opens up.
+    PullOut,
+    /// Slides to the left over a closer view.
+    PanLeft,
+    /// Slides to the right over a closer view.
+    PanRight,
+}
+
+/// The move of scene number `index`, so that neighbours do not move the same way: a crowd
+/// slides across, a face pushes in, a lone figure is left behind as the camera pulls away.
+///
+/// # Complexity
+/// O(1).
+pub fn movement(scene: &Scene, index: usize) -> Move {
+    match scene.shot {
+        Shot::Crowd { .. } => {
+            if index.is_multiple_of(2) {
+                Move::PanLeft
+            } else {
+                Move::PanRight
+            }
+        }
+        Shot::Close => Move::PushIn,
+        Shot::Lone { .. } => Move::PullOut,
+        Shot::Empty => {
+            if index.is_multiple_of(2) {
+                Move::PanRight
+            } else {
+                Move::PullOut
+            }
+        }
+    }
+}
+
+/// What the camera sees `second` seconds into a scene of `seconds`, as (share of the picture,
+/// left edge, top edge), the last two as shares of what is left outside the view.
+///
+/// # Complexity
+/// O(1).
+pub fn view(movement: Move, second: f64, seconds: f64) -> (f64, f64, f64) {
+    let done = (second / seconds.max(0.001)).clamp(0.0, 1.0);
+    match movement {
+        Move::PushIn => (1.0 - 0.12 * done, 0.5, 0.5),
+        Move::PullOut => (0.88 + 0.12 * done, 0.5, 0.5),
+        Move::PanLeft => (0.85, 1.0 - done, 0.5),
+        Move::PanRight => (0.85, done, 0.5),
+    }
+}
+
+/// The kind of shot, without its details.
+///
+/// # Complexity
+/// O(1).
+fn kind(shot: Shot) -> usize {
+    match shot {
+        Shot::Crowd { .. } => 0,
+        Shot::Close => 1,
+        Shot::Lone { .. } => 2,
+        Shot::Empty => 3,
+    }
+}
+
+/// What makes a picture the same as another: the same kind of shot in the same place with the
+/// same face, character and thing.
+///
+/// # Complexity
+/// O(1).
+fn same(a: &Scene, b: &Scene) -> bool {
+    kind(a.shot) == kind(b.shot)
+        && a.setting == b.setting
+        && a.face == b.face
+        && a.who == b.who
+        && a.prop == b.prop
+}
+
+/// The numbers of the scenes that repeat the shot before them or an earlier picture.
+///
+/// # Complexity
+/// O(n^2) for n scenes, at most sixteen.
+pub fn repeats(scenes: &[Scene]) -> Vec<usize> {
+    (1..scenes.len())
+        .filter(|&n| {
+            let Some(now) = scenes.get(n) else {
+                return false;
+            };
+            let before = scenes
+                .get(n - 1)
+                .is_some_and(|b| kind(b.shot) == kind(now.shot));
+            let again = scenes
+                .get(..n)
+                .is_some_and(|earlier| earlier.iter().any(|e| same(e, now)));
+            before || again
+        })
+        .collect()
+}
+
+/// Mends the scenes that repeat: a scene that shows the same kind of shot as the one before
+/// takes another kind, and one that matches an earlier picture takes another face or thing,
+/// so no picture comes back and the story keeps moving. The writer's order and words stay.
+///
+/// # Complexity
+/// O(n^2) for n scenes, at most sixteen.
+pub fn vary(scenes: &mut [Scene]) {
+    const KINDS: [fn(&Scene) -> Shot; 4] = [
+        |s| Shot::Crowd {
+            rows: 3 + (s.who as u32 * 2) % 6,
+        },
+        |_| Shot::Close,
+        |_| Shot::Lone { melting: false },
+        |_| Shot::Empty,
+    ];
+    const FACES: [Face; 5] = [
+        Face::Calm,
+        Face::Sad,
+        Face::Angry,
+        Face::Afraid,
+        Face::Happy,
+    ];
+    const PROPS: [Prop; 7] = [
+        Prop::None,
+        Prop::Boat,
+        Prop::Fire,
+        Prop::House,
+        Prop::Tree,
+        Prop::Rod,
+        Prop::Well,
+    ];
+    for n in 1..scenes.len() {
+        let Some(before) = scenes.get(n - 1).map(|s| kind(s.shot)) else {
+            continue;
+        };
+        let Some(now) = scenes.get(n).cloned() else {
+            continue;
+        };
+        let mut fixed = now.clone();
+        if kind(now.shot) == before {
+            let next = scenes.get(n + 1).map(|s| kind(s.shot));
+            let pick = (1..4)
+                .map(|step| (before + step) % 4)
+                .find(|k| Some(*k) != next)
+                .unwrap_or((before + 1) % 4);
+            if let Some(make) = KINDS.get(pick) {
+                fixed.shot = make(&now);
+            }
+        }
+        for turn in 0..(FACES.len() * PROPS.len()) {
+            let clash = scenes
+                .get(..n)
+                .is_some_and(|earlier| earlier.iter().any(|e| same(e, &fixed)));
+            if !clash {
+                break;
+            }
+            if let Some(face) = FACES.get((turn + 1) % FACES.len()) {
+                fixed.face = *face;
+            }
+            if turn % FACES.len() == FACES.len() - 1
+                && let Some(prop) = PROPS.get((turn / FACES.len() + 1) % PROPS.len())
+            {
+                fixed.prop = *prop;
+            }
+        }
+        if let Some(slot) = scenes.get_mut(n) {
+            *slot = fixed;
+        }
+    }
+    // A story that stays in one place for four pictures in a row moves on: the fourth goes to
+    // the next place in the list, so the land changes at least that often.
+    const PLACES: [Setting; 6] = [
+        Setting::Desert,
+        Setting::Village,
+        Setting::City,
+        Setting::Forest,
+        Setting::Sea,
+        Setting::Ice,
+    ];
+    let mut run = 1;
+    for n in 1..scenes.len() {
+        let before = scenes.get(n - 1).map(|s| s.setting);
+        let now = scenes.get(n).map(|s| s.setting);
+        run = if before == now { run + 1 } else { 1 };
+        if run > 3
+            && let Some(slot) = scenes.get_mut(n)
+        {
+            let at = PLACES.iter().position(|p| *p == slot.setting).unwrap_or(0);
+            if let Some(next) = PLACES.get((at + 1) % PLACES.len()) {
+                slot.setting = *next;
+            }
+            run = 1;
+        }
+    }
 }
 
 /// The text with the characters XML does not allow made safe.
@@ -314,15 +513,15 @@ mod tests {
 
     #[test]
     fn more_rows_put_more_people_in_the_crowd() {
-        let few = scene_svg(&scene(Shot::Crowd { rows: 2 }), &[]);
-        let many = scene_svg(&scene(Shot::Crowd { rows: 8 }), &[]);
+        let few = scene_svg(&scene(Shot::Crowd { rows: 2 }), &[], 0);
+        let many = scene_svg(&scene(Shot::Crowd { rows: 8 }), &[], 0);
         assert!(people(&many) > people(&few) && people(&few) > 0);
     }
 
     #[test]
     fn a_crowd_is_drawn_the_same_way_twice() {
         let one = scene(Shot::Crowd { rows: 5 });
-        assert_eq!(scene_svg(&one, &[]), scene_svg(&one, &[]));
+        assert_eq!(scene_svg(&one, &[], 3), scene_svg(&one, &[], 3));
     }
 
     #[test]
@@ -344,6 +543,7 @@ mod tests {
                         ..scene(Shot::Empty)
                     },
                     &[],
+                    0,
                 )
             })
             .collect();
@@ -354,7 +554,7 @@ mod tests {
 
     #[test]
     fn a_prop_is_drawn_only_when_asked_and_not_over_a_face() {
-        let bare = scene_svg(&scene(Shot::Empty), &[]);
+        let bare = scene_svg(&scene(Shot::Empty), &[], 0);
         for prop in [
             Prop::Boat,
             Prop::Fire,
@@ -367,12 +567,15 @@ mod tests {
                 prop,
                 ..scene(Shot::Empty)
             };
-            assert_ne!(scene_svg(&with, &[]), bare);
+            assert_ne!(scene_svg(&with, &[], 0), bare);
             let face = Scene {
                 prop,
                 ..scene(Shot::Close)
             };
-            assert_eq!(scene_svg(&face, &[]), scene_svg(&scene(Shot::Close), &[]));
+            assert_eq!(
+                scene_svg(&face, &[], 0),
+                scene_svg(&scene(Shot::Close), &[], 0)
+            );
         }
     }
 
@@ -383,7 +586,7 @@ mod tests {
                 face,
                 ..scene(Shot::Close)
             };
-            scene_svg(&one, &[]).matches("#8cc4e8").count()
+            scene_svg(&one, &[], 0).matches("#8cc4e8").count()
         };
         assert!(cry(Face::Sad) > 0);
         assert_eq!(cry(Face::Calm) + cry(Face::Angry) + cry(Face::Happy), 0);
@@ -401,6 +604,7 @@ mod tests {
                     ..scene(Shot::Close)
                 },
                 &[],
+                0,
             )
         });
         for (n, one) in faces.iter().enumerate() {
@@ -433,6 +637,7 @@ mod tests {
                     ..scene(Shot::Close)
                 },
                 &cast,
+                0,
             )
         };
         assert_eq!(draw(0), draw(0));
@@ -443,8 +648,65 @@ mod tests {
                 ..scene(Shot::Lone { melting: false })
             },
             &cast,
+            0,
         );
         assert!(lone.contains("#8c8c8c"));
+    }
+
+    #[test]
+    fn two_scenes_of_one_kind_never_look_alike() {
+        for shot in [
+            Shot::Crowd { rows: 5 },
+            Shot::Close,
+            Shot::Lone { melting: false },
+            Shot::Empty,
+        ] {
+            let one = scene(shot);
+            assert_ne!(scene_svg(&one, &[], 1), scene_svg(&one, &[], 2));
+        }
+    }
+
+    #[test]
+    fn neighbours_do_not_move_the_camera_the_same_way() {
+        let crowd = scene(Shot::Crowd { rows: 4 });
+        assert_ne!(movement(&crowd, 0), movement(&crowd, 1));
+        assert_eq!(movement(&scene(Shot::Close), 5), Move::PushIn);
+        let (share, ..) = view(Move::PushIn, 3.0, 3.0);
+        assert!((share - 0.88).abs() < 1e-9);
+        let (_, left, _) = view(Move::PanLeft, 0.0, 3.0);
+        assert!((left - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn repeated_shots_are_found_and_mended_without_losing_words() {
+        let mut scenes: Vec<Scene> = (0..6)
+            .map(|n| Scene {
+                line: format!("line {n}"),
+                ..scene(Shot::Crowd { rows: 5 })
+            })
+            .collect();
+        assert_eq!(repeats(&scenes).len(), 5);
+        vary(&mut scenes);
+        assert!(repeats(&scenes).is_empty());
+        let words: Vec<&str> = scenes.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            words,
+            ["line 0", "line 1", "line 2", "line 3", "line 4", "line 5"]
+        );
+    }
+
+    #[test]
+    fn a_story_that_stays_in_one_place_too_long_moves_on() {
+        let mut scenes: Vec<Scene> = (0..8)
+            .map(|n| Scene {
+                shot: if n % 2 == 0 { Shot::Close } else { Shot::Empty },
+                face: [Face::Sad, Face::Calm, Face::Angry, Face::Happy][n % 4],
+                ..scene(Shot::Empty)
+            })
+            .collect();
+        vary(&mut scenes);
+        let places: Vec<Setting> = scenes.iter().map(|s| s.setting).collect();
+        assert!(places.windows(4).all(|w| w.iter().any(|p| *p != w[0])));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use sanggar_ad::raster::Picture;
 use sanggar_ad::storyboard::Area;
 use sanggar_core::comic::{
     Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH, caption_svg, end_svg,
-    place_svg, push_in, scene_svg, word_times,
+    movement, place_svg, scene_svg, vary, view, word_times,
 };
 use sanggar_core::story::caption_chunks;
 
@@ -78,7 +78,10 @@ pub fn instructions() -> String {
      'face' is calm, sad (it cries), angry, afraid or happy, and shows on a close-up, a lone \
      figure and the people of a crowd. 'prop' is the thing the story is about, drawn on empty \
      and lone pictures: none, boat, fire, house, tree, rod or well. 'mood' is dusk (warm \
-     evening), storm (grey rain) or night (violet). Begin with a hook, alternate wide pictures \
+     evening), storm (grey rain) or night (violet). Every picture must be new: never two of the same 'shot' in a row, never the same \
+     'setting' and 'prop' and 'face' twice, and let the story progress, so that time passes \
+     (dusk to storm to night), the place changes as the characters move on (desert, then \
+     village, then city), new things appear, and each face shows a new feeling. Begin with a hook, alternate wide pictures \
      (crowd, lone, empty) with close ones, show the thing the line talks about with 'setting' \
      and 'prop', let the face and the mood follow the feeling, and end on the moment that makes \
      the viewer want the next episode. Invent your own characters and events; keep the story \
@@ -244,6 +247,8 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
     if scenes.len() < 3 {
         return Err("the agent wrote too little; try describing the story again".to_owned());
     }
+    let mut scenes = scenes;
+    vary(&mut scenes);
     Ok(Comic {
         place: tidy(found.get("place"), 30),
         episode: tidy(found.get("episode"), 60),
@@ -389,18 +394,18 @@ pub fn render(
             |(_, seconds)| *seconds,
         );
         let seconds = scene_seconds(spoken);
-        let master = painted(&scene_svg(scene, &comic.cast))?;
+        let master = painted(&scene_svg(scene, &comic.cast, n))?;
         let times = word_times(&scene.line, spoken.max(0.5));
         let chunks = chunked(&scene.line);
         let mut captions: HashMap<(usize, usize), Picture> = HashMap::new();
         let frames = (seconds * f64::from(FPS)).round() as u32;
         for frame in 0..frames {
             let second = f64::from(frame) / f64::from(FPS);
-            let share = push_in(second, seconds) as f32;
-            let (w, h) = (WIDTH as f32, HEIGHT as f32);
+            let (share, left, top) = view(movement(scene, n), second, seconds);
+            let (w, h, share) = (WIDTH as f32, HEIGHT as f32, share as f32);
             let area = Area {
-                x: w * (1.0 - share) / 2.0,
-                y: h * (1.0 - share) / 2.0,
+                x: w * (1.0 - share) * left as f32,
+                y: h * (1.0 - share) * top as f32,
                 width: w * share,
                 height: h * share,
             };
