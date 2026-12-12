@@ -27,7 +27,7 @@ pub struct Thing {
 }
 
 /// Every thing the keeper knows.
-pub static THINGS: [Thing; 9] = [
+pub static THINGS: [Thing; 11] = [
     Thing {
         name: "fish",
         place: Place::Held,
@@ -90,6 +90,27 @@ pub static THINGS: [Thing; 9] = [
         on_land: true,
         words: &["buku", "bukunya", "book", "books"],
         art: r##"<rect x="20" y="22" width="60" height="58" rx="3" fill="#3b4f73"/><rect x="26" y="28" width="48" height="46" fill="#f1e7d0" stroke="none"/><line x1="50" y1="22" x2="50" y2="80" stroke-width="2"/>"##,
+    },
+    Thing {
+        name: "scarecrow",
+        place: Place::Ground,
+        on_land: true,
+        words: &["orangan", "scarecrow", "scarecrows"],
+        art: r##"<line x1="50" y1="36" x2="50" y2="98" stroke-width="5"/><line x1="12" y1="54" x2="88" y2="54" stroke-width="5"/><path d="M34,50 L50,40 L66,50 L62,80 H38 Z" fill="#b5532f"/><circle cx="50" cy="26" r="13" fill="#e3c27a"/><path d="M30,22 H70 L50,0 Z" fill="#6b4a2b"/><path d="M12,54 l-6,16 M88,54 l6,16" fill="none" stroke-width="3"/>"##,
+    },
+    Thing {
+        name: "cigarette",
+        place: Place::Held,
+        on_land: true,
+        words: &[
+            "rokok",
+            "rokoknya",
+            "merokok",
+            "cigarette",
+            "cigarettes",
+            "smoking",
+        ],
+        art: r##"<rect x="8" y="44" width="68" height="11" rx="3" fill="#f1e7d0"/><rect x="76" y="44" width="14" height="11" rx="3" fill="#e0662b"/><path d="M92,40 Q80,24 92,12 Q104,0 92,-12" fill="none" stroke="#c9c4be" stroke-width="3"/>"##,
     },
 ];
 

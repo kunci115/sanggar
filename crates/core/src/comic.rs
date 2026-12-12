@@ -31,6 +31,8 @@ pub enum Mood {
     Storm,
     /// A violet sky and a pale moon.
     Night,
+    /// A bright blue sky with the sun high up.
+    Noon,
 }
 
 /// Where a scene happens.
@@ -48,6 +50,8 @@ pub enum Setting {
     Forest,
     /// A row of small houses.
     Village,
+    /// Flooded rice terraces, green under a wide sky.
+    Paddy,
 }
 
 /// A thing a scene is about, drawn in the middle distance.
@@ -324,6 +328,15 @@ pub fn repeats(scenes: &[Scene]) -> Vec<usize> {
 /// # Complexity
 /// O(n^2) for n scenes, at most sixteen.
 pub fn vary(scenes: &mut [Scene]) {
+    vary_with(scenes, false);
+}
+
+/// `vary`, and when `keep_places` the land is left as the writer chose it: a story planned in
+/// one place (a farmer in his rice field) is not moved on to the desert after three pictures.
+///
+/// # Complexity
+/// O(n^2) for n scenes, at most sixteen.
+pub fn vary_with(scenes: &mut [Scene], keep_places: bool) {
     const KINDS: [fn(&Scene) -> Shot; 4] = [
         |s| Shot::Crowd {
             rows: 3 + (s.who as u32 * 2) % 6,
@@ -388,14 +401,18 @@ pub fn vary(scenes: &mut [Scene]) {
     }
     // A story that stays in one place for four pictures in a row moves on: the fourth goes to
     // the next place in the list, so the land changes at least that often.
-    const PLACES: [Setting; 6] = [
+    const PLACES: [Setting; 7] = [
         Setting::Desert,
+        Setting::Paddy,
         Setting::Village,
         Setting::City,
         Setting::Forest,
         Setting::Sea,
         Setting::Ice,
     ];
+    if keep_places {
+        return;
+    }
     let mut run = 1;
     for n in 1..scenes.len() {
         let before = scenes.get(n - 1).map(|s| s.setting);
@@ -651,6 +668,30 @@ mod tests {
     }
 
     #[test]
+    fn a_story_planned_in_one_place_stays_there_and_the_farmer_things_are_kept() {
+        let one = |line: &str| Scene {
+            line: line.to_owned(),
+            setting: Setting::Paddy,
+            mood: Mood::Noon,
+            ..lone_scene(Setting::Paddy, Prop::None)
+        };
+        let story: Vec<Scene> = (0..6).map(|n| one(&format!("baris {n}"))).collect();
+        let (mut moved, mut kept) = (story.clone(), story);
+        vary(&mut moved);
+        vary_with(&mut kept, true);
+        assert!(moved.iter().any(|s| s.setting != Setting::Paddy));
+        assert!(kept.iter().all(|s| s.setting == Setting::Paddy));
+        let names = |line: &str| things_in(line).iter().map(|t| t.name).collect::<Vec<_>>();
+        assert_eq!(names("Andi merokok di tengah sawah"), ["cigarette"]);
+        assert_eq!(
+            names("Orang-orangan sawah menakuti burung"),
+            ["scarecrow", "bird"]
+        );
+        let field = scene_svg(&one("Orang-orangan di sawah"), &[], 3);
+        assert!(field.contains("#b5532f"), "the scarecrow is drawn");
+    }
+
+    #[test]
     fn every_setting_has_its_own_land() {
         let all = [
             Setting::Desert,
@@ -659,6 +700,7 @@ mod tests {
             Setting::City,
             Setting::Forest,
             Setting::Village,
+            Setting::Paddy,
         ];
         let drawn: Vec<String> = all
             .iter()

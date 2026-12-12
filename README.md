@@ -87,6 +87,19 @@ What the cloud pipeline does that ours does not, and so what to copy:
 Both requests come from one description of the clip (`crates/app/src/clipspec.rs`), so the shapes match.
 In the web page, Image & clip has an opt-in panel to make the same prompt at ElevenLabs.
 
+## Stories are built from a world
+
+For a story the writer first lists a **world**: the entities (a farmer, a rice field, the midday sun, a bird,
+a scarecrow, a cigarette) and what they do to each other (the scarecrow scares the bird). The scenes are then
+written from that list, the engine draws the things it knows (rice field, noon sky, scarecrow, cigarette in
+the hand), and a story planned in one place and time stays there.
+
+![Andi the farmer: scenes drawn from the world the writer listed](docs/media/story-world-model.jpg)
+
+Honest limits: the things the engine can draw are still a fixed list of 11 plus 7 places, so a thing outside
+it (a buffalo, a hoe) is named in the narration but not drawn; the agent also added a locust plague nobody
+asked for, and the bird sits at the top of the picture, small. The next step is objects drawn by the agent.
+
 ## Choose how it is made
 
 Every film has a **writer** and a **voice**. All nine pairs below produced a finished video in our

@@ -63,6 +63,7 @@ impl Mood {
             Self::Dusk => 1.0,
             Self::Storm => 0.78,
             Self::Night => 0.6,
+            Self::Noon => 1.08,
         }
     }
 
@@ -75,6 +76,7 @@ impl Mood {
             Self::Dusk => ("#8e86a8", "#e9a56b", Some("#f4c26b")),
             Self::Storm => ("#3a3a3d", "#6f6a66", None),
             Self::Night => ("#2b2650", "#6d5a8c", Some("#e8e2c8")),
+            Self::Noon => ("#4f9fdc", "#cfe8f4", Some("#fff3a0")),
         }
     }
 }
@@ -194,6 +196,7 @@ fn land(svg: &mut String, setting: Setting, light: f64, seed: u64) {
         Setting::City => ("#3d3a4a", "#4a4650"),
         Setting::Forest => ("#2f4a3a", "#5a7a3a"),
         Setting::Village => ("#7a6a5a", "#a8864f"),
+        Setting::Paddy => ("#4d7a4a", "#8fb34a"),
     };
     let (far, ground) = (shade(far, light), shade(ground, light));
     let h = HORIZON;
@@ -226,6 +229,33 @@ fn land(svg: &mut String, setting: Setting, light: f64, seed: u64) {
         Setting::City => skyline(svg, &far, light, seed),
         Setting::Forest => trees(svg, &far, light, seed),
         Setting::Village => houses(svg, &far, light, seed),
+        Setting::Paddy => paddy(svg, &far, light),
+    }
+}
+
+/// Green hills far off and the bands of flooded terraces, thin near the horizon and wider close.
+///
+/// # Complexity
+/// O(1): a fixed number of bands.
+fn paddy(svg: &mut String, far: &str, light: f64) {
+    let h = HORIZON;
+    let _ = write!(
+        svg,
+        r#"<polygon points="0,{h} 110,{a} 260,{b} 420,{a} 560,{c} 720,{b} 720,{h}" fill="{far}"/>"#,
+        a = h - 55.0,
+        b = h - 30.0,
+        c = h - 80.0,
+    );
+    let (water, bank) = (shade("#b9dbe6", light), shade("#5f8a3a", light));
+    let mut y = h + 6.0;
+    for band in 0..6 {
+        let tall = 14.0 + f64::from(band) * 14.0;
+        let _ = write!(
+            svg,
+            r#"<rect y="{y:.0}" width="{WIDTH}" height="{tall:.0}" fill="{water}" opacity="0.45"/><rect y="{:.0}" width="{WIDTH}" height="5" fill="{bank}"/>"#,
+            y + tall,
+        );
+        y += tall + 22.0 + f64::from(band) * 10.0;
     }
 }
 

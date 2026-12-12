@@ -11,8 +11,7 @@ use sanggar_ad::raster::Picture;
 use sanggar_ad::storyboard::Area;
 use sanggar_core::comic::{
     Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH, beats, caption_svg,
-    clean_line, cut_points, end_svg, movement, place_svg, reframe, scene_svg, vary, view,
-    word_times,
+    clean_line, cut_points, end_svg, movement, place_svg, reframe, scene_svg, view, word_times,
 };
 use sanggar_core::story::caption_chunks;
 
@@ -50,7 +49,42 @@ pub struct Comic {
     pub cast: Vec<Character>,
     /// The scenes, in order.
     pub scenes: Vec<Scene>,
+    /// Who and what the story is made of and how they relate, written before the scenes.
+    pub world: World,
 }
+
+/// The world model of a story: the entities in it and the relations between them. The agent
+/// writes it first, so each scene is built from it and not invented along the way.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct World {
+    /// The things that exist in the story, as the narration names them.
+    pub entities: Vec<String>,
+    /// What one does to another: (from, verb, to), such as (scarecrow, scares, bird).
+    pub relations: Vec<(String, String, String)>,
+}
+
+impl World {
+    /// The entities that no scene line names, so the story leaves out something it said exists.
+    ///
+    /// # Complexity
+    /// O(e n) for e entities and n characters of narration.
+    #[must_use]
+    pub fn unnamed(&self, scenes: &[Scene]) -> Vec<String> {
+        let told: String = scenes
+            .iter()
+            .map(|s| s.line.to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.entities
+            .iter()
+            .filter(|e| !told.contains(&e.to_lowercase()))
+            .cloned()
+            .collect()
+    }
+}
+
+/// The most entities and relations kept.
+const MOST_WORLD: usize = 12;
 
 /// The most scenes a comic has.
 const MOST_SCENES: usize = 16;
@@ -64,7 +98,14 @@ const MOST_CAST: usize = 4;
 /// O(1).
 pub fn instructions() -> String {
     "You write a short vertical motion comic: a serial episode told in flat vector pictures \
-     that a narrator reads, one short line per picture. Answer with JSON only. 'place' is the \
+     that a narrator reads, one short line per picture. Answer with JSON only. First build the \
+     'world': 'entities' lists every person, animal, thing, place and time of day the idea \
+     contains (a farmer, a rice field, the midday sun, a bird, a scarecrow, a cigarette), each \
+     as one or two words in the language of the request, and 'relations' says what one does to \
+     another as from, verb, to (the scarecrow scares the bird; the farmer smokes the \
+     cigarette). Then write the scenes FROM that world: every entity is named in the narration \
+     of at least one scene, and a scene shows a relation, so the pictures tell how things \
+     affect each other and do not only show them side by side. 'place' is the \
      name of where it happens, at most three words; 'episode' names the series and episode, \
      such as 'Penantian Hujan - Musim 1 Episode 1'; 'question' is the cliffhanger the closing \
      card asks, at most 12 words; 'next' is what the button to the next episode says. \
@@ -75,11 +116,13 @@ pub fn instructions() -> String {
      'shot' is 'crowd' (many people seen from the front, 'rows' 3 to 10), 'close' (one big \
      face of the character 'who', the number of a cast member), 'lone' (one small figure \
      'who' far away; 'melting' true if it melts away) or 'empty' (only land and sky). \
-     'setting' is desert, sea, ice, city, forest or village: pick the one the story is in. \
+     'setting' is desert, sea, ice, city, forest, village or paddy (a rice field, for sawah): pick the one the story is in. \
      'face' is calm, sad (it cries), angry, afraid or happy, and shows on a close-up, a lone \
      figure and the people of a crowd. 'prop' is the thing the story is about, drawn on empty \
      and lone pictures: none, boat, fire, house, tree, rod or well. 'mood' is dusk (warm \
-     evening), storm (grey rain) or night (violet). Every picture must be new: never two of the same 'shot' in a row, never the same \
+     evening), storm (grey rain), night (violet) or noon (bright sun high up, for midday). When the idea itself fixes the time of day or the place (midday, a rice field), keep \
+     every scene's 'mood' and 'setting' there and let the story move through its events instead; \
+     the passing of time below applies only when the idea leaves it open. Every picture must be new: never two of the same 'shot' in a row, never the same \
      'setting' and 'prop' and 'face' twice, and let the story progress, so that time passes \
      (dusk to storm to night), the place changes as the characters move on (desert, then \
      village, then city), new things appear, and each face shows a new feeling. Begin with a hook, alternate wide pictures \
@@ -102,8 +145,21 @@ pub fn schema() -> serde_json::Value {
         |most: u32| serde_json::json!({ "type": "integer", "minimum": 0, "maximum": most });
     serde_json::json!({
         "type": "object",
-        "required": ["place", "episode", "question", "next", "cast", "scenes"],
+        "required": ["world", "place", "episode", "question", "next", "cast", "scenes"],
         "properties": {
+            "world": {
+                "type": "object", "required": ["entities", "relations"],
+                "properties": {
+                    "entities": { "type": "array", "minItems": 1, "maxItems": MOST_WORLD, "items": text(30) },
+                    "relations": {
+                        "type": "array", "maxItems": MOST_WORLD,
+                        "items": {
+                            "type": "object", "required": ["from", "verb", "to"],
+                            "properties": { "from": text(30), "verb": text(20), "to": text(30) }
+                        }
+                    }
+                }
+            },
             "place": text(30), "episode": text(60), "question": text(90), "next": text(30),
             "cast": {
                 "type": "array", "minItems": 1, "maxItems": MOST_CAST,
@@ -125,8 +181,8 @@ pub fn schema() -> serde_json::Value {
                     "properties": {
                         "line": text(90),
                         "shot": { "enum": ["crowd", "close", "lone", "empty"] },
-                        "mood": { "enum": ["dusk", "storm", "night"] },
-                        "setting": { "enum": ["desert", "sea", "ice", "city", "forest", "village"] },
+                        "mood": { "enum": ["dusk", "storm", "night", "noon"] },
+                        "setting": { "enum": ["desert", "sea", "ice", "city", "forest", "village", "paddy"] },
                         "face": { "enum": ["calm", "sad", "angry", "afraid", "happy"] },
                         "prop": { "enum": ["none", "boat", "fire", "house", "tree", "rod", "well"] },
                         "who": number(3),
@@ -215,6 +271,7 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
             let mood = match word(one, "mood").as_str() {
                 "storm" => Mood::Storm,
                 "night" => Mood::Night,
+                "noon" => Mood::Noon,
                 _ => Mood::Dusk,
             };
             let setting = match word(one, "setting").as_str() {
@@ -223,6 +280,7 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
                 "city" => Setting::City,
                 "forest" => Setting::Forest,
                 "village" => Setting::Village,
+                "paddy" => Setting::Paddy,
                 _ => Setting::Desert,
             };
             let face = match word(one, "face").as_str() {
@@ -258,7 +316,8 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
         return Err("the agent wrote too little; try describing the story again".to_owned());
     }
     let mut scenes = scenes;
-    vary(&mut scenes);
+    let world = read_world(found.get("world"), &tidy);
+    sanggar_core::comic::vary_with(&mut scenes, !world.entities.is_empty());
     Ok(Comic {
         place: tidy(found.get("place"), 30),
         episode: tidy(found.get("episode"), 60),
@@ -266,7 +325,42 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
         next: tidy(found.get("next"), 30),
         cast,
         scenes,
+        world,
     })
+}
+
+/// The world model in the agent's answer: a few short entity names and relations, nothing else.
+///
+/// # Complexity
+/// O(n) in the length of the answer.
+fn read_world(
+    world: Option<&serde_json::Value>,
+    tidy: &dyn Fn(Option<&serde_json::Value>, usize) -> String,
+) -> World {
+    let list = |key: &str| {
+        world
+            .and_then(|w| w.get(key))
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .take(MOST_WORLD)
+    };
+    World {
+        entities: list("entities")
+            .map(|e| tidy(Some(e), 30))
+            .filter(|e| !e.is_empty())
+            .collect(),
+        relations: list("relations")
+            .map(|r| {
+                (
+                    tidy(r.get("from"), 30),
+                    tidy(r.get("verb"), 20),
+                    tidy(r.get("to"), 30),
+                )
+            })
+            .filter(|(a, v, b)| !a.is_empty() && !v.is_empty() && !b.is_empty())
+            .collect(),
+    }
 }
 
 /// How long a scene stays: the narration and a breath, but never under `LEAST`.
@@ -334,7 +428,7 @@ pub fn feeling(scene: &Scene) -> &'static str {
         (Face::Happy, _) => "[happy]",
         (Face::Calm, Mood::Storm) => "[serious]",
         (Face::Calm, Mood::Night) => "[whispers]",
-        (Face::Calm, Mood::Dusk) => "",
+        (Face::Calm, Mood::Dusk | Mood::Noon) => "",
     }
 }
 
@@ -407,6 +501,7 @@ pub fn from_lines(title: &str, lines: &[String]) -> Result<Comic, String> {
             person("C", 0, Hair::Long, 5),
         ],
         scenes,
+        world: World::default(),
     };
     sanggar_core::comic::vary(&mut comic.scenes);
     Ok(comic)
@@ -701,6 +796,46 @@ fn mix(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_writer_is_told_to_plan_a_world_and_to_keep_the_time_and_place_the_idea_fixes() {
+        let text = instructions();
+        assert!(text.contains("First build the 'world'"));
+        assert!(text.contains("keep every scene's 'mood' and 'setting' there"));
+        assert!(text.contains("paddy") && text.contains("noon"));
+    }
+
+    #[test]
+    fn the_world_comes_first_and_the_farmer_story_is_drawn_from_it() {
+        let answer = r#"{"world":{"entities":["Andi","sawah","matahari","burung","orang-orangan","rokok"],
+              "relations":[{"from":"orang-orangan","verb":"menakuti","to":"burung"},
+                           {"from":"Andi","verb":"merokok","to":"rokok"},{"from":"","verb":"x","to":"y"}]},
+            "place":"Sawah","episode":"Ep 1","question":"Siapa?","next":"Lanjut",
+            "cast":[{"name":"Andi","skin":2,"hair":"scarf","shirt":1}],
+            "scenes":[{"line":"Andi merokok di tengah sawah","shot":"lone","mood":"noon","setting":"paddy","who":0},
+                      {"line":"Matahari siang menyengat","shot":"empty","mood":"noon","setting":"paddy"},
+                      {"line":"Burung terbang mencari mangsa","shot":"empty","mood":"noon","setting":"paddy"},
+                      {"line":"Orang-orangan menakuti burung","shot":"lone","mood":"noon","setting":"paddy","who":0}]}"#;
+        let comic = read_draft(answer).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(comic.world.entities.len(), 6);
+        assert_eq!(
+            comic.world.relations.len(),
+            2,
+            "a relation without a side is dropped"
+        );
+        assert!(
+            comic
+                .scenes
+                .iter()
+                .all(|s| s.setting == Setting::Paddy && s.mood == Mood::Noon)
+        );
+        assert_eq!(comic.world.unnamed(&comic.scenes), Vec::<String>::new());
+        let missing = World {
+            entities: vec!["Andi".into(), "kerbau".into()],
+            relations: Vec::new(),
+        };
+        assert_eq!(missing.unnamed(&comic.scenes), vec!["kerbau".to_owned()]);
+    }
 
     #[test]
     fn the_agents_answer_becomes_scenes_and_bad_ones_are_dropped() {
