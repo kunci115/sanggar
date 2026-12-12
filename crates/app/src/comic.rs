@@ -311,6 +311,23 @@ fn painted(svg: &str) -> Result<Picture, String> {
     Picture::new(w, h, pixels(svg, (w, h))?).ok_or_else(|| "a picture of the wrong size".to_owned())
 }
 
+/// The emotion tag a scene's narration is acted with: the feeling of its face, and for a calm
+/// one the feeling of the light.
+///
+/// # Complexity
+/// O(1).
+pub fn feeling(scene: &Scene) -> &'static str {
+    match (scene.face, scene.mood) {
+        (Face::Sad, _) => "[sad]",
+        (Face::Angry, _) => "[angry]",
+        (Face::Afraid, _) => "[nervous]",
+        (Face::Happy, _) => "[happy]",
+        (Face::Calm, Mood::Storm) => "[serious]",
+        (Face::Calm, Mood::Night) => "[whispers]",
+        (Face::Calm, Mood::Dusk) => "",
+    }
+}
+
 /// What reads a line aloud: an audio file and its length in seconds. ElevenLabs when the
 /// person chose it, with an error if it fails; otherwise the voice of this Mac, with `None`
 /// (a silent scene) if that is missing.
@@ -322,11 +339,12 @@ fn narrate(
     ffmpeg: &Path,
     folder: &Path,
     n: usize,
-    line: &str,
+    scene: &Scene,
 ) -> Result<Option<(PathBuf, f64)>, String> {
+    let line = scene.line.as_str();
     let file = if speech.is_cloud() {
         let file = folder.join(format!("voice{n}.mp3"));
-        speech.speak(line, &file)?;
+        speech.speak(&speech.with_feeling(feeling(scene), line), &file)?;
         file
     } else {
         let file = folder.join(format!("voice{n}.aiff"));
@@ -388,7 +406,7 @@ pub fn render(
     let mut voices = Vec::new();
     let mut elapsed = 0.0;
     for (n, scene) in comic.scenes.iter().enumerate() {
-        let heard = narrate(speech, ffmpeg, folder, n, &scene.line)?;
+        let heard = narrate(speech, ffmpeg, folder, n, scene)?;
         let spoken = heard.as_ref().map_or_else(
             || 0.4 * scene.line.split_whitespace().count() as f64,
             |(_, seconds)| *seconds,
@@ -611,6 +629,23 @@ mod tests {
                        Summary:\n\n  Integrated loudness:\n    I:         -22.4 LUFS\n    Threshold: -32.4 LUFS\n";
         assert_eq!(integrated(printed), Some(-22.4));
         assert_eq!(integrated("nothing here"), None);
+    }
+
+    #[test]
+    fn the_narration_is_acted_with_the_feeling_of_the_picture() {
+        let scene = |face, mood| Scene {
+            mood,
+            setting: Setting::Desert,
+            shot: Shot::Empty,
+            face,
+            who: 0,
+            prop: Prop::None,
+            line: "x".into(),
+        };
+        assert_eq!(feeling(&scene(Face::Sad, Mood::Dusk)), "[sad]");
+        assert_eq!(feeling(&scene(Face::Angry, Mood::Night)), "[angry]");
+        assert_eq!(feeling(&scene(Face::Calm, Mood::Night)), "[whispers]");
+        assert_eq!(feeling(&scene(Face::Calm, Mood::Dusk)), "");
     }
 
     #[test]

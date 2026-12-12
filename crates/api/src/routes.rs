@@ -118,6 +118,7 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
         ("GET", ["api", "agent"]) => agent_state(studio),
         ("PUT", ["api", "agent"]) => agent_set(studio, &request.body),
         ("GET", ["api", "speech"]) => speech_state(studio),
+        ("GET", ["api", "speech", "voices"]) => speech_voices(studio),
         ("PUT", ["api", "speech"]) => speech_set(studio, &request.body),
         ("GET", ["api", "loras"]) => reply(200, &json!({ "loras": studio.loras() })),
         ("GET", ["api", "jobs"]) => {
@@ -448,6 +449,23 @@ fn speech_state(studio: &Studio) -> Outgoing {
         &json!({ "speech": speech, "cloud": speech.is_cloud(), "key_variable": speech.key_name(),
             "key_present": speech.has_key(), "providers": sanggar_app::speech::PROVIDERS }),
     )
+}
+
+/// The voices of the person's ElevenLabs account, so one can be picked by its id.
+///
+/// # Complexity
+/// O(v) for v voices; the service dominates.
+fn speech_voices(studio: &Studio) -> Outgoing {
+    let speech = sanggar_app::speech::Speech::load(&studio.speech_file());
+    match speech.voices() {
+        Ok(found) => reply(
+            200,
+            &json!({ "voices": found.iter()
+                .map(|(id, name, about)| json!({ "id": id, "name": name, "about": about }))
+                .collect::<Vec<_>>() }),
+        ),
+        Err(why) => refusal(409, &why),
+    }
 }
 
 /// Switches the narrator. The key itself is never taken here: it stays in the environment.

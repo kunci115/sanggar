@@ -17,8 +17,8 @@ pub const PROVIDERS: [&str; 2] = ["system", "elevenlabs"];
 /// A stock ElevenLabs voice, used when none is named.
 const USUAL_VOICE: &str = "21m00Tcm4TlvDq8ikWAM";
 
-/// The ElevenLabs model that speaks Indonesian and many other languages.
-const USUAL_MODEL: &str = "eleven_multilingual_v2";
+/// The ElevenLabs model that speaks many languages and acts on emotion tags such as `[sad]`.
+const USUAL_MODEL: &str = "eleven_v3";
 
 /// The narrator's settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +35,17 @@ pub struct Speech {
     /// The environment variable that holds the key; empty means `ELEVENLABS_API_KEY`.
     #[serde(default)]
     pub key_env: String,
+    /// How steady the voice is, 0 to 100: low is more expressive, high is more even.
+    #[serde(default = "loose")]
+    pub stability: u8,
+}
+
+/// How steady an expressive narrator is by default.
+///
+/// # Complexity
+/// O(1).
+fn loose() -> u8 {
+    30
 }
 
 /// The default voice's name.
@@ -67,6 +78,7 @@ impl Default for Speech {
             voice_id: String::new(),
             model: String::new(),
             key_env: String::new(),
+            stability: loose(),
         }
     }
 }
@@ -110,6 +122,9 @@ impl Speech {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
         };
+        if self.stability > 100 {
+            return Err("the stability is 0 to 100".to_owned());
+        }
         if !plain(&self.voice_id, 40, "")
             || !plain(&self.model, 60, "-_.")
             || !plain(&self.key_env, 60, "_")
@@ -150,6 +165,28 @@ impl Speech {
         std::env::var(self.key_name()).is_ok_and(|key| !key.trim().is_empty())
     }
 
+    /// Whether the model acts on emotion tags written in the text, as `eleven_v3` does.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn acts(&self) -> bool {
+        self.is_cloud() && (self.model.is_empty() || self.model.starts_with("eleven_v3"))
+    }
+
+    /// `text` with the emotion tag in front, if the model acts on tags and there is one.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the text.
+    #[must_use]
+    pub fn with_feeling(&self, tag: &str, text: &str) -> String {
+        if self.acts() && !tag.is_empty() {
+            format!("{tag} {text}")
+        } else {
+            text.to_owned()
+        }
+    }
+
     /// The request that makes ElevenLabs read `text` aloud with `key`.
     ///
     /// # Complexity
@@ -175,8 +212,47 @@ impl Speech {
                 ("Content-Type".to_owned(), "application/json".to_owned()),
                 ("Accept".to_owned(), "audio/mpeg".to_owned()),
             ],
-            body: json!({ "text": text, "model_id": model }),
+            body: json!({
+                "text": text,
+                "model_id": model,
+                "voice_settings": {
+                    "stability": f64::from(self.stability) / 100.0,
+                    "similarity_boost": 0.75,
+                },
+            }),
         }
+    }
+
+    /// The voices of the person's ElevenLabs account, as (id, name, description).
+    ///
+    /// # Complexity
+    /// O(v) for v voices; the service dominates.
+    pub fn voices(&self) -> Result<Vec<(String, String, String)>, String> {
+        let name = self.key_name();
+        let key = std::env::var(&name)
+            .ok()
+            .filter(|k| !k.trim().is_empty())
+            .ok_or_else(|| format!("ElevenLabs needs its key in the {name} variable"))?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(30)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut response = agent
+            .get("https://api.elevenlabs.io/v1/voices")
+            .header("xi-api-key", key.trim())
+            .call()
+            .map_err(|e| format!("ElevenLabs could not answer: {e}"))?;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| format!("ElevenLabs could not answer: {e}"))?;
+        if status >= 400 {
+            return Err(format!("ElevenLabs refused ({status})"));
+        }
+        let body: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        Ok(listed(&body))
     }
 
     /// Has ElevenLabs read `text` into the MP3 file `out`.
@@ -223,6 +299,29 @@ impl Speech {
     }
 }
 
+/// The (id, name, description) of every voice in ElevenLabs' answer.
+///
+/// # Complexity
+/// O(v) for v voices.
+fn listed(answer: &Value) -> Vec<(String, String, String)> {
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+    answer
+        .get("voices")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            let id = text(v, "voice_id");
+            let labels = v.get("labels").and_then(Value::as_object);
+            let about: Vec<String> = ["gender", "age", "accent", "description", "use_case"]
+                .iter()
+                .filter_map(|k| labels?.get(*k)?.as_str().map(str::to_owned))
+                .collect();
+            (!id.is_empty()).then(|| (id, text(v, "name"), about.join(", ")))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +353,41 @@ mod tests {
     }
 
     #[test]
+    fn tags_go_in_front_only_for_a_model_that_acts_on_them() {
+        let v3 = Speech {
+            provider: "elevenlabs".into(),
+            ..Speech::default()
+        };
+        assert_eq!(v3.with_feeling("[sad]", "Halo"), "[sad] Halo");
+        assert_eq!(v3.with_feeling("", "Halo"), "Halo");
+        let v2 = Speech {
+            model: "eleven_multilingual_v2".into(),
+            ..v3.clone()
+        };
+        assert_eq!(v2.with_feeling("[sad]", "Halo"), "Halo");
+        assert_eq!(Speech::default().with_feeling("[sad]", "Halo"), "Halo");
+        let body = v3.request("k", "x").body;
+        assert_eq!(body["model_id"], "eleven_v3");
+        assert_eq!(body["voice_settings"]["stability"], 0.3);
+    }
+
+    #[test]
+    fn the_voices_of_an_account_are_listed_with_what_is_known_of_them() {
+        let answer = json!({ "voices": [
+            { "voice_id": "a1", "name": "Ayu", "labels": { "gender": "female", "accent": "indonesian" } },
+            { "name": "no id" },
+        ]});
+        assert_eq!(
+            listed(&answer),
+            vec![(
+                "a1".to_owned(),
+                "Ayu".to_owned(),
+                "female, indonesian".to_owned()
+            )]
+        );
+    }
+
+    #[test]
     fn an_unknown_voice_or_odd_names_are_refused() {
         let odd = |change: fn(&mut Speech)| {
             let mut speech = Speech::default();
@@ -263,6 +397,7 @@ mod tests {
         assert!(odd(|s| s.provider = "skynet".into()));
         assert!(odd(|s| s.voice_id = "../etc".into()));
         assert!(odd(|s| s.key_env = "A B".into()));
+        assert!(odd(|s| s.stability = 101));
         assert!(Speech::default().check().is_ok());
     }
 }
