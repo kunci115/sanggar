@@ -15,10 +15,18 @@ const MU: f32 = -0.53;
 /// O(rounds · (V + F)) in the vertices and faces: the neighbour lists are built once in
 /// O(F log F), then each pass visits every neighbour entry once.
 pub fn taubin(mesh: &mut Mesh, rounds: usize) {
+    taubin_with(mesh, LAMBDA, MU, rounds);
+}
+
+/// Like [`taubin`], with the two step sizes given: shrink by `lambda`, grow by `mu`.
+///
+/// # Complexity
+/// O(rounds · (V + F)), as for `taubin`.
+pub fn taubin_with(mesh: &mut Mesh, lambda: f32, mu: f32, rounds: usize) {
     let near = neighbours(mesh);
     let mut next = mesh.positions.clone();
     for _ in 0..rounds {
-        for factor in [LAMBDA, MU] {
+        for factor in [lambda, mu] {
             pass(&near, &mesh.positions, &mut next, factor);
             std::mem::swap(&mut mesh.positions, &mut next);
         }

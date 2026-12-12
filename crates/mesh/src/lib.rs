@@ -9,6 +9,7 @@ mod atlas;
 mod bake;
 mod bvh;
 mod clean;
+mod coloured;
 mod cutout;
 mod glb;
 mod inpaint;
@@ -27,6 +28,9 @@ pub use atlas::smart_unwrap;
 pub use bake::{Baked, Shaded, Spot, bake, bake_core, bake_with};
 pub use bvh::{Bvh, Hit};
 pub use clean::drop_small_islands;
+pub use coloured::{
+    Coloured, Enhanced, Part, assemble, enhance, read_coloured_ply, write_coloured_ply,
+};
 pub use cutout::{cut_out, cut_out_file};
 pub use glb::{GlbParts, read_glb, read_glb_pbr};
 pub use inpaint::telea;

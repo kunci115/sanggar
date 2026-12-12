@@ -196,7 +196,7 @@ pub trait Tools: Send + Sync {
         Err("no video program here".to_owned())
     }
 
-    /// Fits the meshes of `manifest` (see `assemble.py`) together into one PLY at `out`.
+    /// Fits the meshes of `manifest` (see `assemble_with`) together into one PLY at `out`.
     ///
     /// # Complexity
     /// O(v) in the vertices.

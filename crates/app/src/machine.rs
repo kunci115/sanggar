@@ -33,7 +33,7 @@ const SHAPE_PACKAGES: [&str; 9] = [
 ];
 
 /// The helpers, by the place they are unpacked to.
-const HELPERS: [(&str, &str); 25] = [
+const HELPERS: [(&str, &str); 24] = [
     (
         "html/card.html",
         include_str!("../../../helpers/html/card.html"),
@@ -73,10 +73,6 @@ const HELPERS: [(&str, &str); 25] = [
     (
         "scan/main.swift",
         include_str!("../../../helpers/scan/main.swift"),
-    ),
-    (
-        "shape/assemble.py",
-        include_str!("../../../helpers/shape/assemble.py"),
     ),
     (
         "shape/scripted.py",
@@ -527,29 +523,41 @@ impl SystemTools {
         made
     }
 
-    /// Fits the meshes listed in `manifest` into one PLY at `out`, with numpy.
+    /// Fits the meshes listed in `manifest` into one PLY at `out`. The manifest is
+    /// `{"parts": [{"file", "remap", "center": [x, y, z], "size": [x, y, z]}]}`, the files next to
+    /// it.
     ///
     /// # Complexity
-    /// O(v) in the vertices.
+    /// O(v + f) in the vertices and faces of all the parts.
     pub fn assemble_with(&self, manifest: &Path, out: &Path) -> Result<(), String> {
-        let python = self.shape_folder().join("bin/python");
-        let done = Command::new(python)
-            .arg(self.home.join("helpers/shape/assemble.py"))
-            .arg(manifest)
-            .arg(out)
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .output()
-            .map_err(|e| e.to_string())?;
-        if done.status.success() && out.is_file() {
-            return Ok(());
+        let text = std::fs::read_to_string(manifest).map_err(|e| e.to_string())?;
+        let json: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let base = manifest.parent().unwrap_or(Path::new("."));
+        let triple = |v: Option<&Value>| -> Option<[f64; 3]> {
+            let a = v?.as_array()?;
+            Some([
+                a.first()?.as_f64()?,
+                a.get(1)?.as_f64()?,
+                a.get(2)?.as_f64()?,
+            ])
+        };
+        let mut parts = Vec::new();
+        for one in json
+            .get("parts")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+        {
+            let name = one.get("file").and_then(Value::as_str).unwrap_or("");
+            let name = Path::new(name).file_name().ok_or("a part has no file")?;
+            parts.push(sanggar_mesh::Part {
+                file: base.join(name),
+                remap: one.get("remap").and_then(Value::as_bool).unwrap_or(false),
+                centre: triple(one.get("center")).ok_or("a part has no centre")?,
+                size: triple(one.get("size")).ok_or("a part has no size")?,
+            });
         }
-        let said = String::from_utf8_lossy(&done.stdout);
-        let why = said
-            .lines()
-            .last()
-            .and_then(|l| serde_json::from_str::<Value>(l).ok())
-            .and_then(|v| v.get("error")?.as_str().map(str::to_owned));
-        Err(why.unwrap_or_else(|| "the parts could not be fitted together".to_owned()))
+        let whole = sanggar_mesh::assemble(&parts)?;
+        sanggar_mesh::write_coloured_ply(&whole, out)
     }
 
     /// Runs a model's Blender script, if it passes [`script_problem`], and writes the object it
@@ -1047,7 +1055,6 @@ mod tests {
             "shape/enhance.py",
             "shape/views.py",
             "shape/scripted.py",
-            "shape/assemble.py",
             "scan/main.swift",
             "shape/tsr/system.py",
             "shape/LICENSE-TripoSR",
