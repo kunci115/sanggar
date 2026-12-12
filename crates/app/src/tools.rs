@@ -908,21 +908,26 @@ impl Tools for SystemTools {
         }
     }
 
-    /// Whether the shape program and its model are installed.
+    /// Whether a picture-to-3D model is installed: TRELLIS.2, or the older TripoSR.
     ///
     /// # Complexity
     /// O(f) in the files of the model.
     fn can_shape(&self) -> bool {
-        self.shape_installed()
+        self.trellis_installed() || self.shape_installed()
     }
 
-    /// Runs the shape program, holding the room while it does.
+    /// Makes a shape from a picture, holding the room while it does: with TRELLIS.2 when it is
+    /// installed, otherwise with the older TripoSR.
     ///
     /// # Complexity
     /// O(1) in the picture.
     fn shape(&self, picture: &Path, out: &Path) -> Result<(), String> {
         let _turn = self.room.take("Making a 3D shape from a picture");
-        self.mesh_from(picture, out)
+        if self.trellis_installed() {
+            self.photo_with(picture, out)
+        } else {
+            self.mesh_from(picture, out)
+        }
     }
 
     /// Asks Ollama, which unloads the model again once it has answered.

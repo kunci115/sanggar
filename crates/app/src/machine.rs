@@ -280,6 +280,16 @@ impl SystemTools {
             && complete(SHAPE, &self.home.join("models/shape"))
     }
 
+    /// Whether the picture-to-3D model (TRELLIS.2) and its program are installed.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn trellis_installed(&self) -> bool {
+        let folder = self.home.join("trellis2");
+        folder.join(".venv/bin/mlx-spatial-trellis2").is_file()
+            && folder.join("weights/trellis2-mlx-8bit").is_dir()
+    }
+
     /// Makes a 3D mesh (a PLY file at `out`) of the one thing in `picture`, which must stand
     /// alone on a plain background.
     ///
