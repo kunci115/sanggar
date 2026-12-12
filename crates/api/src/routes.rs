@@ -11,7 +11,7 @@ use sanggar_store::queue::Job;
 use sanggar_store::state::encode;
 use serde_json::{Value, json};
 
-use crate::{ads, explainers, publish, stories};
+use crate::{ads, comics, explainers, publish, stories};
 
 /// What the socket layer read.
 #[derive(Debug, Default)]
@@ -135,6 +135,9 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
         }
         (method, ["api", "publish", rest @ ..]) => {
             publish::route(studio, method, rest, query, &request.body)
+        }
+        (method, ["api", "comics", rest @ ..]) => {
+            comics::route(studio, method, rest, &request.body)
         }
         (method, ["api", "stories", rest @ ..]) => {
             stories::route(studio, method, rest, query, &request.body)

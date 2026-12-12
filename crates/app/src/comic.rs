@@ -10,7 +10,8 @@ use std::process::{Command, Stdio};
 use sanggar_ad::raster::Picture;
 use sanggar_ad::storyboard::Area;
 use sanggar_core::comic::{
-    HEIGHT, Scene, WIDTH, caption_svg, end_svg, place_svg, push_in, scene_svg, word_times,
+    HEIGHT, Mood, Scene, Shot, WIDTH, caption_svg, end_svg, place_svg, push_in, scene_svg,
+    word_times,
 };
 use sanggar_core::story::caption_chunks;
 
@@ -44,6 +45,118 @@ pub struct Comic {
     pub next: String,
     /// The scenes, in order.
     pub scenes: Vec<Scene>,
+}
+
+/// The most scenes a comic has.
+const MOST_SCENES: usize = 16;
+
+/// How to write a motion comic: a story told in flat pictures read by a narrator.
+///
+/// # Complexity
+/// O(1).
+pub fn instructions() -> String {
+    "You write a short vertical motion comic: a serial episode told in flat vector pictures \
+     that a narrator reads, one short line per picture. Answer with JSON only. 'place' is the \
+     name of where it happens, at most three words; 'episode' names the series and episode, \
+     such as 'Penantian Hujan - Musim 1 Episode 1'; 'scenes' is 8 to 14 items; 'question' is \
+     the cliffhanger the closing card asks, a sentence of at most 12 words; 'next' is what the \
+     button to the next episode says. Each scene has 'line', the narration: one emotion and \
+     at most 8 words, in exactly the language of the request. Each scene also picks 'shot': \
+     'crowd' (many people seen from the front, set 'rows' from 3 to 10 for how many), 'close' \
+     (one big face; set 'flag' true if it cries), 'lone' (one small figure far away on an empty \
+     plain; set 'flag' true if it is melting away) or 'empty' (only land and sky). And it picks \
+     'mood': 'dusk' (warm orange evening), 'storm' (grey rain) or 'night' (violet). Begin with \
+     a hook, alternate wide pictures (crowd, lone, empty) with close ones, let the mood change \
+     as the tension changes, and end on the moment that makes the viewer want the next episode. \
+     Invent your own characters and events; keep the story respectful and never show a real \
+     person."
+        .to_owned()
+}
+
+/// The shape the agent's answer must have.
+///
+/// # Complexity
+/// O(1).
+pub fn schema() -> serde_json::Value {
+    let text = |most: u32| serde_json::json!({ "type": "string", "maxLength": most });
+    serde_json::json!({
+        "type": "object",
+        "required": ["place", "episode", "question", "next", "scenes"],
+        "properties": {
+            "place": text(30), "episode": text(60), "question": text(90), "next": text(30),
+            "scenes": {
+                "type": "array", "minItems": 4, "maxItems": MOST_SCENES,
+                "items": {
+                    "type": "object",
+                    "required": ["line", "shot", "mood"],
+                    "properties": {
+                        "line": text(90),
+                        "shot": { "enum": ["crowd", "close", "lone", "empty"] },
+                        "mood": { "enum": ["dusk", "storm", "night"] },
+                        "rows": { "type": "integer", "minimum": 1, "maximum": 12 },
+                        "flag": { "type": "boolean" }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// The comic in the agent's answer, every text cut to what a card allows.
+///
+/// # Complexity
+/// O(n) in the length of the answer.
+pub fn read_draft(answer: &str) -> Result<Comic, String> {
+    let found: serde_json::Value =
+        serde_json::from_str(answer).map_err(|_| "the agent did not answer with JSON")?;
+    let tidy = |value: Option<&serde_json::Value>, most: usize| -> String {
+        let words = value.and_then(serde_json::Value::as_str).unwrap_or("");
+        words
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(most)
+            .collect()
+    };
+    let scenes: Vec<Scene> = found
+        .get("scenes")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|one| {
+            let line = tidy(one.get("line"), 90);
+            let flag = one.get("flag").and_then(serde_json::Value::as_bool) == Some(true);
+            let rows = one
+                .get("rows")
+                .and_then(serde_json::Value::as_u64)
+                .map_or(5, |n| n.clamp(1, 12) as u32);
+            let shot = match one.get("shot").and_then(serde_json::Value::as_str)? {
+                "crowd" => Shot::Crowd { rows },
+                "close" => Shot::Close { tears: flag },
+                "lone" => Shot::Lone { melting: flag },
+                "empty" => Shot::Empty,
+                _ => return None,
+            };
+            let mood = match one.get("mood").and_then(serde_json::Value::as_str) {
+                Some("storm") => Mood::Storm,
+                Some("night") => Mood::Night,
+                _ => Mood::Dusk,
+            };
+            (!line.is_empty()).then_some(Scene { mood, shot, line })
+        })
+        .take(MOST_SCENES)
+        .collect();
+    if scenes.len() < 3 {
+        return Err("the agent wrote too little; try describing the story again".to_owned());
+    }
+    Ok(Comic {
+        place: tidy(found.get("place"), 30),
+        episode: tidy(found.get("episode"), 60),
+        question: tidy(found.get("question"), 90),
+        next: tidy(found.get("next"), 30),
+        scenes,
+    })
 }
 
 /// How long a scene stays: the narration and a breath, but never under `LEAST`.
@@ -264,6 +377,28 @@ fn mix(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agents_answer_becomes_scenes_and_bad_ones_are_dropped() {
+        let answer = r#"{"place":"Gurun","episode":"Ep 1","question":"Siapa?","next":"Lanjut",
+            "scenes":[{"line":"Satu","shot":"crowd","mood":"storm","rows":99},
+                      {"line":"Dua","shot":"close","mood":"night","flag":true},
+                      {"line":"Tiga","shot":"lone","mood":"dusk","flag":true},
+                      {"line":"","shot":"empty","mood":"dusk"},
+                      {"line":"Lima","shot":"dragon","mood":"dusk"}]}"#;
+        let comic = read_draft(answer).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(comic.scenes.len(), 3);
+        assert_eq!(
+            comic.scenes.first().map(|s| s.shot),
+            Some(Shot::Crowd { rows: 12 })
+        );
+        assert_eq!(
+            comic.scenes.get(1).map(|s| (s.mood, s.shot)),
+            Some((Mood::Night, Shot::Close { tears: true }))
+        );
+        assert!(read_draft("not json").is_err());
+        assert!(read_draft(r#"{"scenes":[]}"#).is_err());
+    }
 
     #[test]
     fn a_short_line_still_gets_its_two_seconds() {

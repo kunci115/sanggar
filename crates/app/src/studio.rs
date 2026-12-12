@@ -18,6 +18,7 @@ use sanggar_models::manifest::{Manifest, SHAPE, TIMING, VOICE, parse};
 use sanggar_store::queue::{Job, SqliteQueue};
 
 use crate::ads::Ads;
+use crate::comics::Comics;
 use crate::explainers::{Drawer, Explainers};
 use crate::layout::Layout;
 use crate::machine::{Machine, unpack};
@@ -81,6 +82,7 @@ pub struct Studio {
     exporting: Mutex<()>,
     ads: Ads,
     stories: Stories,
+    comics: Comics,
     explainers: Explainers,
     publisher: Arc<Publisher>,
     tools: SystemTools,
@@ -258,6 +260,7 @@ impl Studio {
             OUTPUT,
         );
         let stories = Stories::new(&layout.root().join("stories"), Arc::new(tools.clone()));
+        let comics = Comics::new(&layout.root().join("comics"), Arc::new(tools.clone()));
         let explainers = Explainers::new(
             &layout.root().join("explainers"),
             Arc::new(tools.clone()),
@@ -275,6 +278,7 @@ impl Studio {
             publisher,
             ads,
             stories,
+            comics,
             explainers,
             tools,
             setup,
@@ -342,6 +346,14 @@ impl Studio {
         &self.stories
     }
 
+    /// Motion comics made from a topic.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn comics(&self) -> &Comics {
+        &self.comics
+    }
+
     /// The explainer videos.
     ///
     /// # Complexity
@@ -372,6 +384,7 @@ impl Studio {
     /// O(1).
     pub fn use_ads(&mut self, tools: Arc<dyn Tools>, master: (u32, u32), output: (u32, u32)) {
         self.stories = Stories::new(&self.layout.root().join("stories"), tools.clone());
+        self.comics = Comics::new(&self.layout.root().join("comics"), tools.clone());
         let drawn = self.layout.root().join("explainers");
         self.explainers = Explainers::new(&drawn, tools.clone(), output);
         self.ads = Ads::new(&self.layout.root().join("ads"), tools, master, output);

@@ -3,6 +3,7 @@
 pub mod ads;
 pub mod cloud;
 pub mod comic;
+pub mod comics;
 pub mod director;
 pub mod entities;
 pub mod explainers;

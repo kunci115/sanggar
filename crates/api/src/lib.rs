@@ -1,6 +1,7 @@
 //! The studio over loopback HTTP, and over MCP.
 
 pub mod ads;
+mod comics;
 mod explainers;
 pub mod mcp;
 mod publish;

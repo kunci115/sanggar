@@ -1,0 +1,218 @@
+//! Motion comics made from a topic: the agent writes the scenes, then they are drawn, voiced
+//! and joined on another thread while the caller asks how it is going.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::comic::{instructions, read_draft, render, schema};
+use crate::tools::Tools;
+
+/// How far a comic has come.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// The agent is writing the scenes.
+    Writing,
+    /// The pictures are being drawn and joined.
+    Drawing,
+    /// The video is ready.
+    Done,
+    /// It stopped, and why.
+    Failed(String),
+}
+
+/// The comics kept under one folder.
+pub struct Comics {
+    root: PathBuf,
+    tools: Arc<dyn Tools>,
+    board: Arc<Mutex<BTreeMap<u32, State>>>,
+}
+
+/// The board, even if a thread died while holding it.
+///
+/// # Complexity
+/// O(1).
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Comics {
+    /// Comics kept under `root`, written by the agent behind `tools`.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn new(root: &Path, tools: Arc<dyn Tools>) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            tools,
+            board: Arc::new(Mutex::new(BTreeMap::new())),
+        }
+    }
+
+    /// The folder of comic `id`.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn folder(&self, id: u32) -> PathBuf {
+        self.root.join(id.to_string())
+    }
+
+    /// The next free number, one above the highest folder.
+    ///
+    /// # Complexity
+    /// O(n) in the comics kept.
+    fn free(&self) -> u32 {
+        std::fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+            .max()
+            .map_or(1, |most| most + 1)
+    }
+
+    /// Starts a comic about `topic`, made with the `ffmpeg` at that path. Only one is made at a
+    /// time, because drawing uses every core.
+    ///
+    /// # Complexity
+    /// O(1) to start; the comic itself is O(f p) for f frames of p pixels.
+    pub fn start(&self, topic: &str, ffmpeg: PathBuf) -> Result<u32, String> {
+        let topic = topic.trim().to_owned();
+        if !(3..=500).contains(&topic.chars().count()) {
+            return Err("say what the story is about, in 3 to 500 characters".to_owned());
+        }
+        let id = {
+            let mut board = lock(&self.board);
+            if board
+                .values()
+                .any(|s| matches!(s, State::Writing | State::Drawing))
+            {
+                return Err("another comic is being made".to_owned());
+            }
+            let id = self.free();
+            board.insert(id, State::Writing);
+            id
+        };
+        let (board, tools, folder) = (self.board.clone(), self.tools.clone(), self.folder(id));
+        std::thread::spawn(move || {
+            let end = match make(tools.as_ref(), &board, id, &topic, &ffmpeg, &folder) {
+                Ok(()) => State::Done,
+                Err(why) => State::Failed(why),
+            };
+            lock(&board).insert(id, end);
+        });
+        Ok(id)
+    }
+
+    /// How comic `id` stands; `None` if there is none.
+    ///
+    /// # Complexity
+    /// O(log n).
+    pub fn state(&self, id: u32) -> Option<State> {
+        let known = lock(&self.board).get(&id).cloned();
+        known.or_else(|| self.video(id).map(|_| State::Done))
+    }
+
+    /// The finished video of comic `id`, if there is one.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn video(&self, id: u32) -> Option<PathBuf> {
+        Some(self.folder(id).join("comic.mp4")).filter(|path| path.is_file())
+    }
+}
+
+/// Writes, draws and joins one comic.
+///
+/// # Complexity
+/// O(f p) for f frames of p pixels; the agent and the voice dominate.
+fn make(
+    tools: &dyn Tools,
+    board: &Mutex<BTreeMap<u32, State>>,
+    id: u32,
+    topic: &str,
+    ffmpeg: &Path,
+    folder: &Path,
+) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let answer = tools.write(&instructions(), topic, &schema())?;
+    std::fs::write(folder.join("script.json"), &answer).map_err(|e| e.to_string())?;
+    let comic = read_draft(&answer)?;
+    lock(board).insert(id, State::Drawing);
+    render(&comic, ffmpeg, folder, &folder.join("comic.mp4"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::Encoder;
+    use sanggar_ad::raster::Picture;
+
+    /// A writer that answers with whatever it was given, and tools that do nothing else.
+    struct Fake(&'static str);
+
+    impl Tools for Fake {
+        fn cut(&self, _: &Path, _: &Path) -> Result<(), String> {
+            Err("not here".into())
+        }
+        fn clip(&self, _: &Path, _: (u32, u32)) -> Result<Vec<Picture>, String> {
+            Err("not here".into())
+        }
+        fn encoder(
+            &self,
+            _: (u32, u32),
+            _: u32,
+            _: &Path,
+            _: &Path,
+        ) -> Result<Box<dyn Encoder>, String> {
+            Err("not here".into())
+        }
+        fn resize(&self, _: &Path, _: u32, _: bool, _: &Path) -> Result<(), String> {
+            Err("not here".into())
+        }
+        fn narrate(&self, _: &str, _: &str, _: &Path, _: &Path) -> Result<(), String> {
+            Err("not here".into())
+        }
+        fn join(&self, _: &[PathBuf], _: &Path, _: &Path) -> Result<(), String> {
+            Err("not here".into())
+        }
+        fn write(&self, _: &str, _: &str, _: &serde_json::Value) -> Result<String, String> {
+            Ok(self.0.to_owned())
+        }
+    }
+
+    fn comics(name: &str, answer: &'static str) -> Comics {
+        let root =
+            std::env::temp_dir().join(format!("sanggar-comics-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        Comics::new(&root, Arc::new(Fake(answer)))
+    }
+
+    #[test]
+    fn a_topic_too_short_or_an_unknown_comic_is_refused() {
+        let comics = comics("short", "{}");
+        assert!(comics.start("a", PathBuf::from("ffmpeg")).is_err());
+        assert_eq!(comics.state(9), None);
+        assert_eq!(comics.video(9), None);
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_comic_ends_as_a_failure_with_its_reason() {
+        let comics = comics("bad", "not json");
+        let id = comics
+            .start("a story about rain", PathBuf::from("ffmpeg"))
+            .unwrap();
+        let mut state = comics.state(id);
+        for _ in 0..200 {
+            if !matches!(state, Some(State::Writing)) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            state = comics.state(id);
+        }
+        assert_eq!(
+            state,
+            Some(State::Failed("the agent did not answer with JSON".into()))
+        );
+    }
+}
