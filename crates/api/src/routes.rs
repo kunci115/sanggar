@@ -11,7 +11,7 @@ use sanggar_store::queue::Job;
 use sanggar_store::state::encode;
 use serde_json::{Value, json};
 
-use crate::{ads, comics, explainers, publish, stories};
+use crate::{ads, cloudclips, comics, explainers, publish, stories};
 
 /// What the socket layer read.
 #[derive(Debug, Default)]
@@ -139,6 +139,9 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
         }
         (method, ["api", "publish", rest @ ..]) => {
             publish::route(studio, method, rest, query, &request.body)
+        }
+        (method, ["api", "cloudclips", rest @ ..]) => {
+            cloudclips::route(studio, method, rest, &request.body)
         }
         (method, ["api", "comics", rest @ ..]) => {
             comics::route(studio, method, rest, &request.body)
@@ -1480,5 +1483,38 @@ mod tests {
         assert!(html.contains("does not have the right key"));
         let wrong = server.send(&get("/api/jobs", "127.0.0.1:7000", "Bearer old"));
         assert_eq!(wrong.status, 401);
+    }
+
+    #[test]
+    fn the_image_and_clip_page_offers_elevenlabs_video_with_labels_and_a_warning() {
+        has(&[
+            "id=\"cloudBox\"",
+            "Compare with ElevenLabs video",
+            "The prompt is sent to ElevenLabs",
+            "This Mac · Wan ·",
+            "/api/cloudclips/options",
+        ]);
+    }
+
+    #[test]
+    fn a_cloud_clip_says_what_it_needs_and_leaves_the_mac_only_when_asked() {
+        let server = Server::new("cloudclips");
+        let (status, options) = server.call("GET", "/api/cloudclips/options", "");
+        assert_eq!(status, 200, "{options}");
+        assert_eq!(options["models"].as_array().map(Vec::len), Some(2));
+        assert!(
+            options["default_label"]
+                .as_str()
+                .is_some_and(|l| l.starts_with("ElevenLabs ·"))
+        );
+        let (status, _) = server.call("POST", "/api/cloudclips", r#"{"prompt":"a","seconds":5}"#);
+        assert_eq!(status, 400, "seconds must be 4, 6 or 8");
+        let (status, why) = server.call(
+            "POST",
+            "/api/cloudclips",
+            r#"{"prompt":"a woman on a bench"}"#,
+        );
+        assert_eq!(status, 409, "{why}");
+        assert_eq!(server.call("GET", "/api/cloudclips/99", "").0, 404);
     }
 }

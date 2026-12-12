@@ -732,6 +732,16 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     <span id="estimate" class="dim"></span>
   </div>
 </form>
+<details class="adv" id="cloudBox"><summary>Compare with ElevenLabs video (cloud, uses its credits)</summary>
+  <p class="dim" id="cloudNote">Makes the prompt above as a clip at ElevenLabs so you can set it beside the clip made on this Mac. The prompt is sent to ElevenLabs. Wan is not offered there, so the model is Veo.</p>
+  <div class="row">
+    <label>Model <select id="cloudModel"></select></label>
+    <label>Seconds <select id="cloudSeconds"></select></label>
+    <label>Keep out <input id="cloudAvoid" maxlength="300" placeholder="blurry eyes"></label>
+  </div>
+  <p><button type="button" class="primary" id="cloudGo">Make this prompt at ElevenLabs</button> <span id="cloudSay" class="dim" role="status"></span></p>
+  <div id="cloudOut" hidden><div class="dim" id="cloudLabel"></div><video id="cloudVideo" controls loop playsinline style="max-width:320px"></video></div>
+</details>
   <section id="grid" aria-live="polite"></section>
 </section>
 </main>
@@ -903,6 +913,9 @@ function render(job) {
   }
   const meta = element("div", undefined, "meta");
   meta.append(element("div", job.prompt, "prompt"));
+  if (job.image_path && job.frames > 1) {
+    meta.append(element("div", `This Mac · Wan · ${job.width}x${job.height} · ${job.frames} frames · ${job.steps} steps`, "dim"));
+  }
   const timing = job.seconds ? " · " + duration(job.seconds) : "";
   meta.append(element("small", `${job.width}×${job.height} · seed ${job.seed}${timing}`, "dim"));
   const actions = element("div", undefined, "row");
@@ -1050,6 +1063,53 @@ async function loop() {
   }
   setTimeout(loop, 1000);
 }
+
+// ElevenLabs clips, to set beside the ones made on this Mac.
+(() => {
+  let loaded = false;
+  $("cloudBox").addEventListener("toggle", async () => {
+    if (!$("cloudBox").open || loaded) return;
+    loaded = true;
+    const options = await api("GET", "/api/cloudclips/options");
+    $("cloudModel").replaceChildren(...options.models.map((m) => {
+      const option = element("option", m.about);
+      option.value = m.id;
+      return option;
+    }));
+    $("cloudSeconds").replaceChildren(...options.seconds.map((n) => {
+      const option = element("option", `${n} s`);
+      option.value = n;
+      return option;
+    }));
+    if (!options.key_present) $("cloudSay").textContent = `Put your ElevenLabs key in ${options.key_variable} and restart.`;
+  });
+  $("cloudGo").onclick = async () => {
+    $("cloudGo").disabled = true;
+    $("cloudOut").hidden = true;
+    try {
+      const made = await api("POST", "/api/cloudclips", {
+        prompt: $("prompt").value, model: $("cloudModel").value,
+        seconds: Number($("cloudSeconds").value), avoid: $("cloudAvoid").value,
+      });
+      $("cloudSay").textContent = "Sent to ElevenLabs. This takes a few minutes.";
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 10000));
+        const now = await api("GET", `/api/cloudclips/${made.id}`);
+        if (now.state === "failed") { $("cloudSay").textContent = now.error; break; }
+        if (now.state === "done") {
+          $("cloudSay").textContent = "Done.";
+          $("cloudLabel").textContent = now.label;
+          $("cloudVideo").src = `/api/cloudclips/${made.id}/video?token=${encodeURIComponent(token)}`;
+          $("cloudOut").hidden = false;
+          break;
+        }
+      }
+    } catch (error) {
+      $("cloudSay").textContent = error.message;
+    }
+    $("cloudGo").disabled = false;
+  };
+})();
 estimate();
 loop();
 </script>

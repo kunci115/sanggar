@@ -2,6 +2,7 @@
 
 pub mod ads;
 pub mod cloud;
+pub mod cloudclips;
 pub mod comic;
 pub mod comics;
 pub mod director;

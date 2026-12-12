@@ -18,6 +18,7 @@ use sanggar_models::manifest::{Manifest, SHAPE, TIMING, VOICE, parse};
 use sanggar_store::queue::{Job, SqliteQueue};
 
 use crate::ads::Ads;
+use crate::cloudclips::CloudClips;
 use crate::comics::Comics;
 use crate::explainers::{Drawer, Explainers};
 use crate::layout::Layout;
@@ -83,6 +84,7 @@ pub struct Studio {
     ads: Ads,
     stories: Stories,
     comics: Comics,
+    clips: CloudClips,
     explainers: Explainers,
     publisher: Arc<Publisher>,
     tools: SystemTools,
@@ -265,6 +267,7 @@ impl Studio {
             Arc::new(tools.clone()),
             &layout.root().join("speech.json"),
         );
+        let clips = CloudClips::new(&layout.root().join("cloudclips"));
         let explainers = Explainers::new(
             &layout.root().join("explainers"),
             Arc::new(tools.clone()),
@@ -283,6 +286,7 @@ impl Studio {
             ads,
             stories,
             comics,
+            clips,
             explainers,
             tools,
             setup,
@@ -365,6 +369,14 @@ impl Studio {
     /// O(1).
     pub fn comics(&self) -> &Comics {
         &self.comics
+    }
+
+    /// Clips made at ElevenLabs, to set beside the ones made on this Mac.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn clips(&self) -> &CloudClips {
+        &self.clips
     }
 
     /// The explainer videos.
