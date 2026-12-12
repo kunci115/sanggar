@@ -40,10 +40,31 @@ const RULES: [(&[&str], &str); 3] = [
     ),
     (
         &[
-            "person", "people", "man", "woman", "child", "rider", "walking", "walks", "orang",
-            "pria", "wanita", "anak", "berjalan",
+            "person",
+            "people",
+            "man",
+            "woman",
+            "girl",
+            "boy",
+            "she",
+            "he",
+            "face",
+            "child",
+            "rider",
+            "walking",
+            "walks",
+            "orang",
+            "pria",
+            "wanita",
+            "perempuan",
+            "gadis",
+            "cewek",
+            "cowok",
+            "anak",
+            "berjalan",
         ],
-        "People walk forward with their feet on the ground and keep the same body and face.",
+        "People walk forward with their feet on the ground and keep the same body and face. \
+         Their eyes stay open, sharp and focused, both looking the same way, and they blink naturally.",
     ),
     (
         &[
@@ -116,6 +137,19 @@ mod tests {
         let walk = grounded("seorang wanita berjalan");
         assert!(walk.contains("People walk forward"), "{walk}");
         assert!(!walk.contains("Vehicles"), "{walk}");
+    }
+
+    #[test]
+    fn anyone_in_the_picture_keeps_both_eyes_open_and_focused() {
+        for words in [
+            "a girl on a bench",
+            "she chews gum",
+            "perempuan duduk",
+            "close face",
+        ] {
+            assert!(grounded(words).contains("eyes stay open"), "{words}");
+        }
+        assert!(!grounded("a quiet garden").contains("eyes"));
     }
 
     #[test]
