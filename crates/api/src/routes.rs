@@ -895,6 +895,21 @@ mod tests {
     }
 
     #[test]
+    fn switching_the_voice_keeps_the_chosen_one_and_own_scenes_send_no_topic() {
+        has(&[
+            "keeps the voice that was chosen before",
+            "no topic is sent to a writer",
+            "kept.voice_id",
+        ]);
+        assert!(
+            !PAGE.contains(
+                "voice_id: \"\", stability: Number($(\"setStable\").value) }).then(showVoice)"
+            ),
+            "the source switch must not reset the voice"
+        );
+    }
+
+    #[test]
     fn settings_has_the_elevenlabs_voice_and_says_where_the_key_goes() {
         has(&[
             "Who reads your films aloud",

@@ -1332,7 +1332,9 @@ const comicer = (() => {
   const lines = () => $("comicLines").value.split("\n").map((l) => l.trim()).filter(Boolean);
   const pipe = async () => {
     const now = await api("GET", "/api/pipeline");
-    const leaves = now.leaves_your_mac.length ? `Leaves this Mac: ${now.leaves_your_mac.join("; ")}.` : "Nothing leaves this Mac.";
+    // With scenes of your own no topic is sent to a writer, so that line does not apply.
+    const going = lines().length ? now.leaves_your_mac.filter((x) => !x.startsWith("the topic goes")) : now.leaves_your_mac;
+    const leaves = going.length ? `Leaves this Mac: ${going.join("; ")}.` : "Nothing leaves this Mac.";
     const writer = lines().length ? "You write the scenes." : `Writer: ${now.writer.now}${now.writer.ready ? "" : " (not ready: " + now.writer.why + ")"}.`;
     $("pipeNote").textContent = `${writer} Voice: ${now.voice.now}${now.voice.ready ? "" : " (not ready: " + now.voice.why + ")"}. ${leaves}`;
   };
@@ -3231,7 +3233,13 @@ async function showVoice() {
     ? (shown.key_present ? "ElevenLabs is on. Key found." : `Missing: start Sanggar with ${shown.key_variable} set.`)
     : shown.speech.provider === "off" ? "No voice: films have captions only." : "Voice of this Mac: nothing leaves it.";
 }
-$("setProvider").onchange = () => { $("setMore").hidden = $("setProvider").value !== "elevenlabs"; if (!$("setMore").hidden) { const keep = $("setProvider").value; api("PUT", "/api/speech", { provider: keep, voice_id: "", stability: Number($("setStable").value) }).then(showVoice).catch(tell); } };
+$("setProvider").onchange = async () => {
+  const provider = $("setProvider").value;
+  // Switching the source keeps the voice that was chosen before; it is never reset to the first one.
+  const kept = (await api("GET", "/api/speech")).speech;
+  await api("PUT", "/api/speech", { provider, voice_id: kept.voice_id || "", stability: kept.stability });
+  await showVoice();
+};
 $("setStable").oninput = () => { $("setStableNow").textContent = $("setStable").value <= 40 ? "expressive" : $("setStable").value >= 70 ? "even" : "balanced"; };
 $("voiceSave").onclick = () => {
   api("PUT", "/api/speech", { provider: $("setProvider").value, voice_id: $("setVoice").value || "", stability: Number($("setStable").value) })
