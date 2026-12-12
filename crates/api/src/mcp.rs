@@ -85,6 +85,47 @@ fn tools() -> Value {
                 "required": ["prompt"],
             },
         },
+        {
+            "name": "make_comic",
+            "description": "Write and draw a vertical motion comic with narration from a topic, optionally following the style of a reference video, and wait for it; takes about a minute.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "topic": { "type": "string", "description": "What the story is about" },
+                    "reference": { "type": "string", "description": "Optional description of a reference video to imitate in format only, from read_reference" },
+                },
+                "required": ["topic"],
+            },
+        },
+        {
+            "name": "get_comic",
+            "description": "State of a comic, its quality check and where to fetch the video.",
+            "inputSchema": job,
+        },
+        {
+            "name": "get_speech",
+            "description": "The narrator settings: provider (system or elevenlabs), voice id, model, stability, and whether the ElevenLabs key is present. The key itself is never shown.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
+        {
+            "name": "set_speech",
+            "description": "Choose the narrator. With ElevenLabs and the v3 model, every scene is acted with the emotion of its picture.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "provider": { "type": "string", "enum": ["system", "elevenlabs"] },
+                    "voice_id": { "type": "string", "description": "An id from list_voices" },
+                    "model": { "type": "string", "description": "Empty means eleven_v3" },
+                    "stability": number("0 to 100: low is more expressive"),
+                },
+                "required": ["provider"],
+            },
+        },
+        {
+            "name": "list_voices",
+            "description": "The voices of the person's ElevenLabs account, with their ids.",
+            "inputSchema": { "type": "object", "properties": {} },
+        },
         { "name": "get_job", "description": "State of a job.", "inputSchema": job },
         { "name": "cancel_job", "description": "Cancel a waiting or running job.", "inputSchema": job },
     ])
@@ -103,6 +144,19 @@ fn call(name: &str, arguments: &Value, remote: &mut impl Remote) -> Result<Strin
     };
     match name {
         "generate_image" => generate(arguments, remote),
+        "make_comic" => make_comic(arguments, remote),
+        "get_comic" => {
+            let path = format!("/api/comics/{}", id()?);
+            let state = ask(remote, "GET", &path, &Value::Null)?;
+            let check = ask(remote, "GET", &format!("{path}/check"), &Value::Null).ok();
+            Ok(
+                json!({ "state": state, "check": check, "video": format!("{path}/video") })
+                    .to_string(),
+            )
+        }
+        "get_speech" => Ok(ask(remote, "GET", "/api/speech", &Value::Null)?.to_string()),
+        "set_speech" => Ok(ask(remote, "PUT", "/api/speech", arguments)?.to_string()),
+        "list_voices" => Ok(ask(remote, "GET", "/api/speech/voices", &Value::Null)?.to_string()),
         "get_job" => {
             let job = ask(remote, "GET", &format!("/api/jobs/{}", id()?), &Value::Null)?;
             Ok(job.to_string())
@@ -153,6 +207,29 @@ fn generate(arguments: &Value, remote: &mut impl Remote) -> Result<String, Strin
     }
 }
 
+/// Starts a comic and waits for its end.
+///
+/// # Complexity
+/// O(p) API calls for p polls.
+fn make_comic(arguments: &Value, remote: &mut impl Remote) -> Result<String, String> {
+    let made = ask(remote, "POST", "/api/comics", arguments)?;
+    let id = made
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or("the studio gave no comic id")?;
+    loop {
+        let comic = ask(remote, "GET", &format!("/api/comics/{id}"), &Value::Null)?;
+        match comic.get("state").and_then(Value::as_str).unwrap_or("") {
+            "done" => return Ok(format!("comic {id} is ready at /api/comics/{id}/video")),
+            "failed" => {
+                let why = comic.get("error").and_then(Value::as_str).unwrap_or("");
+                return Err(format!("comic {id} failed: {why}"));
+            }
+            _ => remote.pause(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -199,7 +276,19 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["generate_image", "get_job", "cancel_job"]);
+        assert_eq!(
+            names,
+            [
+                "generate_image",
+                "make_comic",
+                "get_comic",
+                "get_speech",
+                "set_speech",
+                "list_voices",
+                "get_job",
+                "cancel_job"
+            ]
+        );
     }
 
     #[test]
@@ -263,5 +352,63 @@ mod tests {
             );
             assert_eq!(answer["result"]["isError"], true, "{answer}");
         }
+    }
+
+    #[test]
+    fn makes_a_comic_and_tells_where_the_video_is() {
+        let mut remote = Fake {
+            answers: [
+                (202, json!({"id": 4})),
+                (200, json!({"state":"drawing"})),
+                (200, json!({"state":"done"})),
+            ]
+            .into(),
+            ..Fake::default()
+        };
+        let answer = ask(
+            &mut remote,
+            "tools/call",
+            json!({"name":"make_comic","arguments":{"topic":"hujan"}}),
+        );
+        assert_eq!(answer["result"]["isError"], false, "{answer}");
+        let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("/api/comics/4/video"), "{text}");
+        assert_eq!(remote.calls[0].2["topic"], "hujan");
+    }
+
+    #[test]
+    fn a_failed_comic_and_the_narrator_settings_go_through() {
+        let mut remote = Fake {
+            answers: [
+                (202, json!({"id": 1})),
+                (200, json!({"state":"failed","error":"no key"})),
+            ]
+            .into(),
+            ..Fake::default()
+        };
+        let failed = ask(
+            &mut remote,
+            "tools/call",
+            json!({"name":"make_comic","arguments":{"topic":"x"}}),
+        );
+        assert_eq!(failed["result"]["isError"], true);
+        assert!(
+            failed["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("no key")
+        );
+        let mut remote = Fake {
+            answers: [(200, json!({"speech":{"provider":"elevenlabs"}}))].into(),
+            ..Fake::default()
+        };
+        let set = ask(
+            &mut remote,
+            "tools/call",
+            json!({"name":"set_speech","arguments":{"provider":"elevenlabs","stability":30}}),
+        );
+        assert_eq!(set["result"]["isError"], false);
+        assert_eq!(remote.calls[0].0, "PUT");
+        assert_eq!(remote.calls[0].1, "/api/speech");
     }
 }
