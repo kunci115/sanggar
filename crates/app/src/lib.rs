@@ -16,6 +16,7 @@ pub mod recipes;
 pub mod review;
 pub mod room;
 pub mod setup;
+pub mod speech;
 pub mod stories;
 pub mod studio;
 pub mod system;

@@ -117,6 +117,8 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
         }
         ("GET", ["api", "agent"]) => agent_state(studio),
         ("PUT", ["api", "agent"]) => agent_set(studio, &request.body),
+        ("GET", ["api", "speech"]) => speech_state(studio),
+        ("PUT", ["api", "speech"]) => speech_set(studio, &request.body),
         ("GET", ["api", "loras"]) => reply(200, &json!({ "loras": studio.loras() })),
         ("GET", ["api", "jobs"]) => {
             let limit = parameter(query, "limit").and_then(|v| v.parse().ok());
@@ -431,6 +433,33 @@ fn agent_set(studio: &Studio, body: &[u8]) -> Outgoing {
     };
     match agent.save(&studio.agent_file()) {
         Ok(()) => agent_state(studio),
+        Err(why) => refusal(400, &why),
+    }
+}
+
+/// Who reads the narration, and whether ElevenLabs has its key (never the key).
+///
+/// # Complexity
+/// O(1).
+fn speech_state(studio: &Studio) -> Outgoing {
+    let speech = sanggar_app::speech::Speech::load(&studio.speech_file());
+    reply(
+        200,
+        &json!({ "speech": speech, "cloud": speech.is_cloud(), "key_variable": speech.key_name(),
+            "key_present": speech.has_key(), "providers": sanggar_app::speech::PROVIDERS }),
+    )
+}
+
+/// Switches the narrator. The key itself is never taken here: it stays in the environment.
+///
+/// # Complexity
+/// O(1).
+fn speech_set(studio: &Studio, body: &[u8]) -> Outgoing {
+    let Ok(speech) = serde_json::from_slice::<sanggar_app::speech::Speech>(body) else {
+        return refusal(400, "the settings are not valid JSON");
+    };
+    match speech.save(&studio.speech_file()) {
+        Ok(()) => speech_state(studio),
         Err(why) => refusal(400, &why),
     }
 }
@@ -1142,6 +1171,31 @@ mod tests {
         assert_eq!(shown["key_present"], json!(false));
         assert_eq!(shown["key_variable"], json!("SANGGAR_NO_SUCH_KEY_VAR"));
         let (_, back) = server.call("PUT", "/api/agent", r#"{"provider":"ollama"}"#);
+        assert_eq!(back["cloud"], json!(false));
+    }
+
+    #[test]
+    fn the_narrator_is_this_macs_voice_until_elevenlabs_is_switched_on_and_no_key_is_kept() {
+        let server = Server::new("speech");
+        let (status, shown) = server.call("GET", "/api/speech", "");
+        assert_eq!((status, shown["cloud"].clone()), (200, json!(false)));
+        assert_eq!(shown["key_variable"], json!("ELEVENLABS_API_KEY"));
+        let (status, _) = server.call("PUT", "/api/speech", r#"{"provider":"skynet"}"#);
+        assert_eq!(status, 400);
+        let (status, _) = server.call(
+            "PUT",
+            "/api/speech",
+            r#"{"provider":"elevenlabs","voice_id":"../etc"}"#,
+        );
+        assert_eq!(status, 400);
+        let (status, shown) = server.call(
+            "PUT",
+            "/api/speech",
+            r#"{"provider":"elevenlabs","key_env":"SANGGAR_NO_SUCH_VOICE_KEY"}"#,
+        );
+        assert_eq!((status, shown["cloud"].clone()), (200, json!(true)));
+        assert_eq!(shown["key_present"], json!(false));
+        let (_, back) = server.call("PUT", "/api/speech", r#"{"provider":"system"}"#);
         assert_eq!(back["cloud"], json!(false));
     }
 

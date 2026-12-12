@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::comic::{instructions, read_draft, render, schema};
+use crate::speech::Speech;
 use crate::tools::Tools;
 
 /// How far a comic has come.
@@ -25,6 +26,7 @@ pub enum State {
 pub struct Comics {
     root: PathBuf,
     tools: Arc<dyn Tools>,
+    speech: PathBuf,
     board: Arc<Mutex<BTreeMap<u32, State>>>,
 }
 
@@ -37,14 +39,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Comics {
-    /// Comics kept under `root`, written by the agent behind `tools`.
+    /// Comics kept under `root`, written by the agent behind `tools` and read by the voice
+    /// chosen in the file `speech`.
     ///
     /// # Complexity
     /// O(1).
-    pub fn new(root: &Path, tools: Arc<dyn Tools>) -> Self {
+    pub fn new(root: &Path, tools: Arc<dyn Tools>, speech: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
             tools,
+            speech: speech.to_path_buf(),
             board: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
@@ -94,8 +98,16 @@ impl Comics {
             id
         };
         let (board, tools, folder) = (self.board.clone(), self.tools.clone(), self.folder(id));
+        let speech = Speech::load(&self.speech);
         std::thread::spawn(move || {
-            let end = match make(tools.as_ref(), &board, id, &topic, &ffmpeg, &folder) {
+            let end = match make(
+                tools.as_ref(),
+                &board,
+                id,
+                &topic,
+                (&speech, &ffmpeg),
+                &folder,
+            ) {
                 Ok(()) => State::Done,
                 Err(why) => State::Failed(why),
             };
@@ -131,7 +143,7 @@ fn make(
     board: &Mutex<BTreeMap<u32, State>>,
     id: u32,
     topic: &str,
-    ffmpeg: &Path,
+    (speech, ffmpeg): (&Speech, &Path),
     folder: &Path,
 ) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
@@ -139,7 +151,7 @@ fn make(
     std::fs::write(folder.join("script.json"), &answer).map_err(|e| e.to_string())?;
     let comic = read_draft(&answer)?;
     lock(board).insert(id, State::Drawing);
-    render(&comic, ffmpeg, folder, &folder.join("comic.mp4"))
+    render(&comic, speech, ffmpeg, folder, &folder.join("comic.mp4"))
 }
 
 #[cfg(test)]
@@ -185,7 +197,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("sanggar-comics-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        Comics::new(&root, Arc::new(Fake(answer)))
+        Comics::new(&root, Arc::new(Fake(answer)), &root.join("speech.json"))
     }
 
     #[test]

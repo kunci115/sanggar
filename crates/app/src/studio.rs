@@ -260,7 +260,11 @@ impl Studio {
             OUTPUT,
         );
         let stories = Stories::new(&layout.root().join("stories"), Arc::new(tools.clone()));
-        let comics = Comics::new(&layout.root().join("comics"), Arc::new(tools.clone()));
+        let comics = Comics::new(
+            &layout.root().join("comics"),
+            Arc::new(tools.clone()),
+            &layout.root().join("speech.json"),
+        );
         let explainers = Explainers::new(
             &layout.root().join("explainers"),
             Arc::new(tools.clone()),
@@ -298,6 +302,15 @@ impl Studio {
     #[must_use]
     pub fn agent_file(&self) -> PathBuf {
         self.layout.root().join("agent.json")
+    }
+
+    /// Where the choice of narrator is kept.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn speech_file(&self) -> PathBuf {
+        self.layout.root().join("speech.json")
     }
 
     /// Stops the worker and releases the engine; unfinished work waits for next time.
@@ -384,7 +397,11 @@ impl Studio {
     /// O(1).
     pub fn use_ads(&mut self, tools: Arc<dyn Tools>, master: (u32, u32), output: (u32, u32)) {
         self.stories = Stories::new(&self.layout.root().join("stories"), tools.clone());
-        self.comics = Comics::new(&self.layout.root().join("comics"), tools.clone());
+        self.comics = Comics::new(
+            &self.layout.root().join("comics"),
+            tools.clone(),
+            &self.layout.root().join("speech.json"),
+        );
         let drawn = self.layout.root().join("explainers");
         self.explainers = Explainers::new(&drawn, tools.clone(), output);
         self.ads = Ads::new(&self.layout.root().join("ads"), tools, master, output);

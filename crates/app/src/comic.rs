@@ -16,6 +16,7 @@ use sanggar_core::comic::{
 use sanggar_core::story::caption_chunks;
 
 use crate::paint::pixels;
+use crate::speech::Speech;
 
 /// Frames a second.
 const FPS: u32 = 30;
@@ -211,22 +212,36 @@ fn painted(svg: &str) -> Result<Picture, String> {
     Picture::new(w, h, pixels(svg, (w, h))?).ok_or_else(|| "a picture of the wrong size".to_owned())
 }
 
-/// What `say` can read a line aloud into: an audio file and its length in seconds.
+/// What reads a line aloud: an audio file and its length in seconds. ElevenLabs when the
+/// person chose it, with an error if it fails; otherwise the voice of this Mac, with `None`
+/// (a silent scene) if that is missing.
 ///
 /// # Complexity
 /// O(n) in the length of the line, plus the time the voice takes.
-fn narrate(ffmpeg: &Path, folder: &Path, n: usize, line: &str) -> Option<(PathBuf, f64)> {
-    let file = folder.join(format!("voice{n}.aiff"));
-    let said = Command::new("say")
-        .args(["-v", "Damayanti", "-r", "150", "-o"])
-        .arg(&file)
-        .arg("--")
-        .arg(line)
-        .status()
-        .ok()?;
-    if !said.success() {
-        return None;
-    }
+fn narrate(
+    speech: &Speech,
+    ffmpeg: &Path,
+    folder: &Path,
+    n: usize,
+    line: &str,
+) -> Result<Option<(PathBuf, f64)>, String> {
+    let file = if speech.is_cloud() {
+        let file = folder.join(format!("voice{n}.mp3"));
+        speech.speak(line, &file)?;
+        file
+    } else {
+        let file = folder.join(format!("voice{n}.aiff"));
+        let said = Command::new("say")
+            .args(["-v", "Damayanti", "-r", "150", "-o"])
+            .arg(&file)
+            .arg("--")
+            .arg(line)
+            .status();
+        if !said.is_ok_and(|status| status.success()) {
+            return Ok(None);
+        }
+        file
+    };
     let out = Command::new(ffmpeg.with_file_name("ffprobe"))
         .args([
             "-v",
@@ -238,16 +253,25 @@ fn narrate(ffmpeg: &Path, folder: &Path, n: usize, line: &str) -> Option<(PathBu
         ])
         .arg(&file)
         .output()
-        .ok()?;
-    let seconds = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
-    Some((file, seconds))
+        .map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .ok()
+        .map(|seconds| (file, seconds)))
 }
 
 /// Makes `comic` into the video `out`, in a vertical 720 by 1280, working in `folder`.
 ///
 /// # Complexity
 /// O(f p) for f frames of p pixels; the voice and `ffmpeg` dominate.
-pub fn render(comic: &Comic, ffmpeg: &Path, folder: &Path, out: &Path) -> Result<(), String> {
+pub fn render(
+    comic: &Comic,
+    speech: &Speech,
+    ffmpeg: &Path,
+    folder: &Path,
+    out: &Path,
+) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let silent = folder.join("silent.mp4");
     let mut video = Command::new(ffmpeg)
@@ -265,7 +289,7 @@ pub fn render(comic: &Comic, ffmpeg: &Path, folder: &Path, out: &Path) -> Result
     let mut voices = Vec::new();
     let mut elapsed = 0.0;
     for (n, scene) in comic.scenes.iter().enumerate() {
-        let heard = narrate(ffmpeg, folder, n, &scene.line);
+        let heard = narrate(speech, ffmpeg, folder, n, &scene.line)?;
         let spoken = heard.as_ref().map_or_else(
             || 0.4 * scene.line.split_whitespace().count() as f64,
             |(_, seconds)| *seconds,

@@ -84,5 +84,11 @@ fn main() -> Result<(), String> {
         ],
     };
     let folder: PathBuf = std::env::temp_dir().join("sanggar-comic");
-    render(&comic, ffmpeg, &folder, Path::new(&out))
+    render(
+        &comic,
+        &sanggar_app::speech::Speech::default(),
+        ffmpeg,
+        &folder,
+        Path::new(&out),
+    )
 }
