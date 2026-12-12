@@ -108,6 +108,25 @@ attributes (no text, script, link, style or transform), and rejects the whole dr
 The drawings are crude flat silhouettes, small, and a thing is only shown where the line names it, on shots
 that have room for it (not on close-ups of a face).
 
+## Same prompt, local against ElevenLabs
+
+Three prompts of words only (no first picture), the same seed and 9:16, one try each. Local is Wan 2.1 on this
+Mac (2 s, 480x832); ElevenLabs is Veo 3.1 Fast (4 s, 720x1280; the first 2 s are shown).
+
+![Woman in a raincoat, a fox in snow, waves on a beach: local Wan above, ElevenLabs Veo below](docs/media/compare-text-to-video.jpg)
+
+| | Local (Wan 2.1) | ElevenLabs (Veo 3.1 Fast) |
+| --- | --- | --- |
+| Time for one clip | about 150 s | 34 to 44 s |
+| Looks | softer, wider shots, real motion (the surf breaks, the fox trots) | sharper, closer, more cinematic framing |
+| The prompt was followed | yes, all three | yes, all three; the camera "follows" the woman more closely |
+| Leaves this Mac | nothing | the prompt |
+| Cost | none | credits |
+
+Here the local model holds up better than in the picture-to-video tests above: with words only there is no
+cut-off car at the edge of a first frame to wander into. Veo is faster and sharper; Wan is free, private and
+good enough to storyboard with. One try each, so it is an example, not a score.
+
 ## Choose how it is made
 
 Every film has a **writer** and a **voice**. All nine pairs below produced a finished video in our
