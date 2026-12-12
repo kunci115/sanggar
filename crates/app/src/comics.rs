@@ -226,6 +226,11 @@ fn make(
         std::fs::write(folder.join("script.json"), &answer).map_err(|e| e.to_string())?;
         read_draft(&answer)?
     };
+    let mut comic = comic;
+    let mended = crate::critic::review(tools, &mut comic, ffmpeg, folder);
+    if !mended.is_empty() {
+        let _ = std::fs::write(folder.join("mended.txt"), mended.join("\n"));
+    }
     let of = comic.scenes.len();
     lock(board).insert(id, State::Drawing { scene: 0, of });
     let mut progress = |scene: usize| {

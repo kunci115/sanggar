@@ -483,7 +483,7 @@ fn chunked(line: &str) -> Vec<Vec<String>> {
 ///
 /// # Complexity
 /// O(s + p) for an SVG of s bytes and p pixels.
-fn painted(svg: &str) -> Result<Picture, String> {
+pub(crate) fn painted(svg: &str) -> Result<Picture, String> {
     let (w, h) = (WIDTH as u32, HEIGHT as u32);
     Picture::new(w, h, pixels(svg, (w, h))?).ok_or_else(|| "a picture of the wrong size".to_owned())
 }

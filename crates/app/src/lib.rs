@@ -6,6 +6,7 @@ pub mod cloud;
 pub mod cloudclips;
 pub mod comic;
 pub mod comics;
+pub mod critic;
 pub mod director;
 pub mod elevenclip;
 pub mod entities;
