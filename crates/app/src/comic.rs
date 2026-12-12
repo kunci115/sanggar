@@ -328,6 +328,80 @@ pub fn feeling(scene: &Scene) -> &'static str {
     }
 }
 
+/// A comic from lines the person wrote, one line a scene, with no writer to ask: the faces,
+/// the shots and the light change along the story by a fixed pattern, and `vary` mends the rest.
+///
+/// # Complexity
+/// O(n) in the lines.
+pub fn from_lines(title: &str, lines: &[String]) -> Result<Comic, String> {
+    let lines: Vec<&str> = lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() || lines.len() > MOST_SCENES {
+        return Err(format!(
+            "write 1 to {MOST_SCENES} lines, one for each scene"
+        ));
+    }
+    if lines.iter().any(|l| l.chars().count() > 200) {
+        return Err("a line may have at most 200 characters".to_owned());
+    }
+    let person = |name: &str, skin, hair, shirt| Character {
+        name: name.to_owned(),
+        skin,
+        hair,
+        shirt,
+        beard: false,
+    };
+    let shots = [
+        Shot::Crowd { rows: 3 },
+        Shot::Close,
+        Shot::Lone { melting: false },
+        Shot::Close,
+        Shot::Empty,
+    ];
+    let faces = [
+        Face::Calm,
+        Face::Sad,
+        Face::Afraid,
+        Face::Angry,
+        Face::Happy,
+    ];
+    let total = lines.len();
+    let scenes: Vec<Scene> = lines
+        .iter()
+        .enumerate()
+        .map(|(n, line)| Scene {
+            mood: match n * 3 / total {
+                0 => Mood::Dusk,
+                1 => Mood::Storm,
+                _ => Mood::Night,
+            },
+            setting: Setting::Desert,
+            shot: shots.iter().cycle().nth(n).copied().unwrap_or(Shot::Empty),
+            face: faces.iter().cycle().nth(n).copied().unwrap_or(Face::Calm),
+            who: n % 3,
+            prop: Prop::None,
+            line: (*line).to_owned(),
+        })
+        .collect();
+    let mut comic = Comic {
+        place: title.trim().chars().take(24).collect(),
+        episode: String::new(),
+        question: String::new(),
+        next: String::new(),
+        cast: vec![
+            person("A", 1, Hair::Short, 0),
+            person("B", 2, Hair::Scarf, 3),
+            person("C", 0, Hair::Long, 5),
+        ],
+        scenes,
+    };
+    sanggar_core::comic::vary(&mut comic.scenes);
+    Ok(comic)
+}
+
 /// What reads a line aloud: an audio file and its length in seconds. ElevenLabs when the
 /// person chose it, with an error if it fails; otherwise the voice of this Mac, with `None`
 /// (a silent scene) if that is missing.
@@ -342,6 +416,9 @@ fn narrate(
     scene: &Scene,
 ) -> Result<Option<(PathBuf, f64)>, String> {
     let line = scene.line.as_str();
+    if speech.is_off() {
+        return Ok(None);
+    }
     let file = if speech.is_cloud() {
         let file = folder.join(format!("voice{n}.mp3"));
         speech.speak(&speech.with_feeling(feeling(scene), line), &file)?;
@@ -629,6 +706,20 @@ mod tests {
                        Summary:\n\n  Integrated loudness:\n    I:         -22.4 LUFS\n    Threshold: -32.4 LUFS\n";
         assert_eq!(integrated(printed), Some(-22.4));
         assert_eq!(integrated("nothing here"), None);
+    }
+
+    #[test]
+    fn lines_written_by_hand_become_a_comic_that_changes_as_it_goes() {
+        let lines: Vec<String> = (1..=8).map(|n| format!("Baris {n}")).collect();
+        let comic = from_lines("Desa Sunyi", &lines).unwrap();
+        assert_eq!(comic.scenes.len(), 8);
+        assert_eq!(comic.place, "Desa Sunyi");
+        assert!(sanggar_core::comic::repeats(&comic.scenes).is_empty());
+        assert_eq!(comic.scenes.first().map(|s| s.mood), Some(Mood::Dusk));
+        assert_eq!(comic.scenes.last().map(|s| s.mood), Some(Mood::Night));
+        assert!(from_lines("x", &[]).is_err());
+        assert!(from_lines("x", &vec!["a".to_owned(); 17]).is_err());
+        assert!(from_lines("x", &["a".repeat(201)]).is_err());
     }
 
     #[test]

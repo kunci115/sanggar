@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// The voices that can be chosen.
-pub const PROVIDERS: [&str; 2] = ["system", "elevenlabs"];
+pub const PROVIDERS: [&str; 3] = ["system", "elevenlabs", "off"];
 
 /// A stock ElevenLabs voice, used when none is named.
 const USUAL_VOICE: &str = "21m00Tcm4TlvDq8ikWAM";
@@ -114,7 +114,7 @@ impl Speech {
     /// O(n) in the lengths of the fields.
     pub fn check(&self) -> Result<(), String> {
         if !PROVIDERS.contains(&self.provider.as_str()) {
-            return Err("the voice is system or elevenlabs".to_owned());
+            return Err("the voice is system, elevenlabs or off".to_owned());
         }
         let plain = |text: &str, most: usize, extra: &str| {
             text.chars().count() <= most
@@ -141,6 +141,15 @@ impl Speech {
     #[must_use]
     pub fn is_cloud(&self) -> bool {
         self.provider == "elevenlabs"
+    }
+
+    /// Whether the person wants no voice at all: captions and music only.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn is_off(&self) -> bool {
+        self.provider == "off"
     }
 
     /// The name of the variable that holds the key.

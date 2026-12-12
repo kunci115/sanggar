@@ -338,6 +338,15 @@ pub fn feeling_of(manner: &str) -> &'static str {
     }
 }
 
+/// How many samples of `rate` a line of text takes to read: 0.35 s a word, at least a second.
+///
+/// # Complexity
+/// O(n) in the length of the line.
+pub fn reading_samples(line: &str, rate: u32) -> usize {
+    let seconds = (line.split_whitespace().count() as f64 * 0.35).max(1.0);
+    (seconds * f64::from(rate)) as usize
+}
+
 /// Lines of speech laid one after another with `gap` seconds between them: the whole sound
 /// and when each line starts and ends.
 ///
@@ -925,6 +934,12 @@ impl Tools for SystemTools {
     /// O(n) in the length of the speech.
     fn narrate(&self, text: &str, manner: &str, music: &Path, out: &Path) -> Result<(), String> {
         let speech = self.narrator();
+        if speech.is_off() {
+            // No voice: the music alone is the sound.
+            return std::fs::copy(music, out)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+        }
         if speech.is_cloud() {
             let said = out.with_extension("voice.mp3");
             self.speak_cloud(&speech, text, manner, &said)?;
@@ -946,6 +961,19 @@ impl Tools for SystemTools {
         out: &Path,
     ) -> Result<Vec<(f64, f64)>, String> {
         let speech = self.narrator();
+        if speech.is_off() {
+            // Silence as long as each line takes to read, so the captions keep their time.
+            let quiet: Vec<Vec<i16>> = lines
+                .iter()
+                .map(|line| vec![0i16; reading_samples(line, 24_000)])
+                .collect();
+            let (sound, times) = join_spoken(24_000, &quiet, 0.25);
+            std::fs::write(out, sanggar_media::wav::mono(24_000, &sound))
+                .map_err(|e| e.to_string())?;
+            let noted: String = times.iter().map(|(a, b)| format!("{a} {b}\n")).collect();
+            std::fs::write(out.with_extension("times"), noted).map_err(|e| e.to_string())?;
+            return Ok(times);
+        }
         if speech.is_cloud() {
             let mut spoken = Vec::new();
             for (n, line) in lines.iter().enumerate() {
@@ -1320,6 +1348,12 @@ mod tests {
             "[serious]"
         );
         assert_eq!(feeling_of("A young woman, friendly and warm voice"), "");
+    }
+
+    #[test]
+    fn a_silent_line_lasts_as_long_as_it_takes_to_read() {
+        assert_eq!(reading_samples("satu", 100), 100);
+        assert_eq!(reading_samples("a b c d e f g h i j", 100), 350);
     }
 
     #[test]

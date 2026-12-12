@@ -671,12 +671,16 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   </div>
   <label for="comicTopic">What is it about?</label>
   <textarea id="comicTopic" maxlength="500" dir="auto" placeholder="Seorang nelayan menunggu ikan terakhir di desa yang kehabisan air"></textarea>
+  <p class="meta" id="pipeNote" role="status"></p>
+  <label for="comicLines" id="comicLinesLabel">Or write the scenes yourself <span class="meta">optional, one line each, up to 16. Then no agent is used.</span></label>
+  <textarea id="comicLines" rows="4" maxlength="3200" dir="auto" placeholder="Hujan tak turun tiga bulan.&#10;Warga berkumpul di sumur."></textarea>
   <label for="comicRef" id="comicRefLabel">Video to follow in style <span class="meta">optional, only its format is imitated, never its story</span></label>
   <input id="comicRef" type="file" accept="video/*">
   <div id="comicOnly">
-  <h3>Narrator <span class="meta">for every video you make</span></h3>
+  <h3>Writer and narrator <span class="meta">for every video you make</span></h3>
   <div class="row">
-    <label>Voice from <select id="comicProvider"><option value="system">This Mac</option><option value="elevenlabs">ElevenLabs</option></select></label>
+    <label>Writer <select id="comicWriter"><option value="anthropic">Agent on the internet (Claude)</option><option value="ollama">Agent on this Mac (Ollama)</option></select></label>
+    <label>Voice from <select id="comicProvider"><option value="system">This Mac</option><option value="elevenlabs">ElevenLabs</option><option value="off">No voice (captions and music)</option></select></label>
     <label id="comicVoiceBox" hidden>Voice <select id="comicVoice"></select></label>
     <label id="comicStableBox" hidden>Steadiness <input type="range" id="comicStable" min="0" max="100" step="5"> <span id="comicStableNow" class="meta"></span></label>
   </div>
@@ -1309,9 +1313,11 @@ const comicer = (() => {
   const state = { voices: null };
   let gaya = "comic";
   const sync = () => {
-    $("comicGo").disabled = !$("comicTopic").value.trim();
-    $("comicGo").textContent = !$("comicTopic").value.trim() ? "Write a topic first" : gaya === "comic" ? "Make the comic" : "Continue";
-    $("comicRef").hidden = $("comicRefLabel").hidden = gaya !== "comic";
+    const own = gaya === "comic" && lines().length > 0;
+    const ready = !!$("comicTopic").value.trim() || own;
+    $("comicGo").disabled = !ready;
+    $("comicGo").textContent = !ready ? "Write a topic first" : gaya === "comic" ? "Make the comic" : "Continue";
+    $("comicRef").hidden = $("comicRefLabel").hidden = $("comicLines").hidden = $("comicLinesLabel").hidden = gaya !== "comic";
   };
   document.querySelectorAll("[data-gaya]").forEach((chip) => {
     chip.onclick = () => {
@@ -1331,7 +1337,7 @@ const comicer = (() => {
     $("comicVoiceBox").hidden = $("comicStableBox").hidden = !eleven;
     $("comicStableNow").textContent = $("comicStable").value <= 40 ? "expressive" : $("comicStable").value >= 70 ? "even" : "balanced";
     if (!eleven) {
-      $("comicVoiceNote").textContent = "The voice of this Mac reads flat. It never leaves your computer.";
+      $("comicVoiceNote").textContent = $("comicProvider").value === "off" ? "No voice: captions and music only." : "The voice of this Mac reads flat. It never leaves your computer.";
       return;
     }
     if (!shown.key_present) {
@@ -1347,19 +1353,37 @@ const comicer = (() => {
     }));
     $("comicVoice").value = shown.speech.voice_id || state.voices[0]?.id || "";
   };
+  const lines = () => $("comicLines").value.split("\n").map((l) => l.trim()).filter(Boolean);
+  const pipe = async () => {
+    const now = await api("GET", "/api/pipeline");
+    const leaves = now.leaves_your_mac.length ? `Leaves this Mac: ${now.leaves_your_mac.join("; ")}.` : "Nothing leaves this Mac.";
+    const writer = lines().length ? "You write the scenes." : `Writer: ${now.writer.now}${now.writer.ready ? "" : " (not ready: " + now.writer.why + ")"}.`;
+    $("pipeNote").textContent = `${writer} Voice: ${now.voice.now}${now.voice.ready ? "" : " (not ready: " + now.voice.why + ")"}. ${leaves}`;
+  };
   const open = async () => {
     show("video");
     const shown = await api("GET", "/api/speech");
     $("comicProvider").value = shown.speech.provider;
     $("comicStable").value = shown.speech.stability;
+    const agent = await api("GET", "/api/agent");
+    $("comicWriter").value = agent.agent.provider === "ollama" ? "ollama" : "anthropic";
     await draw();
     sync();
+    pipe().catch(() => {});
   };
   $("comicTopic").oninput = sync;
+  $("comicLines").oninput = () => { sync(); pipe().catch(() => {}); };
   $("comicProvider").onchange = $("comicStable").oninput = async () => {
-    try { await save(); await draw(); } catch (error) { tell(error); }
+    try { await save(); await draw(); await pipe(); } catch (error) { tell(error); }
   };
   $("comicVoice").onchange = () => save().catch(tell);
+  $("comicWriter").onchange = async () => {
+    try {
+      const now = await api("GET", "/api/agent");
+      await api("PUT", "/api/agent", { ...now.agent, provider: $("comicWriter").value, model: "" });
+      await pipe();
+    } catch (error) { tell(error); }
+  };
   $("comicGo").onclick = async () => {
     const topic = $("comicTopic").value.trim();
     if (gaya === "painted") {
@@ -1386,7 +1410,7 @@ const comicer = (() => {
         if (!read.ok) throw new Error(value.error || read.status);
         reference = value.describe;
       }
-      const made = await api("POST", "/api/comics", { topic: $("comicTopic").value.trim(), reference });
+      const made = await api("POST", "/api/comics", { topic: $("comicTopic").value.trim(), scenes: lines(), reference });
       for (;;) {
         const now = await api("GET", "/api/comics/" + made.id);
         if (now.state === "failed") throw new Error(now.error);

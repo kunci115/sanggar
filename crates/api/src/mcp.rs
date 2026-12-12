@@ -87,20 +87,25 @@ fn tools() -> Value {
         },
         {
             "name": "make_comic",
-            "description": "Write and draw a vertical motion comic with narration from a topic, optionally following the style of a reference video, and wait for it; takes about a minute.",
+            "description": "Write and draw a vertical motion comic with narration from a topic (or from scenes you wrote), optionally following the style of a reference video, and wait for it; takes about a minute. Give a topic, scenes, or both.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "topic": { "type": "string", "description": "What the story is about" },
+                    "scenes": { "type": "array", "items": { "type": "string" }, "description": "Optional: your own scenes, one line each (1 to 16). Then no writer is needed and the topic is only a title." },
                     "reference": { "type": "string", "description": "Optional description of a reference video to imitate in format only, from read_reference" },
                 },
-                "required": ["topic"],
             },
         },
         {
             "name": "get_comic",
             "description": "State of a comic, its quality check and where to fetch the video.",
             "inputSchema": job,
+        },
+        {
+            "name": "get_pipeline",
+            "description": "Which ways of making a video are open now: the writer (agent on the internet, agent on this Mac, or you) and the voice (ElevenLabs, this Mac, or none), which of the nine combinations work, and what leaves this Mac.",
+            "inputSchema": { "type": "object", "properties": {} },
         },
         {
             "name": "get_speech",
@@ -113,7 +118,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "provider": { "type": "string", "enum": ["system", "elevenlabs"] },
+                    "provider": { "type": "string", "enum": ["system", "elevenlabs", "off"], "description": "off makes a video with captions and music only" },
                     "voice_id": { "type": "string", "description": "An id from list_voices" },
                     "model": { "type": "string", "description": "Empty means eleven_v3" },
                     "stability": number("0 to 100: low is more expressive"),
@@ -154,6 +159,7 @@ fn call(name: &str, arguments: &Value, remote: &mut impl Remote) -> Result<Strin
                     .to_string(),
             )
         }
+        "get_pipeline" => Ok(ask(remote, "GET", "/api/pipeline", &Value::Null)?.to_string()),
         "get_speech" => Ok(ask(remote, "GET", "/api/speech", &Value::Null)?.to_string()),
         "set_speech" => Ok(ask(remote, "PUT", "/api/speech", arguments)?.to_string()),
         "list_voices" => Ok(ask(remote, "GET", "/api/speech/voices", &Value::Null)?.to_string()),
@@ -282,6 +288,7 @@ mod tests {
                 "generate_image",
                 "make_comic",
                 "get_comic",
+                "get_pipeline",
                 "get_speech",
                 "set_speech",
                 "list_voices",

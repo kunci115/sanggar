@@ -15,14 +15,22 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], body: &[u8]) -> Outgo
     match (method, rest) {
         ("POST", []) => {
             let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-            let Some(topic) = asked.get("topic").and_then(Value::as_str) else {
-                return refusal(400, "`topic` must be a string");
-            };
+            let lines: Vec<String> = asked
+                .get("scenes")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|l| l.as_str().map(str::to_owned))
+                .collect();
+            let topic = asked.get("topic").and_then(Value::as_str).unwrap_or("");
+            if topic.is_empty() && lines.is_empty() {
+                return refusal(400, "give a `topic`, or your own `scenes`");
+            }
             let Some(ffmpeg) = studio.tools().ffmpeg_path() else {
                 return refusal(409, "ffmpeg is not installed");
             };
             let reference = asked.get("reference").and_then(Value::as_str);
-            match comics.start(topic, reference, ffmpeg) {
+            match comics.start(topic, &lines, reference, ffmpeg) {
                 Ok(id) => reply(202, &json!({ "id": id })),
                 Err(why) => refusal(409, &why),
             }

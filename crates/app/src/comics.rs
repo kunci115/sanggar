@@ -83,12 +83,18 @@ impl Comics {
     pub fn start(
         &self,
         topic: &str,
+        lines: &[String],
         reference: Option<&str>,
         ffmpeg: PathBuf,
     ) -> Result<u32, String> {
         let mut topic = topic.trim().to_owned();
-        if !(3..=500).contains(&topic.chars().count()) {
-            return Err("say what the story is about, in 3 to 500 characters".to_owned());
+        // With lines of their own the person needs no writer, and the topic is only a title.
+        if lines.iter().all(|l| l.trim().is_empty()) {
+            if !(3..=500).contains(&topic.chars().count()) {
+                return Err("say what the story is about, in 3 to 500 characters".to_owned());
+            }
+        } else {
+            crate::comic::from_lines(&topic, lines)?;
         }
         if let Some(seen) = reference.map(str::trim).filter(|r| !r.is_empty()) {
             topic.push_str("\n\n");
@@ -107,13 +113,14 @@ impl Comics {
             id
         };
         let (board, tools, folder) = (self.board.clone(), self.tools.clone(), self.folder(id));
+        let lines = lines.to_vec();
         let speech = Speech::load(&self.speech);
         std::thread::spawn(move || {
             let end = match make(
                 tools.as_ref(),
                 &board,
                 id,
-                &topic,
+                (&topic, &lines),
                 (&speech, &ffmpeg),
                 &folder,
             ) {
@@ -191,14 +198,18 @@ fn make(
     tools: &dyn Tools,
     board: &Mutex<BTreeMap<u32, State>>,
     id: u32,
-    topic: &str,
+    (topic, lines): (&str, &[String]),
     (speech, ffmpeg): (&Speech, &Path),
     folder: &Path,
 ) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let answer = tools.write(&instructions(), topic, &schema())?;
-    std::fs::write(folder.join("script.json"), &answer).map_err(|e| e.to_string())?;
-    let comic = read_draft(&answer)?;
+    let comic = if lines.iter().any(|l| !l.trim().is_empty()) {
+        crate::comic::from_lines(topic, lines)?
+    } else {
+        let answer = tools.write(&instructions(), topic, &schema())?;
+        std::fs::write(folder.join("script.json"), &answer).map_err(|e| e.to_string())?;
+        read_draft(&answer)?
+    };
     lock(board).insert(id, State::Drawing);
     render(&comic, speech, ffmpeg, folder, &folder.join("comic.mp4"))
 }
@@ -252,9 +263,32 @@ mod tests {
     #[test]
     fn a_topic_too_short_or_an_unknown_comic_is_refused() {
         let comics = comics("short", "{}");
-        assert!(comics.start("a", None, PathBuf::from("ffmpeg")).is_err());
+        assert!(
+            comics
+                .start("a", &[], None, PathBuf::from("ffmpeg"))
+                .is_err()
+        );
         assert_eq!(comics.state(9), None);
         assert_eq!(comics.video(9), None);
+    }
+
+    #[test]
+    fn lines_of_ones_own_need_no_writer_and_too_many_are_refused() {
+        // The writer answers nothing usable, yet lines of one's own still start a comic.
+        let comics = comics("own", "not json");
+        let lines = vec!["Hujan turun.".to_owned(), "Warga bersorak.".to_owned()];
+        assert!(
+            comics
+                .start("", &lines, None, PathBuf::from("ffmpeg"))
+                .is_ok()
+        );
+        let many = vec!["a".to_owned(); 17];
+        let other = self::comics("many", "{}");
+        assert!(
+            other
+                .start("", &many, None, PathBuf::from("ffmpeg"))
+                .is_err()
+        );
     }
 
     #[test]
@@ -272,7 +306,7 @@ mod tests {
     fn an_answer_that_is_not_a_comic_ends_as_a_failure_with_its_reason() {
         let comics = comics("bad", "not json");
         let id = comics
-            .start("a story about rain", None, PathBuf::from("ffmpeg"))
+            .start("a story about rain", &[], None, PathBuf::from("ffmpeg"))
             .unwrap();
         let mut state = comics.state(id);
         for _ in 0..200 {

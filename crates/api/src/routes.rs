@@ -117,6 +117,7 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
         }
         ("GET", ["api", "agent"]) => agent_state(studio),
         ("PUT", ["api", "agent"]) => agent_set(studio, &request.body),
+        ("GET", ["api", "pipeline"]) => pipeline_state(studio),
         ("GET", ["api", "speech"]) => speech_state(studio),
         ("GET", ["api", "speech", "voices"]) => speech_voices(studio),
         ("PUT", ["api", "speech"]) => speech_set(studio, &request.body),
@@ -436,6 +437,16 @@ fn agent_set(studio: &Studio, body: &[u8]) -> Outgoing {
         Ok(()) => agent_state(studio),
         Err(why) => refusal(400, &why),
     }
+}
+
+/// Which ways of making a video are open now: who writes it, who reads it, what leaves the Mac.
+///
+/// # Complexity
+/// O(1).
+fn pipeline_state(studio: &Studio) -> Outgoing {
+    let agent = sanggar_app::cloud::Agent::load(&studio.agent_file());
+    let speech = sanggar_app::speech::Speech::load(&studio.speech_file());
+    reply(200, &sanggar_app::pipeline::summary(&agent, &speech))
 }
 
 /// Who reads the narration, and whether ElevenLabs has its key (never the key).
@@ -881,11 +892,40 @@ mod tests {
 
     #[test]
     fn the_narrator_panel_serves_every_style_and_says_the_words_go_to_the_cloud() {
-        has(&["for every video you make", "are sent to ElevenLabs"]);
+        has(&[
+            "for every video you make",
+            "are sent to ElevenLabs",
+            "id=\"comicWriter\"",
+            "id=\"comicLines\"",
+            "No voice (captions and music)",
+            "/api/pipeline",
+        ]);
         assert!(
             !PAGE.contains("for comics"),
             "the voice is not only for comics"
         );
+    }
+
+    #[test]
+    fn the_pipeline_lists_nine_ways_and_a_voice_can_be_switched_off() {
+        let server = Server::new("pipeline");
+        let (status, shown) = server.call("GET", "/api/pipeline", "");
+        assert_eq!(status, 200, "{shown}");
+        let said = shown;
+        assert_eq!(said["combos"].as_array().map(Vec::len), Some(9));
+        let (status, _) = server.call("PUT", "/api/speech", r#"{"provider":"off"}"#);
+        assert_eq!(status, 200);
+        let (_, after) = server.call("GET", "/api/pipeline", "");
+        assert_eq!(after["voice"]["now"], "no voice");
+        assert_eq!(after["voice"]["ready"], true);
+    }
+
+    #[test]
+    fn a_comic_needs_a_topic_or_scenes_of_ones_own() {
+        let server = Server::new("ownscenes");
+        let (status, why) = server.call("POST", "/api/comics", "{}");
+        assert_eq!(status, 400, "{why}");
+        assert!(why.to_string().contains("scenes"), "{why}");
     }
 
     #[test]

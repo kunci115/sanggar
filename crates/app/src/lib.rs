@@ -11,6 +11,7 @@ pub mod export;
 pub mod layout;
 pub mod machine;
 pub mod paint;
+pub mod pipeline;
 pub mod publisher;
 pub mod recipes;
 pub mod reference;
