@@ -2,6 +2,8 @@
 //! the action in time order, and what stays still. The cloud service does this to every prompt
 //! and cannot be told not to; this is the same step, done by whichever agent the person chose.
 
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use crate::tools::Tools;
@@ -23,7 +25,8 @@ pub fn instructions() -> String {
      happens with its speed (slow, small, steady), then what stays perfectly still (the \
      background, the buildings, the furniture). Name the one or two things that move and make \
      their motion visible: steam rises and curls, leaves sway, hair moves in the breeze. Answer \
-     with JSON only."
+     with JSON only. The video models read only English: write the brief in English even when \
+     the idea is in another language such as Indonesian."
         .to_owned()
 }
 
@@ -66,6 +69,96 @@ pub fn brief(tools: &dyn Tools, picture: &str, idea: &str) -> Result<String, Str
     Ok(read_brief(&answer, idea))
 }
 
+/// How to write the per-second timeline when the agent can see the first picture.
+///
+/// # Complexity
+/// O(1).
+#[must_use]
+pub fn seeing_instructions(seconds: u32) -> String {
+    format!(
+        "You see the first picture of a video and are given the idea of its motion. Write what \
+         happens second by second for {seconds} seconds, as seconds 0 to {seconds}: one entry \
+         per second with 'second' and 'text'. Each text is one dense comma-separated visual \
+         description in English of what is really in the picture (shot type, light, the subject \
+         and the things around it as you see them, the camera, the action at that moment). Start \
+         from exactly what the picture shows and never add people, animals or things that are \
+         not in it. Say 'locked-off static camera, camera completely still' unless the idea asks \
+         for a camera move, name the one or two things that move and how, and say that everything \
+         else stays perfectly still. No commentary. The video models read only English: write every text in English even when \
+         the idea is in another language such as Indonesian. Answer with JSON only."
+    )
+}
+
+/// The shape of the answer: an entry for each second.
+///
+/// # Complexity
+/// O(1).
+#[must_use]
+pub fn seeing_schema() -> Value {
+    json!({
+        "type": "object", "required": ["moments"],
+        "properties": { "moments": { "type": "array", "minItems": 2, "maxItems": 9, "items": {
+            "type": "object", "required": ["second", "text"],
+            "properties": { "second": { "type": "integer", "minimum": 0, "maximum": 8 },
+                            "text": { "type": "string", "maxLength": 400 } } } } },
+    })
+}
+
+/// The timeline in `answer` as lines `(at N seconds: ...)`, in time order, or `idea` when the
+/// answer holds fewer than two usable moments.
+///
+/// # Complexity
+/// O(n log n) in the moments.
+#[must_use]
+pub fn read_timeline(answer: &str, idea: &str) -> String {
+    let mut moments: Vec<(u64, String)> = serde_json::from_str::<Value>(answer)
+        .ok()
+        .and_then(|v| v.get("moments").and_then(Value::as_array).cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let text = m.get("text")?.as_str()?;
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let second = m.get("second")?.as_u64()?;
+            (text.chars().count() >= 10).then_some((second, text))
+        })
+        .collect();
+    moments.sort_by_key(|(second, _)| *second);
+    moments.dedup_by_key(|(second, _)| *second);
+    if moments.len() < 2 {
+        return idea.to_owned();
+    }
+    moments
+        .iter()
+        .map(|(second, text)| format!("(at {second} seconds: {text})"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The brief for a clip of `seconds`: a per-second timeline written by an agent that looks at
+/// `picture` when it can (a cloud agent), else the text brief of an agent that only reads.
+///
+/// # Complexity
+/// O(n) in the sizes; the agent dominates.
+pub fn timeline(
+    tools: &dyn Tools,
+    picture: &Path,
+    described: &str,
+    idea: &str,
+    seconds: u32,
+) -> Result<String, String> {
+    let ask = format!("The idea of the motion: {idea}");
+    match tools.look(
+        &seeing_instructions(seconds),
+        &ask,
+        &[picture.to_path_buf()],
+        &seeing_schema(),
+    ) {
+        Ok(answer) => Ok(read_timeline(&answer, idea)),
+        Err(_) => brief(tools, described, idea),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +183,22 @@ mod tests {
         let text = instructions();
         assert!(text.contains("never describe or change"));
         assert!(text.contains("locked-off static camera"));
+    }
+
+    #[test]
+    fn a_seen_timeline_is_ordered_per_second_and_a_thin_answer_falls_back() {
+        let said = r#"{"moments":[{"second":2,"text":"same shot, steam drifts right, all else still"},
+            {"second":0,"text":"medium shot, locked-off camera, a red scooter by a cafe"},
+            {"second":0,"text":"a duplicate second that is dropped"},
+            {"second":1,"text":"x"}]}"#;
+        assert_eq!(
+            read_timeline(said, "idea"),
+            "(at 0 seconds: medium shot, locked-off camera, a red scooter by a cafe)\n(at 2 seconds: same shot, steam drifts right, all else still)"
+        );
+        assert_eq!(read_timeline(r#"{"moments":[]}"#, "idea"), "idea");
+        assert_eq!(read_timeline("nope", "idea"), "idea");
+        assert!(seeing_instructions(2).contains("seconds 0 to 2"));
+        assert!(seeing_instructions(2).contains("write every text in English"));
+        assert!(instructions().contains("in English even when"));
     }
 }
