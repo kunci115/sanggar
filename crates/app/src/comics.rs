@@ -125,6 +125,27 @@ impl Comics {
         known.or_else(|| self.video(id).map(|_| State::Done))
     }
 
+    /// What measuring the finished video of comic `id` found.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    pub fn check(&self, id: u32) -> Result<crate::review::Report, String> {
+        let video = self.video(id).ok_or("the comic is not made yet")?;
+        Ok(crate::review::read(&self.tools.inspect(&video)?))
+    }
+
+    /// A contact sheet of the finished video of comic `id`, kept beside it.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    pub fn sheet(&self, id: u32) -> Result<PathBuf, String> {
+        let video = self.video(id).ok_or("the comic is not made yet")?;
+        let out = self.folder(id).join("sheet.png");
+        let seconds = self.check(id).map_or(0.0, |r| r.seconds);
+        self.tools.sheet(&video, seconds, &out)?;
+        Ok(out)
+    }
+
     /// The finished video of comic `id`, if there is one.
     ///
     /// # Complexity

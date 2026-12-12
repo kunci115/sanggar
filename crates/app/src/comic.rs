@@ -16,6 +16,7 @@ use sanggar_core::comic::{
 use sanggar_core::story::caption_chunks;
 
 use crate::paint::pixels;
+use crate::review::TARGET_LUFS;
 use crate::speech::Speech;
 
 /// Frames a second.
@@ -437,7 +438,46 @@ pub fn render(
     mix(ffmpeg, folder, &silent, &voices, &lengths, out)
 }
 
-/// Lays the narration, each line padded to the length of its scene, under the silent video.
+/// The gain, in dB, that brings a mix measured at `measured` LUFS to `target`: none for
+/// silence, and never more than 30 dB down or 20 dB up.
+///
+/// # Complexity
+/// O(1).
+pub fn gain_for(measured: f64, target: f64) -> f64 {
+    if !measured.is_finite() || measured <= -70.0 {
+        return 0.0;
+    }
+    (target - measured).clamp(-30.0, 20.0)
+}
+
+/// The integrated loudness, in LUFS, in what `ffmpeg`'s `ebur128` filter printed: the number
+/// after the last `I:` of its summary.
+///
+/// # Complexity
+/// O(n) in the length of the text.
+pub fn integrated(printed: &str) -> Option<f64> {
+    printed.lines().rev().find_map(|line| {
+        let rest = line.trim().strip_prefix("I:")?;
+        rest.split_whitespace().next()?.parse().ok()
+    })
+}
+
+/// How loud the audio of `file` is, in LUFS.
+///
+/// # Complexity
+/// O(n) in the length of the audio.
+fn loudness(ffmpeg: &Path, file: &Path) -> Option<f64> {
+    let out = Command::new(ffmpeg)
+        .args(["-nostats", "-i"])
+        .arg(file)
+        .args(["-af", "ebur128", "-f", "null", "-"])
+        .output()
+        .ok()?;
+    integrated(&String::from_utf8_lossy(&out.stderr))
+}
+
+/// Lays the narration, each line padded to the length of its scene, under the silent video,
+/// at one measured level with a limiter, as speech for short videos is mixed.
 ///
 /// # Complexity
 /// O(s) for s scenes, plus the time `ffmpeg` takes.
@@ -450,7 +490,7 @@ fn mix(
     out: &Path,
 ) -> Result<(), String> {
     let mut command = Command::new(ffmpeg);
-    command.args(["-y", "-v", "error", "-i"]).arg(silent);
+    command.args(["-y", "-v", "error"]);
     let mut graph = String::new();
     for (n, (voice, seconds)) in voices.iter().zip(lengths).enumerate() {
         match voice {
@@ -469,17 +509,36 @@ fn mix(
             }
         }
         graph.push_str(&format!(
-            "[{}:a]aresample=22050,aformat=channel_layouts=mono,apad=whole_dur={seconds:.3},atrim=0:{seconds:.3}[a{n}];",
-            n + 1
+            "[{n}:a]aresample=22050,aformat=channel_layouts=mono,apad=whole_dur={seconds:.3},atrim=0:{seconds:.3}[a{n}];"
         ));
     }
     for n in 0..voices.len() {
         graph.push_str(&format!("[a{n}]"));
     }
     graph.push_str(&format!("concat=n={}:v=0:a=1[voice]", voices.len()));
-    let _ = folder;
+    let narration = folder.join("narration.wav");
     let done = command
-        .args(["-filter_complex", &graph, "-map", "0:v", "-map", "[voice]"])
+        .args(["-filter_complex", &graph, "-map", "[voice]"])
+        .arg(&narration)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !done.success() {
+        return Err("ffmpeg could not join the narration".to_owned());
+    }
+    let gain = loudness(ffmpeg, &narration).map_or(0.0, |m| gain_for(m, TARGET_LUFS));
+    let done = Command::new(ffmpeg)
+        .args(["-y", "-v", "error", "-i"])
+        .arg(silent)
+        .arg("-i")
+        .arg(&narration)
+        .args([
+            "-af",
+            &format!("volume={gain:.2}dB,alimiter=limit=0.79:level=0"),
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+        ])
         .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest"])
         .arg(out)
         .status()
@@ -522,6 +581,23 @@ mod tests {
         );
         assert!(read_draft("not json").is_err());
         assert!(read_draft(r#"{"scenes":[]}"#).is_err());
+    }
+
+    #[test]
+    fn the_gain_aims_at_the_target_and_leaves_silence_alone() {
+        assert!((gain_for(-24.0, -16.0) - 8.0).abs() < 1e-9);
+        assert!((gain_for(-10.0, -16.0) + 6.0).abs() < 1e-9);
+        assert!((gain_for(-60.0, -16.0) - 20.0).abs() < 1e-9);
+        assert_eq!(gain_for(-90.0, -16.0), 0.0);
+        assert_eq!(gain_for(f64::NAN, -16.0), 0.0);
+    }
+
+    #[test]
+    fn the_loudness_is_read_from_the_end_of_the_summary() {
+        let printed = "[Parsed_ebur128_0] t: 1.0 M: -20 S: -21 I: -30.0 LUFS\n\
+                       Summary:\n\n  Integrated loudness:\n    I:         -22.4 LUFS\n    Threshold: -32.4 LUFS\n";
+        assert_eq!(integrated(printed), Some(-22.4));
+        assert_eq!(integrated("nothing here"), None);
     }
 
     #[test]

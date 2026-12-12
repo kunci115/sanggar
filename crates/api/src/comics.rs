@@ -37,6 +37,16 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], body: &[u8]) -> Outgo
             Some(path) => sent("video/mp4", path),
             None => refusal(404, "no video yet"),
         },
+        ("GET", [id, "check"]) => match id.parse().map(|id| comics.check(id)) {
+            Ok(Ok(report)) => reply(200, &json!(report)),
+            Ok(Err(why)) => refusal(409, &why),
+            Err(_) => refusal(404, "no such comic"),
+        },
+        ("GET", [id, "sheet"]) => match id.parse().map(|id| comics.sheet(id)) {
+            Ok(Ok(path)) => sent("image/png", path),
+            Ok(Err(why)) => refusal(409, &why),
+            Err(_) => refusal(404, "no such comic"),
+        },
         _ => refusal(404, "no such route"),
     }
 }
