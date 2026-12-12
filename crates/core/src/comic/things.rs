@@ -132,3 +132,68 @@ pub fn keep(line: &str) -> Vec<&'static Thing> {
     found.truncate(2);
     found
 }
+
+/// A thing the story writer drew itself, for what the built-in list does not have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drawn {
+    /// The name, for notes.
+    pub name: String,
+    /// Where it belongs.
+    pub place: Place,
+    /// Whether it may lie on bare land when nobody holds it.
+    pub on_land: bool,
+    /// The words that name it in the language of the story, lower case.
+    pub words: Vec<String>,
+    /// Its drawing in a box of 100 by 100, already made safe by `sanitize`.
+    pub art: String,
+}
+
+/// A thing to draw, built in or drawn by the writer.
+#[derive(Clone, Copy, Debug)]
+pub struct Kept<'a> {
+    /// Where it belongs.
+    pub place: Place,
+    /// Whether it may lie on bare land when nobody holds it.
+    pub on_land: bool,
+    /// Its drawing.
+    pub art: &'a str,
+}
+
+/// The things `line` names, at most two: the writer's own drawings first, since they were made
+/// for this story, then the built-in ones.
+///
+/// # Complexity
+/// O(w (k + d)) for w words, k built-in words and d drawn objects.
+#[must_use]
+pub fn kept<'a>(line: &str, drawn: &'a [Drawn]) -> Vec<Kept<'a>> {
+    let lowered = line.to_lowercase();
+    let mut found: Vec<Kept<'a>> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for word in lowered.split(|c: char| !c.is_alphabetic()) {
+        if let Some(own) = drawn.iter().find(|d| d.words.iter().any(|w| w == word))
+            && !seen.contains(&own.name.as_str())
+        {
+            seen.push(&own.name);
+            found.push(Kept {
+                place: own.place,
+                on_land: own.on_land,
+                art: &own.art,
+            });
+        }
+    }
+    for thing in keep(line) {
+        if found.len() >= 2 {
+            break;
+        }
+        if !seen.contains(&thing.name) {
+            seen.push(thing.name);
+            found.push(Kept {
+                place: thing.place,
+                on_land: thing.on_land,
+                art: thing.art,
+            });
+        }
+    }
+    found.truncate(2);
+    found
+}

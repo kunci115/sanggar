@@ -9,9 +9,11 @@
 use std::fmt::Write as _;
 
 mod art;
+mod drawing;
 mod things;
 
-pub use things::{Place, THINGS, Thing, keep as things_in};
+pub use drawing::sanitize as safe_drawing;
+pub use things::{Drawn, Kept, Place, THINGS, Thing, keep as things_in, kept as things_with};
 
 /// Width of every picture, in drawing units. The renderer scales to any size of this shape.
 pub const WIDTH: f64 = 720.0;
@@ -217,7 +219,15 @@ pub struct Scene {
 /// # Complexity
 /// O(p) in the number of people drawn, which is at most a few hundred.
 pub fn scene_svg(scene: &Scene, cast: &[Character], index: usize) -> String {
-    art::picture(scene, cast, index)
+    art::picture(scene, cast, &[], index)
+}
+
+/// `scene_svg`, with the things the story writer drew itself available to the object keeper.
+///
+/// # Complexity
+/// O(p) in the number of people drawn, which is at most a few hundred.
+pub fn scene_svg_with(scene: &Scene, cast: &[Character], drawn: &[Drawn], index: usize) -> String {
+    art::picture(scene, cast, drawn, index)
 }
 
 /// How the camera moves over a picture.

@@ -10,8 +10,9 @@ use std::process::{Command, Stdio};
 use sanggar_ad::raster::Picture;
 use sanggar_ad::storyboard::Area;
 use sanggar_core::comic::{
-    Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH, beats, caption_svg,
-    clean_line, cut_points, end_svg, movement, place_svg, reframe, scene_svg, view, word_times,
+    Character, Drawn, Face, HEIGHT, Hair, Mood, Place, Prop, Scene, Setting, Shot, WIDTH, beats,
+    caption_svg, clean_line, cut_points, end_svg, movement, place_svg, reframe, safe_drawing,
+    scene_svg_with, view, word_times,
 };
 use sanggar_core::story::caption_chunks;
 
@@ -51,6 +52,8 @@ pub struct Comic {
     pub scenes: Vec<Scene>,
     /// Who and what the story is made of and how they relate, written before the scenes.
     pub world: World,
+    /// Things the writer drew itself, for what the built-in list lacks.
+    pub objects: Vec<Drawn>,
 }
 
 /// The world model of a story: the entities in it and the relations between them. The agent
@@ -98,7 +101,15 @@ const MOST_CAST: usize = 4;
 /// O(1).
 pub fn instructions() -> String {
     "You write a short vertical motion comic: a serial episode told in flat vector pictures \
-     that a narrator reads, one short line per picture. Answer with JSON only. First build the \
+     that a narrator reads, one short line per picture. Answer with JSON only. For a thing the story needs that is not \
+     among fish, net, basket, bird, chest, lantern, umbrella, coin, book, scarecrow and cigarette \
+     (a buffalo, a hoe, a hut), draw it yourself in 'objects' (at most 4): 'words' are the \
+     words that name it in the narration, lower case, with their forms; 'place' is held (in \
+     the hero's hand), ground or air; 'on_land' false if it must be in water. 'svg' is flat \
+     shapes in a box of 100 by 100 using only rect, circle, ellipse, line, polygon, polyline, \
+     path and g, with numbers, 'd' and 'points' made of digits and path letters, and hex colours \
+     for fill and stroke; no text, no style, no transform, at most 16 shapes, big simple \
+     silhouettes, and the dark outline is added for you. First build the \
      'world': 'entities' lists every person, animal, thing, place and time of day the idea \
      contains (a farmer, a rice field, the midday sun, a bird, a scarecrow, a cigarette), each \
      as one or two words in the language of the request, and 'relations' says what one does to \
@@ -157,6 +168,19 @@ pub fn schema() -> serde_json::Value {
                             "type": "object", "required": ["from", "verb", "to"],
                             "properties": { "from": text(30), "verb": text(20), "to": text(30) }
                         }
+                    }
+                }
+            },
+            "objects": {
+                "type": "array", "maxItems": MOST_OBJECTS,
+                "items": {
+                    "type": "object", "required": ["name", "words", "place", "on_land", "svg"],
+                    "properties": {
+                        "name": text(30),
+                        "words": { "type": "array", "minItems": 1, "maxItems": 8, "items": text(24) },
+                        "place": { "enum": ["held", "ground", "air"] },
+                        "on_land": { "type": "boolean" },
+                        "svg": text(1400)
                     }
                 }
             },
@@ -326,6 +350,7 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
         cast,
         scenes,
         world,
+        objects: read_objects(found.get("objects"), &tidy),
     })
 }
 
@@ -361,6 +386,54 @@ fn read_world(
             .filter(|(a, v, b)| !a.is_empty() && !v.is_empty() && !b.is_empty())
             .collect(),
     }
+}
+
+/// The most things the writer may draw itself.
+const MOST_OBJECTS: usize = 4;
+
+/// The things the writer drew: each needs a name, some words and a drawing that `safe_drawing`
+/// accepts; the rest are dropped.
+///
+/// # Complexity
+/// O(n) in the length of the answer.
+fn read_objects(
+    objects: Option<&serde_json::Value>,
+    tidy: &dyn Fn(Option<&serde_json::Value>, usize) -> String,
+) -> Vec<Drawn> {
+    objects
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|one| {
+            let art = safe_drawing(one.get("svg")?.as_str()?)?;
+            let words: Vec<String> = one
+                .get("words")?
+                .as_array()?
+                .iter()
+                .take(8)
+                .map(|w| tidy(Some(w), 24).to_lowercase())
+                .filter(|w| !w.is_empty() && w.chars().all(char::is_alphabetic))
+                .collect();
+            let name = tidy(one.get("name"), 30);
+            if words.is_empty() || name.is_empty() {
+                return None;
+            }
+            let place = match one.get("place").and_then(serde_json::Value::as_str) {
+                Some("held") => Place::Held,
+                Some("air") => Place::Air,
+                _ => Place::Ground,
+            };
+            let on_land = one.get("on_land").and_then(serde_json::Value::as_bool) != Some(false);
+            Some(Drawn {
+                name,
+                place,
+                on_land,
+                words,
+                art,
+            })
+        })
+        .take(MOST_OBJECTS)
+        .collect()
 }
 
 /// How long a scene stays: the narration and a breath, but never under `LEAST`.
@@ -502,6 +575,7 @@ pub fn from_lines(title: &str, lines: &[String]) -> Result<Comic, String> {
         ],
         scenes,
         world: World::default(),
+        objects: Vec::new(),
     };
     sanggar_core::comic::vary(&mut comic.scenes);
     Ok(comic)
@@ -609,7 +683,7 @@ pub fn render(
         );
         let seconds = scene_seconds(spoken);
         let cuts = beats(seconds);
-        let master = painted(&scene_svg(scene, &comic.cast, n))?;
+        let master = painted(&scene_svg_with(scene, &comic.cast, &comic.objects, n))?;
         let times = heard
             .as_ref()
             .and_then(|(_, _, words)| words.clone())
@@ -803,6 +877,41 @@ mod tests {
         assert!(text.contains("First build the 'world'"));
         assert!(text.contains("keep every scene's 'mood' and 'setting' there"));
         assert!(text.contains("paddy") && text.contains("noon"));
+    }
+
+    #[test]
+    fn a_thing_the_writer_draws_is_cleaned_and_shown_where_the_line_names_it() {
+        let answer = r##"{"world":{"entities":["kerbau"],"relations":[]},
+            "objects":[
+              {"name":"buffalo","words":["Kerbau","kerbaunya"],"place":"ground","on_land":true,
+               "svg":"<ellipse cx=\"50\" cy=\"60\" rx=\"38\" ry=\"22\" fill=\"#4a4a52\"/><circle cx=\"20\" cy=\"48\" r=\"12\" fill=\"#4a4a52\"/>"},
+              {"name":"trick","words":["tipu"],"place":"held","on_land":true,
+               "svg":"<script>alert(1)</script>"},
+              {"name":"nowords","words":[],"place":"held","on_land":true,
+               "svg":"<circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"#fff\"/>"}],
+            "place":"Sawah","episode":"Ep","question":"?","next":"n",
+            "cast":[{"name":"Andi","skin":2,"hair":"short","shirt":1}],
+            "scenes":[{"line":"Kerbau membajak sawah","shot":"empty","mood":"noon","setting":"paddy"},
+                      {"line":"Andi melihat","shot":"lone","mood":"noon","setting":"paddy"},
+                      {"line":"Hening","shot":"close","mood":"noon","setting":"paddy"}]}"##;
+        let comic = read_draft(answer).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            comic.objects.len(),
+            1,
+            "the script and the nameless one are dropped"
+        );
+        assert_eq!(
+            comic.objects.first().map(|o| o.words.clone()),
+            Some(vec!["kerbau".to_owned(), "kerbaunya".to_owned()])
+        );
+        let named = scene_svg_with(&comic.scenes[0], &comic.cast, &comic.objects, 0);
+        let other = scene_svg_with(&comic.scenes[1], &comic.cast, &comic.objects, 0);
+        assert!(
+            named.contains("#4a4a52"),
+            "the buffalo is drawn where the line names it"
+        );
+        assert!(!other.contains("#4a4a52"));
+        assert!(!named.contains("script"));
     }
 
     #[test]

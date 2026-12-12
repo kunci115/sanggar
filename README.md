@@ -96,9 +96,17 @@ the hand), and a story planned in one place and time stays there.
 
 ![Andi the farmer: scenes drawn from the world the writer listed](docs/media/story-world-model.jpg)
 
-Honest limits: the things the engine can draw are still a fixed list of 11 plus 7 places, so a thing outside
-it (a buffalo, a hoe) is named in the narration but not drawn; the agent also added a locust plague nobody
-asked for, and the bird sits at the top of the picture, small. The next step is objects drawn by the agent.
+Honest limits: the engine ships 11 things and 7 places; the agent also added a locust plague nobody asked
+for, and the bird sits at the top of the picture, small.
+
+For a thing outside the built-in list the writer **draws it itself** as SVG (`objects`). Its drawing is never
+trusted: `crates/core/src/comic/drawing.rs` reads it shape by shape, keeps only a short list of shapes and
+attributes (no text, script, link, style or transform), and rejects the whole drawing on anything else.
+
+![Pak Darto: the buffalo, the hoe and the hut were drawn by the writer](docs/media/story-drawn-objects.jpg)
+
+The drawings are crude flat silhouettes, small, and a thing is only shown where the line names it, on shots
+that have room for it (not on close-ups of a face).
 
 ## Choose how it is made
 

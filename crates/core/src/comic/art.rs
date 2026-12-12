@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::things::{Place, Thing, keep};
+use super::things::{Drawn, Kept, Place, kept};
 use super::{Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH};
 
 /// Where the ground meets the sky.
@@ -85,7 +85,7 @@ impl Mood {
 ///
 /// # Complexity
 /// O(p) in the number of people drawn, at most a few hundred.
-pub(super) fn picture(scene: &Scene, cast: &[Character], index: usize) -> String {
+pub(super) fn picture(scene: &Scene, cast: &[Character], drawn: &[Drawn], index: usize) -> String {
     let seed = (index as u64).wrapping_mul(7919).wrapping_add(13);
     let mut svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">"#
@@ -100,7 +100,7 @@ pub(super) fn picture(scene: &Scene, cast: &[Character], index: usize) -> String
     // Things only exist where they belong: no boat in the desert, no house on the sea.
     let thing = scene.prop.on(scene.setting);
     let mut held = false;
-    let named = keep(&scene.line);
+    let named = kept(&scene.line, drawn);
     let mut anchor = None;
     match scene.shot {
         Shot::Crowd { rows } => crowd(&mut svg, rows, scene.face, seed),
@@ -912,7 +912,7 @@ fn lone(svg: &mut String, who: &Character, look: Look, seed: u64) -> (f64, f64, 
 /// O(t) for t things, at most two.
 fn keep_things(
     svg: &mut String,
-    things: &[&Thing],
+    things: &[Kept<'_>],
     (shot, setting): (Shot, Setting),
     anchor: Option<(f64, f64, f64, bool)>,
     seed: u64,
