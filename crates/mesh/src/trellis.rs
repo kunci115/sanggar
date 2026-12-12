@@ -8,6 +8,24 @@ use crate::refine::{Light, save};
 use crate::voxel::{Voxels, dual_grid_mesh, read_npz};
 use crate::{bake_core, drop_floor_slab, drop_small_islands, remesh_shell, simplify, smart_unwrap};
 
+/// The offsets, in voxels, over which metal and roughness are averaged: the point and its six
+/// neighbours two voxels away.
+const SMOOTH_STEPS: [[f32; 3]; 7] = [
+    [0.0, 0.0, 0.0],
+    [2.0, 0.0, 0.0],
+    [-2.0, 0.0, 0.0],
+    [0.0, 2.0, 0.0],
+    [0.0, -2.0, 0.0],
+    [0.0, 0.0, 2.0],
+    [0.0, 0.0, -2.0],
+];
+
+/// How much of the network's metal is kept.
+const METAL_SHARE: f32 = 0.6;
+
+/// The smoothest a baked surface may be.
+const MIN_ROUGHNESS: f32 = 0.35;
+
 /// Voxels along the longest side of the grid the closed shell is made on.
 const SHELL_GRID: usize = 384;
 
@@ -52,8 +70,28 @@ pub fn export_decoded(dir: &Path, out: &Path, faces: usize, size: u32) -> Result
             .sample(&attrs.data, width, back)
             .or_else(|| voxels.sample(&attrs.data, width, spot.point))?;
         let colour = [v[0], v[1], v[2]].map(|c| c * 255.0);
-        let metal = v.get(3).copied().unwrap_or(0.0);
-        let rough = v.get(4).copied().unwrap_or(0.6);
+        // The network's metal and roughness flicker from voxel to voxel; a bike's tank is not a
+        // camouflage pattern. Their mean over the point and its six neighbours is the material.
+        let (mut metal, mut rough, mut n) = (0.0, 0.0, 0.0);
+        for step in SMOOTH_STEPS {
+            let at = std::array::from_fn(|a| back[a] + step[a]);
+            if let Some(w) = voxels.sample(&attrs.data, width, at) {
+                metal += w.get(3).copied().unwrap_or(0.0);
+                rough += w.get(4).copied().unwrap_or(0.6);
+                n += 1.0;
+            }
+        }
+        let (metal, rough) = if n > 0.0 {
+            (metal / n, rough / n)
+        } else {
+            (
+                v.get(3).copied().unwrap_or(0.0),
+                v.get(4).copied().unwrap_or(0.6),
+            )
+        };
+        // A photograph cannot tell a mirror from a dark gloss: keep the metal partial and the
+        // surface never sharper than a lacquer, so the sky does not print itself on the tank.
+        let (metal, rough) = (metal * METAL_SHARE, rough.max(MIN_ROUGHNESS));
         Some((colour, [0.0, rough * 255.0, metal * 255.0]))
     };
     let baked = bake_core(&mesh, &shell, size, true, &shade);

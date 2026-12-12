@@ -517,9 +517,9 @@ impl SystemTools {
         let glb = work.join("outputs/model/model.glb");
         let made = if ready("shape_decoder_fields.npz") > 0 && ready("texture_decoder_pbr.npz") > 0
         {
-            sanggar_mesh::export_decoded(&decoded, out, 40_000, 2048)
+            sanggar_mesh::export_decoded(&decoded, out, 150_000, 4096)
         } else if glb.is_file() {
-            sanggar_mesh::refine_glb(&glb, out, 40_000, 2048)
+            sanggar_mesh::refine_glb(&glb, out, 150_000, 4096)
         } else {
             Err("the model made no shape from the picture".to_owned())
         };
