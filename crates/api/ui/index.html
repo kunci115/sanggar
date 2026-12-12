@@ -687,7 +687,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <p class="meta" id="comicVoiceNote" role="status"></p>
   </div>
   <p><button type="button" class="btn primary" id="comicGo" disabled>Write a topic first</button> <span class="meta" id="comicSay" role="status"></span></p>
-  <div class="phone"><video id="comicFilm" controls playsinline hidden></video></div>
+  <div class="phone" id="comicPhone" hidden><video id="comicFilm" controls playsinline></video></div>
   <p><a class="btn" id="comicDownload" download="comic.mp4" hidden>Download MP4</a></p>
 </section>
 
@@ -1399,7 +1399,7 @@ const comicer = (() => {
       return;
     }
     $("comicGo").disabled = true;
-    $("comicFilm").hidden = $("comicDownload").hidden = true;
+    $("comicPhone").hidden = $("comicDownload").hidden = true;
     try {
       let reference;
       const file = $("comicRef").files[0];
@@ -1415,13 +1415,13 @@ const comicer = (() => {
         const now = await api("GET", "/api/comics/" + made.id);
         if (now.state === "failed") throw new Error(now.error);
         if (now.state === "done") break;
-        $("comicSay").textContent = now.state === "writing" ? "Writing the scenes." : "Drawing and recording the voice.";
+        $("comicSay").textContent = now.state === "writing" ? "Writing the scenes." : now.scene ? `Drawing and recording scene ${now.scene} of ${now.of}.` : "Getting the pictures ready.";
         await new Promise((resolve) => setTimeout(resolve, 3000));
       }
       const video = await fetch(`/api/comics/${made.id}/video`, { headers: { Authorization: "Bearer " + token } });
       const url = URL.createObjectURL(await video.blob());
       $("comicFilm").src = $("comicDownload").href = url;
-      $("comicFilm").hidden = $("comicDownload").hidden = false;
+      $("comicPhone").hidden = $("comicDownload").hidden = false;
       $("comicSay").textContent = "Done.";
     } catch (error) {
       $("comicSay").textContent = "";
@@ -1472,7 +1472,7 @@ function footer() {
     next.disabled = !!why;
     say(why || "");
   };
-  bar.hidden = ["home", "setup", "publish", "studio", "scan", "ad4", "anime1", "anime3", "story4", "explain2"].includes(screen);
+  bar.hidden = ["home", "setup", "publish", "studio", "scan", "ad4", "anime1", "anime3", "story4", "explain2", "video"].includes(screen);
   if (bar.hidden) return;
   $("back").onclick = () => go(stepOf(screen) > 1 ? flowOf(screen) + (stepOf(screen) - 1) : "home");
   if (screen === "ad1") {

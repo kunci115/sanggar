@@ -49,7 +49,10 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], body: &[u8]) -> Outgo
         }
         ("GET", [id]) => match id.parse().ok().and_then(|id| comics.state(id)) {
             Some(State::Writing) => reply(200, &json!({ "state": "writing" })),
-            Some(State::Drawing) => reply(200, &json!({ "state": "drawing" })),
+            Some(State::Drawing { scene, of }) => reply(
+                200,
+                &json!({ "state": "drawing", "scene": scene, "of": of }),
+            ),
             Some(State::Done) => reply(200, &json!({ "state": "done" })),
             Some(State::Failed(why)) => reply(200, &json!({ "state": "failed", "error": why })),
             None => refusal(404, "no such comic"),

@@ -472,6 +472,7 @@ pub fn render(
     ffmpeg: &Path,
     folder: &Path,
     out: &Path,
+    progress: &mut dyn FnMut(usize),
 ) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let silent = folder.join("silent.mp4");
@@ -490,6 +491,7 @@ pub fn render(
     let mut voices = Vec::new();
     let mut elapsed = 0.0;
     for (n, scene) in comic.scenes.iter().enumerate() {
+        progress(n + 1);
         let heard = narrate(speech, ffmpeg, folder, n, scene)?;
         let spoken = heard.as_ref().map_or_else(
             || 0.4 * scene.line.split_whitespace().count() as f64,
@@ -713,6 +715,31 @@ mod tests {
                        Summary:\n\n  Integrated loudness:\n    I:         -22.4 LUFS\n    Threshold: -32.4 LUFS\n";
         assert_eq!(integrated(printed), Some(-22.4));
         assert_eq!(integrated("nothing here"), None);
+    }
+
+    #[test]
+    fn rendering_tells_which_scene_it_has_reached() {
+        let Some(ffmpeg) = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
+            .iter()
+            .map(Path::new)
+            .find(|p| p.is_file())
+        else {
+            return; // without ffmpeg there is nothing to render with
+        };
+        let lines = vec!["Satu.".to_owned(), "Dua.".to_owned()];
+        let comic = from_lines("Uji", &lines).unwrap();
+        let folder = std::env::temp_dir().join(format!("sanggar-progress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let off = Speech {
+            provider: "off".into(),
+            ..Speech::default()
+        };
+        let mut seen = Vec::new();
+        let out = folder.join("out.mp4");
+        render(&comic, &off, ffmpeg, &folder, &out, &mut |n| seen.push(n)).unwrap();
+        assert_eq!(seen, vec![1, 2]);
+        assert!(out.is_file());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

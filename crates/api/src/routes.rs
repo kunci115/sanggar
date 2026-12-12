@@ -893,6 +893,7 @@ mod tests {
     #[test]
     fn the_narrator_panel_serves_every_style_and_says_the_words_go_to_the_cloud() {
         has(&[
+            "Drawing and recording scene",
             "for every video you make",
             "are sent to ElevenLabs",
             "id=\"comicWriter\"",
@@ -926,6 +927,14 @@ mod tests {
         let (status, why) = server.call("POST", "/api/comics", "{}");
         assert_eq!(status, 400, "{why}");
         assert!(why.to_string().contains("scenes"), "{why}");
+    }
+
+    #[test]
+    fn the_video_screen_shows_no_empty_player_and_no_next_bar() {
+        has(&[
+            "id=\"comicPhone\" hidden",
+            "\"explain2\", \"video\"].includes(screen)",
+        ]);
     }
 
     #[test]

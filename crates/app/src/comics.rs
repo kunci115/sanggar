@@ -14,8 +14,13 @@ use crate::tools::Tools;
 pub enum State {
     /// The agent is writing the scenes.
     Writing,
-    /// The pictures are being drawn and joined.
-    Drawing,
+    /// The pictures are being drawn and joined: the scene at hand, of how many.
+    Drawing {
+        /// The scene being drawn, counted from 1; 0 before the first.
+        scene: usize,
+        /// How many scenes there are.
+        of: usize,
+    },
     /// The video is ready.
     Done,
     /// It stopped, and why.
@@ -104,7 +109,7 @@ impl Comics {
             let mut board = lock(&self.board);
             if board
                 .values()
-                .any(|s| matches!(s, State::Writing | State::Drawing))
+                .any(|s| matches!(s, State::Writing | State::Drawing { .. }))
             {
                 return Err("another comic is being made".to_owned());
             }
@@ -221,8 +226,19 @@ fn make(
         std::fs::write(folder.join("script.json"), &answer).map_err(|e| e.to_string())?;
         read_draft(&answer)?
     };
-    lock(board).insert(id, State::Drawing);
-    render(&comic, speech, ffmpeg, folder, &folder.join("comic.mp4"))
+    let of = comic.scenes.len();
+    lock(board).insert(id, State::Drawing { scene: 0, of });
+    let mut progress = |scene: usize| {
+        lock(board).insert(id, State::Drawing { scene, of });
+    };
+    render(
+        &comic,
+        speech,
+        ffmpeg,
+        folder,
+        &folder.join("comic.mp4"),
+        &mut progress,
+    )
 }
 
 #[cfg(test)]

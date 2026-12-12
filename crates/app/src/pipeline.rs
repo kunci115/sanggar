@@ -9,6 +9,18 @@ use crate::speech::Speech;
 const WRITERS: [&str; 3] = ["agent on the internet", "agent on this Mac", "you"];
 const VOICES: [&str; 3] = ["ElevenLabs", "this Mac", "no voice"];
 
+/// The name of an agent's provider as a person writes it.
+///
+/// # Complexity
+/// O(1).
+fn provider_name(provider: &str) -> &str {
+    match provider {
+        "anthropic" => "Anthropic",
+        "openai" => "OpenAI",
+        other => other,
+    }
+}
+
 /// What is ready, what each choice sends away, and whether each of the nine ways to combine
 /// a writer with a voice can be made now.
 ///
@@ -41,7 +53,10 @@ pub fn summary(agent: &Agent, speech: &Speech) -> Value {
     }
     let mut leaves = Vec::new();
     if agent.is_cloud() {
-        leaves.push(format!("the topic goes to {}", agent.provider));
+        leaves.push(format!(
+            "the topic goes to {}",
+            provider_name(&agent.provider)
+        ));
     }
     if speech.is_cloud() {
         leaves.push("the words of the video go to ElevenLabs".to_owned());

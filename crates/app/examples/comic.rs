@@ -23,5 +23,12 @@ fn main() -> Result<(), String> {
         .ok_or("ffmpeg is not installed")?;
     let comic = read_draft(&std::fs::read_to_string(script).map_err(|e| e.to_string())?)?;
     let folder: PathBuf = std::env::temp_dir().join("sanggar-comic");
-    render(&comic, &Speech::default(), ffmpeg, &folder, Path::new(&out))
+    render(
+        &comic,
+        &Speech::default(),
+        ffmpeg,
+        &folder,
+        Path::new(&out),
+        &mut |_| {},
+    )
 }
