@@ -9,6 +9,9 @@
 use std::fmt::Write as _;
 
 mod art;
+mod things;
+
+pub use things::{Place, THINGS, Thing, keep as things_in};
 
 /// Width of every picture, in drawing units. The renderer scales to any size of this shape.
 pub const WIDTH: f64 = 720.0;
@@ -959,5 +962,55 @@ mod tests {
         let plain = [said("satu", 0.0, 0.5), said("dua", 0.6, 1.0)];
         assert_eq!(cut_points(&plain, 3.0, 2), vec![1.5]);
         assert!(cut_points(&plain, 3.0, 1).is_empty());
+    }
+
+    fn saying(shot: Shot, setting: Setting, line: &str) -> String {
+        let scene = Scene {
+            mood: Mood::Dusk,
+            setting,
+            shot,
+            face: Face::Calm,
+            who: 0,
+            prop: Prop::None,
+            line: line.to_owned(),
+        };
+        scene_svg(&scene, &[Character::default()], 0)
+    }
+
+    #[test]
+    fn the_keeper_finds_the_things_a_line_names() {
+        let names =
+            |line: &str| -> Vec<&'static str> { things_in(line).iter().map(|t| t.name).collect() };
+        assert_eq!(names("Kailnya bergetar! Ikan besar menarik."), ["fish"]);
+        assert_eq!(names("Ia membawa jaring dan keranjang."), ["net", "basket"]);
+        assert_eq!(names("The internet and a planet"), Vec::<&str>::new());
+        assert_eq!(names("ikan ikan ikan, burung, peti").len(), 2);
+    }
+
+    #[test]
+    fn a_line_about_a_fish_shows_a_fish_held_up_and_the_arm_goes_up() {
+        let lone = Shot::Lone { melting: false };
+        let fish = "#e07a3f";
+        let with = saying(lone, Setting::Sea, "Ia mengangkat ikan besar.");
+        assert!(with.contains(fish), "the fish is drawn");
+        assert!(!saying(lone, Setting::Sea, "Ia mengangkat tangan.").contains(fish));
+        assert_ne!(
+            with,
+            saying(lone, Setting::Sea, "Ia mengangkat hewan besar."),
+            "the arm is raised"
+        );
+    }
+
+    #[test]
+    fn a_thing_is_left_out_where_it_cannot_be() {
+        let fish = "#e07a3f";
+        // Nobody holds it and the land is dry: a fish would lie on sand.
+        assert!(!saying(Shot::Empty, Setting::Desert, "Seekor ikan.").contains(fish));
+        assert!(saying(Shot::Empty, Setting::Sea, "Seekor ikan.").contains(fish));
+        // A chest does not lie on the open sea, but a bird flies over it.
+        assert!(!saying(Shot::Empty, Setting::Sea, "Sebuah peti.").contains("#a46d3e"));
+        assert!(saying(Shot::Empty, Setting::Sea, "Seekor burung.").contains("stroke-width=\"6\""));
+        // A crowd draws no thing.
+        assert!(!saying(Shot::Crowd { rows: 4 }, Setting::Sea, "ikan").contains(fish));
     }
 }

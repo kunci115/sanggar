@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use super::things::{Place, Thing, keep};
 use super::{Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH};
 
 /// Where the ground meets the sky.
@@ -97,6 +98,8 @@ pub(super) fn picture(scene: &Scene, cast: &[Character], index: usize) -> String
     // Things only exist where they belong: no boat in the desert, no house on the sea.
     let thing = scene.prop.on(scene.setting);
     let mut held = false;
+    let named = keep(&scene.line);
+    let mut anchor = None;
     match scene.shot {
         Shot::Crowd { rows } => crowd(&mut svg, rows, scene.face, seed),
         Shot::Close => close(&mut svg, &who, scene.face, seed),
@@ -105,8 +108,12 @@ pub(super) fn picture(scene: &Scene, cast: &[Character], index: usize) -> String
                 face: scene.face,
                 melting,
                 setting: scene.setting,
+                lift: !melting
+                    && thing != Prop::Rod
+                    && named.iter().any(|t| t.place == Place::Held),
             };
             let (x, base, height) = lone(&mut svg, &who, look, seed);
+            anchor = Some((x, base, height, look.lift));
             // A fishing rod belongs in someone's hand, not floating beside them.
             if thing == Prop::Rod && !melting {
                 rod_in_hand(&mut svg, x, base, height);
@@ -123,6 +130,9 @@ pub(super) fn picture(scene: &Scene, cast: &[Character], index: usize) -> String
             thing
         };
         prop(&mut svg, alone, scene.mood.light(), seed);
+    }
+    if !matches!(scene.shot, Shot::Crowd { .. }) {
+        keep_things(&mut svg, &named, (scene.shot, scene.setting), anchor, seed);
     }
     if scene.mood == Mood::Storm {
         rain(&mut svg, seed);
@@ -481,15 +491,27 @@ fn prop(svg: &mut String, prop: Prop, light: f64, seed: u64) {
 ///
 /// # Complexity
 /// O(1).
-fn hand(x: f64, base: f64, height: f64, side: f64) -> (f64, f64) {
-    (x + side * height * 0.25, base - height * 0.38)
+fn hand(x: f64, base: f64, height: f64, side: f64, lift: bool) -> (f64, f64) {
+    if lift && side > 0.0 {
+        // Raised, holding something up.
+        (x + height * 0.3, base - height * 0.66)
+    } else {
+        (x + side * height * 0.25, base - height * 0.38)
+    }
 }
 
 /// The legs with their shoes and the arms with their hands, so every figure has two of each.
 ///
 /// # Complexity
 /// O(1).
-fn limbs(svg: &mut String, x: f64, base: f64, height: f64, shirt: &str, skin: &str) {
+fn limbs(
+    svg: &mut String,
+    x: f64,
+    base: f64,
+    height: f64,
+    (shirt, skin): (&str, &str),
+    lift: bool,
+) {
     let (leg_w, gap) = (height * 0.1, height * 0.03);
     for side in [-1.0, 1.0] {
         let lx = x + side * (gap / 2.0 + leg_w / 2.0);
@@ -505,7 +527,7 @@ fn limbs(svg: &mut String, x: f64, base: f64, height: f64, shirt: &str, skin: &s
             leg_w * 0.75,
             height * 0.025,
         );
-        let (hx, hy) = hand(x, base, height, side);
+        let (hx, hy) = hand(x, base, height, side, lift);
         let _ = write!(
             svg,
             r#"<line x1="{:.1}" y1="{:.1}" x2="{hx:.1}" y2="{:.1}" stroke-width="{:.1}" stroke="{INK}"/><line x1="{:.1}" y1="{:.1}" x2="{hx:.1}" y2="{:.1}" stroke-width="{:.1}" stroke="{shirt}"/><circle cx="{hx:.1}" cy="{hy:.1}" r="{:.1}" fill="{skin}"/>"#,
@@ -526,7 +548,8 @@ fn limbs(svg: &mut String, x: f64, base: f64, height: f64, shirt: &str, skin: &s
 ///
 /// # Complexity
 /// O(1).
-fn person(svg: &mut String, x: f64, base: f64, height: f64, who: &Character, face: Face) {
+fn person(svg: &mut String, at: (f64, f64, f64), who: &Character, face: Face, lift: bool) {
+    let (x, base, height) = at;
     let r = height * 0.17;
     let cy = base - height + r;
     let shirt = SHIRTS
@@ -543,7 +566,7 @@ fn person(svg: &mut String, x: f64, base: f64, height: f64, who: &Character, fac
         svg,
         r#"<g class="p" stroke="{INK}" stroke-width="{line:.1}" stroke-linejoin="round" stroke-linecap="round">"#
     );
-    limbs(svg, x, base, height, shirt, skin);
+    limbs(svg, x, base, height, (shirt, skin), lift);
     let _ = write!(
         svg,
         r##"<path d="M{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1} L{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1} Z" fill="{shirt}"/><rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{skin}"/>"##,
@@ -775,7 +798,7 @@ fn crowd(svg: &mut String, rows: u32, face: Face, seed: u64) {
                 ..Character::default()
             };
             let jitter = (dice.next() - 0.5) * step * 0.3;
-            person(svg, x + jitter, base, height, &who, face);
+            person(svg, (x + jitter, base, height), &who, face, false);
             x += step;
         }
     }
@@ -798,7 +821,13 @@ fn close(svg: &mut String, who: &Character, face: Face, seed: u64) {
         WIDTH / 2.0,
         HEIGHT * 0.5
     );
-    person(svg, WIDTH / 2.0 + dx, HEIGHT + 260.0, size, who, face);
+    person(
+        svg,
+        (WIDTH / 2.0 + dx, HEIGHT + 260.0, size),
+        who,
+        face,
+        false,
+    );
     svg.push_str("</g>");
 }
 
@@ -808,10 +837,19 @@ fn close(svg: &mut String, who: &Character, face: Face, seed: u64) {
 /// O(1).
 fn lone(svg: &mut String, who: &Character, look: Look, seed: u64) -> (f64, f64, f64) {
     let mut dice = Dice(seed ^ 0x33);
-    let (x, base) = (
+    let (x, mut base) = (
         WIDTH * (0.2 + 0.6 * dice.next()),
         HORIZON + 100.0 + dice.next() * 120.0,
     );
+    // A figure holding something up stands lower and larger, so the thing is clear of the captions.
+    let height = if look.lift {
+        base = 940.0 + dice.next() * 20.0;
+        360.0
+    } else if look.melting {
+        130.0
+    } else {
+        300.0
+    };
     if look.melting {
         let _ = write!(
             svg,
@@ -832,9 +870,63 @@ fn lone(svg: &mut String, who: &Character, look: Look, seed: u64) -> (f64, f64, 
             base + 28.0,
         );
     }
-    let height = if look.melting { 130.0 } else { 300.0 };
-    person(svg, x, base, height, who, look.face);
+    person(svg, (x, base, height), who, look.face, look.lift);
     (x, base, height)
+}
+
+/// Draws the things the narration names, each where it belongs: held up in the raised hand of
+/// the figure, on the ground beside them, or in the air. A thing that cannot be where the
+/// picture is (a fish on dry land) is left out rather than drawn wrong.
+///
+/// # Complexity
+/// O(t) for t things, at most two.
+fn keep_things(
+    svg: &mut String,
+    things: &[&Thing],
+    (shot, setting): (Shot, Setting),
+    anchor: Option<(f64, f64, f64, bool)>,
+    seed: u64,
+) {
+    let mut dice = Dice(seed ^ 0x5a);
+    let wet = matches!(setting, Setting::Sea | Setting::Ice);
+    for (n, thing) in things.iter().enumerate() {
+        let (mut place, spot) = (thing.place, f64::from(n as u32));
+        let (x, y, scale) = match (place, shot, anchor) {
+            (Place::Held, Shot::Lone { .. }, Some((x, base, height, true))) => {
+                let (hx, hy) = hand(x, base, height, 1.0, true);
+                let scale = height * 0.4 / 100.0;
+                (hx - 50.0 * scale, hy - 50.0 * scale, scale)
+            }
+            (Place::Held, Shot::Close, _) => {
+                (WIDTH / 2.0 - 140.0 + spot * 40.0, HEIGHT - 330.0, 2.8)
+            }
+            (Place::Air, _, _) => (
+                WIDTH * (0.12 + 0.6 * dice.next()),
+                150.0 + dice.next() * 160.0,
+                1.3,
+            ),
+            (_, Shot::Close, _) => continue,
+            _ => {
+                place = Place::Ground;
+                let near = anchor
+                    .map_or(WIDTH * (0.25 + 0.4 * dice.next()), |(x, _, height, _)| {
+                        x + height * (0.45 + 0.3 * spot)
+                    });
+                (near - 80.0, HORIZON + 130.0 + dice.next() * 90.0, 1.6)
+            }
+        };
+        // Things that belong in water are never drawn on dry ground, and nothing lies on the sea.
+        if place == Place::Ground
+            && ((!thing.on_land && !wet) || (setting == Setting::Sea && thing.on_land))
+        {
+            continue;
+        }
+        let _ = write!(
+            svg,
+            r#"<g transform="translate({x:.0} {y:.0}) scale({scale:.2})" stroke="{INK}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">{}</g>"#,
+            thing.art
+        );
+    }
 }
 
 /// How a lone figure looks and where it is.
@@ -846,6 +938,8 @@ struct Look {
     melting: bool,
     /// The place, which decides whether the figure stands or sits in a boat.
     setting: Setting,
+    /// Whether the figure holds something up in a raised hand.
+    lift: bool,
 }
 
 /// A fishing rod held in the hand of the figure at (`x`, `base`) of `height`, its line running
@@ -854,7 +948,7 @@ struct Look {
 /// # Complexity
 /// O(1).
 fn rod_in_hand(svg: &mut String, x: f64, base: f64, height: f64) {
-    let (hx, hy) = hand(x, base, height, 1.0);
+    let (hx, hy) = hand(x, base, height, 1.0, false);
     let (tx, ty) = (hx + height * 0.45, hy - height * 0.75);
     let _ = write!(
         svg,
