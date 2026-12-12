@@ -308,6 +308,101 @@ impl Speech {
     }
 }
 
+impl Speech {
+    /// Reads `text` aloud like `speak`, and also returns when each word of it is said, as
+    /// (word, start, end) in seconds, taken from the service's own timing of every letter.
+    /// A feeling tag such as `[sad]` is not a word and is left out.
+    ///
+    /// # Complexity
+    /// O(n) in the text and the audio; the service dominates.
+    pub fn speak_timed(&self, text: &str, out: &Path) -> Result<Vec<(String, f64, f64)>, String> {
+        use base64::Engine as _;
+        let name = self.key_name();
+        let key = std::env::var(&name)
+            .ok()
+            .filter(|k| !k.trim().is_empty())
+            .ok_or_else(|| format!("ElevenLabs needs its key in the {name} variable"))?;
+        let call = self.request(key.trim(), text);
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(120)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let url = call
+            .url
+            .replace("?output_format", "/with-timestamps?output_format");
+        let mut sent = agent.post(&url);
+        for (name, value) in &call.headers {
+            if name != "Accept" {
+                sent = sent.header(name, value);
+            }
+        }
+        let mut response = sent
+            .send(call.body.to_string())
+            .map_err(|e| format!("ElevenLabs could not answer: {e}"))?;
+        if response.status().as_u16() >= 400 {
+            return Err(format!("ElevenLabs refused ({})", response.status()));
+        }
+        let answer: Value = serde_json::from_str(
+            &response
+                .body_mut()
+                .read_to_string()
+                .map_err(|e| format!("ElevenLabs could not answer: {e}"))?,
+        )
+        .map_err(|e| e.to_string())?;
+        let audio = answer
+            .get("audio_base64")
+            .and_then(Value::as_str)
+            .ok_or("ElevenLabs sent no audio")?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(audio)
+            .map_err(|e| e.to_string())?;
+        std::fs::write(out, bytes).map_err(|e| e.to_string())?;
+        Ok(words_timed(answer.get("alignment").unwrap_or(&Value::Null)))
+    }
+}
+
+/// The (word, start, end) of every word in an ElevenLabs letter timing, without feeling tags
+/// like `[sad]`. Nothing if the timing is missing or does not line up.
+///
+/// # Complexity
+/// O(c) for c characters.
+#[must_use]
+pub fn words_timed(alignment: &Value) -> Vec<(String, f64, f64)> {
+    let list = |key: &str| -> Vec<Value> {
+        alignment
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (chars, starts, ends) = (
+        list("characters"),
+        list("character_start_times_seconds"),
+        list("character_end_times_seconds"),
+    );
+    let mut words: Vec<(String, f64, f64)> = Vec::new();
+    let mut open = false;
+    for ((c, s), e) in chars.iter().zip(&starts).zip(&ends) {
+        let (Some(c), Some(s), Some(e)) = (c.as_str(), s.as_f64(), e.as_f64()) else {
+            return Vec::new();
+        };
+        if c.trim().is_empty() {
+            open = false;
+        } else if open {
+            if let Some(last) = words.last_mut() {
+                last.0.push_str(c);
+                last.2 = e;
+            }
+        } else {
+            words.push((c.to_owned(), s, e));
+            open = true;
+        }
+    }
+    words.retain(|(w, _, _)| !(w.starts_with('[') && w.ends_with(']')));
+    words
+}
+
 /// The (id, name, description) of every voice in ElevenLabs' answer.
 ///
 /// # Complexity
@@ -408,5 +503,23 @@ mod tests {
         assert!(odd(|s| s.key_env = "A B".into()));
         assert!(odd(|s| s.stability = 101));
         assert!(Speech::default().check().is_ok());
+    }
+
+    #[test]
+    fn word_times_come_from_the_letters_and_leave_out_the_feeling_tag() {
+        let said = "[sad] Laut tenang.";
+        let chars: Vec<String> = said.chars().map(|c| c.to_string()).collect();
+        let starts: Vec<f64> = (0..chars.len()).map(|i| i as f64 * 0.1).collect();
+        let ends: Vec<f64> = starts.iter().map(|s| s + 0.1).collect();
+        let timed = words_timed(&json!({
+            "characters": chars,
+            "character_start_times_seconds": starts,
+            "character_end_times_seconds": ends,
+        }));
+        let words: Vec<&str> = timed.iter().map(|(w, _, _)| w.as_str()).collect();
+        assert_eq!(words, ["Laut", "tenang."]);
+        assert!((timed.first().map_or(0.0, |w| w.1) - 0.6).abs() < 1e-9);
+        assert!((timed.last().map_or(0.0, |w| w.2) - 1.8).abs() < 1e-9);
+        assert!(words_timed(&json!(null)).is_empty());
     }
 }

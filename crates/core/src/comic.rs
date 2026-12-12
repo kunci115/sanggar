@@ -574,6 +574,36 @@ pub fn word_times(line: &str, seconds: f64) -> Vec<(String, f64, f64)> {
         .collect()
 }
 
+/// Where the cuts inside a scene of `seconds` fall: for each of the `cuts - 1` even divisions,
+/// the start of the word nearest to it that opens a new phrase (after a full stop, comma or
+/// similar), so a new picture arrives with a new thought and not in the middle of a phrase.
+/// Without a phrase start close by, the even division stays.
+///
+/// # Complexity
+/// O(c w) for c cuts and w words.
+#[must_use]
+pub fn cut_points(times: &[(String, f64, f64)], seconds: f64, cuts: u32) -> Vec<f64> {
+    let opens: Vec<f64> = times
+        .windows(2)
+        .filter(|pair| {
+            pair.first()
+                .is_some_and(|(w, _, _)| w.ends_with(['.', '!', '?', ',', ';', ':']))
+        })
+        .filter_map(|pair| pair.get(1).map(|(_, start, _)| *start))
+        .collect();
+    (1..cuts)
+        .map(|k| {
+            let even = seconds * f64::from(k) / f64::from(cuts);
+            opens
+                .iter()
+                .copied()
+                .filter(|at| (at - even).abs() < seconds / f64::from(cuts) / 2.0)
+                .min_by(|a, b| (a - even).abs().total_cmp(&(b - even).abs()))
+                .unwrap_or(even)
+        })
+        .collect()
+}
+
 /// The slow push-in of the camera: the share of the picture seen `second` seconds into a scene
 /// of `seconds`, from the whole picture down to 94 % of it.
 ///
@@ -912,5 +942,22 @@ mod tests {
         assert!(sea.contains("#8a5a34"), "a figure at sea sits in a boat");
         let dry = scene_svg(&lone_scene(Setting::Desert, Prop::Boat), &cast, 0);
         assert!(!dry.contains("#f1e7d0"), "no sail in the desert");
+    }
+
+    #[test]
+    fn a_cut_waits_for_the_end_of_a_phrase() {
+        let said = |w: &str, a: f64, b: f64| (w.to_owned(), a, b);
+        let times = [
+            said("Laut", 0.0, 0.3),
+            said("tenang.", 0.4, 0.9),
+            said("Terlalu", 1.5, 2.0),
+            said("tenang", 2.1, 2.5),
+        ];
+        // Even halves would cut at 1.25 s, in the pause; the next phrase starts at 1.5 s.
+        assert_eq!(cut_points(&times, 2.5, 2), vec![1.5]);
+        // Without a phrase near, the even division stays.
+        let plain = [said("satu", 0.0, 0.5), said("dua", 0.6, 1.0)];
+        assert_eq!(cut_points(&plain, 3.0, 2), vec![1.5]);
+        assert!(cut_points(&plain, 3.0, 1).is_empty());
     }
 }

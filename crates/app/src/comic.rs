@@ -11,7 +11,8 @@ use sanggar_ad::raster::Picture;
 use sanggar_ad::storyboard::Area;
 use sanggar_core::comic::{
     Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH, beats, caption_svg,
-    clean_line, end_svg, movement, place_svg, reframe, scene_svg, vary, view, word_times,
+    clean_line, cut_points, end_svg, movement, place_svg, reframe, scene_svg, vary, view,
+    word_times,
 };
 use sanggar_core::story::caption_chunks;
 
@@ -423,14 +424,22 @@ fn narrate(
     folder: &Path,
     n: usize,
     scene: &Scene,
-) -> Result<Option<(PathBuf, f64)>, String> {
+) -> Result<Option<Heard>, String> {
     let line = scene.line.as_str();
     if speech.is_off() {
         return Ok(None);
     }
+    let mut timed = None;
     let file = if speech.is_cloud() {
         let file = folder.join(format!("voice{n}.mp3"));
-        speech.speak(&speech.with_feeling(feeling(scene), line), &file)?;
+        let text = speech.with_feeling(feeling(scene), line);
+        // The service's own timing of every word, so captions and cuts follow the voice; if it
+        // cannot give it, the voice is asked for again without, and the words are spread by length.
+        match speech.speak_timed(&text, &file) {
+            Ok(words) if words.len() == line.split_whitespace().count() => timed = Some(words),
+            Ok(_) => {}
+            Err(_) => speech.speak(&text, &file)?,
+        }
         file
     } else {
         let file = folder.join(format!("voice{n}.aiff"));
@@ -461,8 +470,12 @@ fn narrate(
         .trim()
         .parse()
         .ok()
-        .map(|seconds| (file, seconds)))
+        .map(|seconds| (file, seconds, timed)))
 }
+
+/// What a narrated scene sounds like: the file, how long it is, and when each word is said if
+/// that is known.
+type Heard = (PathBuf, f64, Option<Vec<(String, f64, f64)>>);
 
 /// Makes `comic` into the video `out`, in a vertical 720 by 1280, working in `folder`.
 ///
@@ -497,23 +510,32 @@ pub fn render(
         let heard = narrate(speech, ffmpeg, folder, n, scene)?;
         let spoken = heard.as_ref().map_or_else(
             || 0.4 * scene.line.split_whitespace().count() as f64,
-            |(_, seconds)| *seconds,
+            |(_, seconds, _)| *seconds,
         );
         let seconds = scene_seconds(spoken);
         let cuts = beats(seconds);
         let master = painted(&scene_svg(scene, &comic.cast, n))?;
-        let times = word_times(&scene.line, spoken.max(0.5));
+        let times = heard
+            .as_ref()
+            .and_then(|(_, _, words)| words.clone())
+            .unwrap_or_else(|| word_times(&scene.line, spoken.max(0.5)));
+        let marks = cut_points(&times, seconds, cuts);
         let chunks = chunked(&scene.line);
         let mut captions: HashMap<(usize, usize), Picture> = HashMap::new();
         let frames = (seconds * f64::from(FPS)).round() as u32;
         for frame in 0..frames {
             let second = f64::from(frame) / f64::from(FPS);
             // A long scene is cut again so that no shot is held for more than about 3 s.
-            let each = seconds / f64::from(cuts);
-            let beat = ((second / each) as u32).min(cuts - 1);
+            let beat = marks.iter().filter(|at| second >= **at).count();
+            let begin = beat
+                .checked_sub(1)
+                .and_then(|b| marks.get(b))
+                .copied()
+                .unwrap_or(0.0);
+            let end = marks.get(beat).copied().unwrap_or(seconds);
             let (share, left, top) = reframe(
-                beat,
-                view(movement(scene, n), second - f64::from(beat) * each, each),
+                beat as u32,
+                view(movement(scene, n), second - begin, end - begin),
             );
             let (w, h, share) = (WIDTH as f32, HEIGHT as f32, share as f32);
             let area = Area {
@@ -540,7 +562,7 @@ pub fn render(
         }
         elapsed += seconds;
         lengths.push(seconds);
-        voices.push(heard.map(|(file, _)| file));
+        voices.push(heard.map(|(file, _, _)| file));
     }
     let ending = painted(&end_svg(&comic.question, &comic.next))?;
     for _ in 0..(END_SECONDS * f64::from(FPS)) as u32 {
