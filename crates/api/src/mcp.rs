@@ -118,7 +118,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "provider": { "type": "string", "enum": ["system", "elevenlabs", "off"], "description": "off makes a video with captions and music only" },
+                    "provider": { "type": "string", "enum": ["system", "elevenlabs", "off"], "description": "off makes a video with captions only (and the music of films that have any)" },
                     "voice_id": { "type": "string", "description": "An id from list_voices" },
                     "model": { "type": "string", "description": "Empty means eleven_v3" },
                     "stability": number("0 to 100: low is more expressive"),

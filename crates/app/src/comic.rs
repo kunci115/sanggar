@@ -10,8 +10,8 @@ use std::process::{Command, Stdio};
 use sanggar_ad::raster::Picture;
 use sanggar_ad::storyboard::Area;
 use sanggar_core::comic::{
-    Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH, caption_svg, end_svg,
-    movement, place_svg, scene_svg, vary, view, word_times,
+    Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH, caption_svg,
+    clean_line, end_svg, movement, place_svg, scene_svg, vary, view, word_times,
 };
 use sanggar_core::story::caption_chunks;
 
@@ -190,7 +190,14 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
         .into_iter()
         .flatten()
         .filter_map(|one| {
-            let line = tidy(one.get("line"), 90);
+            let line = tidy(
+                Some(&serde_json::Value::from(clean_line(
+                    one.get("line")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(""),
+                ))),
+                90,
+            );
             let rows = number(one, "rows", 12).clamp(1, 12) as u32;
             let melting = one.get("melting").and_then(serde_json::Value::as_bool) == Some(true);
             let shot = match word(one, "shot").as_str() {
@@ -383,7 +390,7 @@ pub fn from_lines(title: &str, lines: &[String]) -> Result<Comic, String> {
             face: faces.iter().cycle().nth(n).copied().unwrap_or(Face::Calm),
             who: n % 3,
             prop: Prop::None,
-            line: (*line).to_owned(),
+            line: clean_line(line),
         })
         .collect();
     let mut comic = Comic {

@@ -680,7 +680,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <h3>Writer and narrator <span class="meta">for every video you make</span></h3>
   <div class="row">
     <label>Writer <select id="comicWriter"><option value="anthropic">Agent on the internet (Claude)</option><option value="ollama">Agent on this Mac (Ollama)</option></select></label>
-    <label>Voice from <select id="comicProvider"><option value="system">This Mac</option><option value="elevenlabs">ElevenLabs</option><option value="off">No voice (captions and music)</option></select></label>
+    <label>Voice from <select id="comicProvider"><option value="system">This Mac</option><option value="elevenlabs">ElevenLabs</option><option value="off">No voice (captions only)</option></select></label>
     <label id="comicVoiceBox" hidden>Voice <select id="comicVoice"></select></label>
     <label id="comicStableBox" hidden>Steadiness <input type="range" id="comicStable" min="0" max="100" step="5"> <span id="comicStableNow" class="meta"></span></label>
   </div>
@@ -1337,7 +1337,7 @@ const comicer = (() => {
     $("comicVoiceBox").hidden = $("comicStableBox").hidden = !eleven;
     $("comicStableNow").textContent = $("comicStable").value <= 40 ? "expressive" : $("comicStable").value >= 70 ? "even" : "balanced";
     if (!eleven) {
-      $("comicVoiceNote").textContent = $("comicProvider").value === "off" ? "No voice: captions and music only." : "The voice of this Mac reads flat. It never leaves your computer.";
+      $("comicVoiceNote").textContent = $("comicProvider").value === "off" ? "No voice: captions only." : "The voice of this Mac reads flat. It never leaves your computer.";
       return;
     }
     if (!shown.key_present) {

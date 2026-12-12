@@ -436,10 +436,48 @@ pub fn end_svg(question: &str, next: &str) -> String {
             safe(line)
         );
     }
+    // The red button is only there when there is something to say on it.
+    let button = if next.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            r##"<rect x="190" y="760" width="340" height="64" rx="10" fill="#c8201c"/><text x="360" y="802" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="26" font-weight="800" fill="#ffffff">{}</text>"##,
+            safe(&next.to_uppercase())
+        )
+    };
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}"><rect width="{WIDTH}" height="{HEIGHT}" fill="#000000"/>{lines}<text x="360" y="700" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="20" letter-spacing="6" fill="#9a9a9a">BERSAMBUNG</text><rect x="190" y="760" width="340" height="64" rx="10" fill="#c8201c"/><text x="360" y="802" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="26" font-weight="800" fill="#ffffff">{}</text></svg>"##,
-        safe(&next.to_uppercase())
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}"><rect width="{WIDTH}" height="{HEIGHT}" fill="#000000"/>{lines}<text x="360" y="700" text-anchor="middle" font-family="Helvetica, sans-serif" font-size="20" letter-spacing="6" fill="#9a9a9a">BERSAMBUNG</text>{button}</svg>"##,
     )
+}
+
+/// Words a small model writes in front of a line to name the feeling or the light, which are
+/// for the picture and must not be read or captioned.
+const LABELS: [&str; 18] = [
+    "sad", "angry", "afraid", "happy", "calm", "sedih", "marah", "takut", "senang", "tenang",
+    "narrator", "scene", "adegan", "dusk", "storm", "night", "serious", "whispers",
+];
+
+/// `line` without a leading label such as `SAD:`, `(angry)` or `[calm]`, however many pile up.
+///
+/// # Complexity
+/// O(n) in the length of the line.
+#[must_use]
+pub fn clean_line(line: &str) -> String {
+    let mut rest = line.trim();
+    loop {
+        let open = rest.chars().next();
+        let (word, after) = match open {
+            Some('[') => rest[1..].split_once(']').unwrap_or(("", rest)),
+            Some('(') => rest[1..].split_once(')').unwrap_or(("", rest)),
+            _ => rest.split_once(':').unwrap_or(("", rest)),
+        };
+        let word = word.trim().to_lowercase();
+        if after.len() < rest.len() && LABELS.contains(&word.trim_end_matches(char::is_numeric)) {
+            rest = after.trim_start_matches([':', '-', ' ']);
+        } else {
+            return rest.trim().to_owned();
+        }
+    }
 }
 
 /// The question cut into lines of about 18 characters.
@@ -693,6 +731,23 @@ mod tests {
             words,
             ["line 0", "line 1", "line 2", "line 3", "line 4", "line 5"]
         );
+    }
+
+    #[test]
+    fn a_label_a_small_model_put_in_front_of_a_line_is_dropped() {
+        assert_eq!(clean_line("SEDIH: Ia menunggu."), "Ia menunggu.");
+        assert_eq!(clean_line("[angry] (calm) Pergi!"), "Pergi!");
+        assert_eq!(clean_line("Afraid - Dari sumur."), "Afraid - Dari sumur.");
+        // A colon in the sentence itself stays, and so does an ordinary opening word.
+        assert_eq!(clean_line("Kata ayah: pulang."), "Kata ayah: pulang.");
+        assert_eq!(clean_line("Tenang saja."), "Tenang saja.");
+    }
+
+    #[test]
+    fn the_closing_card_has_a_red_button_only_with_words_for_it() {
+        assert!(end_svg("Siapa?", "Episode 2").contains("#c8201c"));
+        assert!(!end_svg("Siapa?", "").contains("#c8201c"));
+        assert!(end_svg("", "").contains("BERSAMBUNG"));
     }
 
     #[test]

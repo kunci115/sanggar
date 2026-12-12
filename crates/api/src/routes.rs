@@ -897,7 +897,7 @@ mod tests {
             "are sent to ElevenLabs",
             "id=\"comicWriter\"",
             "id=\"comicLines\"",
-            "No voice (captions and music)",
+            "No voice (captions only)",
             "/api/pipeline",
         ]);
         assert!(
