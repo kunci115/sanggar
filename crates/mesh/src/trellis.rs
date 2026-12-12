@@ -26,6 +26,18 @@ const METAL_SHARE: f32 = 0.6;
 /// The smoothest a baked surface may be.
 const MIN_ROUGHNESS: f32 = 0.35;
 
+/// The brightest a surface colour may be before the knee starts: above it a glare, not a paint.
+const KNEE: f32 = 0.45;
+
+/// Takes the glare the picture's light left in a colour: what is above `KNEE` is squeezed to a
+/// third, per channel, so a white blotch on a silver tank becomes a lighter silver.
+///
+/// # Complexity
+/// O(1).
+fn delight(c: [f32; 3]) -> [f32; 3] {
+    c.map(|x| if x > KNEE { KNEE + (x - KNEE) / 3.0 } else { x })
+}
+
 /// Voxels along the longest side of the grid the closed shell is made on.
 const SHELL_GRID: usize = 384;
 
@@ -69,7 +81,7 @@ pub fn export_decoded(dir: &Path, out: &Path, faces: usize, size: u32) -> Result
         let v = voxels
             .sample(&attrs.data, width, back)
             .or_else(|| voxels.sample(&attrs.data, width, spot.point))?;
-        let colour = [v[0], v[1], v[2]].map(|c| c * 255.0);
+        let colour = delight([v[0], v[1], v[2]]).map(|c| c * 255.0);
         // The network's metal and roughness flicker from voxel to voxel; a bike's tank is not a
         // camouflage pattern. Their mean over the point and its six neighbours is the material.
         let (mut metal, mut rough, mut n) = (0.0, 0.0, 0.0);
@@ -96,4 +108,16 @@ pub fn export_decoded(dir: &Path, out: &Path, faces: usize, size: u32) -> Result
     };
     let baked = bake_core(&mesh, &shell, size, true, &shade);
     save(&Light { mesh, baked }, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glare_is_squeezed_and_paint_is_left_alone() {
+        assert_eq!(delight([0.2, 0.3, 0.1]), [0.2, 0.3, 0.1]);
+        let [r, ..] = delight([1.0, 0.0, 0.0]);
+        assert!(r > KNEE && r < 0.7, "white becomes light grey, got {r}");
+    }
 }
