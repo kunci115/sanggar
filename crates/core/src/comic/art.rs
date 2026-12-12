@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use super::things::{Drawn, Kept, Place, kept};
-use super::{Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH};
+use super::{Age, Build, Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH};
 
 /// Where the ground meets the sky.
 const HORIZON: f64 = 700.0;
@@ -64,6 +64,7 @@ impl Mood {
             Self::Storm => 0.78,
             Self::Night => 0.6,
             Self::Noon => 1.08,
+            Self::Morning => 1.03,
         }
     }
 
@@ -77,6 +78,7 @@ impl Mood {
             Self::Storm => ("#3a3a3d", "#6f6a66", None),
             Self::Night => ("#2b2650", "#6d5a8c", Some("#e8e2c8")),
             Self::Noon => ("#4f9fdc", "#cfe8f4", Some("#fff3a0")),
+            Self::Morning => ("#9ec9e8", "#fbd9a8", Some("#ffd77a")),
         }
     }
 }
@@ -540,9 +542,9 @@ fn limbs(
     base: f64,
     height: f64,
     (shirt, skin): (&str, &str),
-    lift: bool,
+    (lift, girth): (bool, f64),
 ) {
-    let (leg_w, gap) = (height * 0.1, height * 0.03);
+    let (leg_w, gap) = (height * 0.1, height * 0.03 * girth);
     for side in [-1.0, 1.0] {
         let lx = x + side * (gap / 2.0 + leg_w / 2.0);
         let _ = write!(
@@ -557,15 +559,21 @@ fn limbs(
             leg_w * 0.75,
             height * 0.025,
         );
-        let (hx, hy) = hand(x, base, height, side, lift);
+        let (hx, hy) = hand(
+            x + side * height * 0.19 * (girth - 1.0),
+            base,
+            height,
+            side,
+            lift,
+        );
         let _ = write!(
             svg,
             r#"<line x1="{:.1}" y1="{:.1}" x2="{hx:.1}" y2="{:.1}" stroke-width="{:.1}" stroke="{INK}"/><line x1="{:.1}" y1="{:.1}" x2="{hx:.1}" y2="{:.1}" stroke-width="{:.1}" stroke="{shirt}"/><circle cx="{hx:.1}" cy="{hy:.1}" r="{:.1}" fill="{skin}"/>"#,
-            x + side * height * 0.19,
+            x + side * height * 0.19 * girth,
             base - height * 0.68,
             hy - height * 0.03,
             height * 0.085,
-            x + side * height * 0.19,
+            x + side * height * 0.19 * girth,
             base - height * 0.68,
             hy - height * 0.03,
             height * 0.06,
@@ -580,7 +588,7 @@ fn limbs(
 /// O(1).
 fn person(svg: &mut String, at: (f64, f64, f64), who: &Character, face: Face, lift: bool) {
     let (x, base, height) = at;
-    let r = height * 0.17;
+    let r = height * if who.age == Age::Child { 0.22 } else { 0.17 };
     let cy = base - height + r;
     let shirt = SHIRTS
         .get(usize::from(who.shirt) % SHIRTS.len())
@@ -591,12 +599,19 @@ fn person(svg: &mut String, at: (f64, f64, f64), who: &Character, face: Face, li
         .copied()
         .unwrap_or(INK);
     let line = (height * 0.03).max(1.2);
-    let body_w = height * 0.4;
+    let body_w = height * 0.4 * who.build.girth();
     let _ = write!(
         svg,
         r#"<g class="p" stroke="{INK}" stroke-width="{line:.1}" stroke-linejoin="round" stroke-linecap="round">"#
     );
-    limbs(svg, x, base, height, (shirt, skin), lift);
+    limbs(
+        svg,
+        x,
+        base,
+        height,
+        (shirt, skin),
+        (lift, who.build.girth()),
+    );
     let _ = write!(
         svg,
         r##"<path d="M{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1} L{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1} Z" fill="{shirt}"/><rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{skin}"/>"##,
@@ -642,7 +657,41 @@ fn person(svg: &mut String, at: (f64, f64, f64), who: &Character, face: Face, li
         );
     }
     features(svg, x, cy, r, face);
+    age_marks(svg, who.age, x, cy, r);
     svg.push_str("</g>");
+}
+
+/// What shows a child or an old person on the face: rosy cheeks, or lines on the forehead.
+///
+/// # Complexity
+/// O(1).
+fn age_marks(svg: &mut String, age: Age, x: f64, cy: f64, r: f64) {
+    match age {
+        Age::Child => {
+            for side in [-1.0, 1.0] {
+                let _ = write!(
+                    svg,
+                    r##"<circle cx="{:.1}" cy="{:.1}" r="{:.1}" fill="#e8806a" fill-opacity="0.55" stroke="none"/>"##,
+                    x + side * r * 0.55,
+                    cy + r * 0.42,
+                    r * 0.17,
+                );
+            }
+        }
+        Age::Elder => {
+            for n in 0..2 {
+                let y = cy - r * (0.5 - 0.12 * f64::from(n));
+                let _ = write!(
+                    svg,
+                    r#"<path d="M{:.1},{y:.1} Q{x:.1},{:.1} {:.1},{y:.1}" fill="none" stroke-width="1.4" opacity="0.6"/>"#,
+                    x - r * 0.4,
+                    y - r * 0.08,
+                    x + r * 0.4,
+                );
+            }
+        }
+        Age::Adult => {}
+    }
 }
 
 /// What of the hair or scarf sits behind the face.
@@ -825,10 +874,21 @@ fn crowd(svg: &mut String, rows: u32, face: Face, seed: u64) {
                 } else {
                     Hair::Short
                 },
+                age: if look.is_multiple_of(5) {
+                    Age::Child
+                } else {
+                    Age::Adult
+                },
+                build: match look % 3 {
+                    0 => Build::Slim,
+                    1 => Build::Average,
+                    _ => Build::Stout,
+                },
                 ..Character::default()
             };
             let jitter = (dice.next() - 0.5) * step * 0.3;
-            person(svg, (x + jitter, base, height), &who, face, false);
+            let tall = height * who.age.stature();
+            person(svg, (x + jitter, base, tall), &who, face, false);
             x += step;
         }
     }
@@ -880,6 +940,7 @@ fn lone(svg: &mut String, who: &Character, look: Look, seed: u64) -> (f64, f64, 
     } else {
         300.0
     };
+    let height = height * who.age.stature();
     if look.melting {
         let _ = write!(
             svg,

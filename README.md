@@ -108,6 +108,14 @@ attributes (no text, script, link, style or transform), and rejects the whole dr
 The drawings are crude flat silhouettes, small, and a thing is only shown where the line names it, on shots
 that have room for it (not on close-ups of a face).
 
+People are no longer one template either: the writer gives each character an **age** (child, adult, elder) and a
+**build** (slim, average, stout), which change the head, the width of the body, how tall they stand and the
+marks on the face (rosy cheeks, forehead lines). Crowds mix children and builds too. There is a morning light.
+
+![A grandmother, a stout father and a child: three different people, a morning kitchen story](docs/media/story-ages.jpg)
+
+Still missing: poses (everyone stands or lifts one arm), and indoor places (the kitchen above is drawn as a village).
+
 ## Same prompt, local against ElevenLabs
 
 Three prompts of words only (no first picture), the same seed and 9:16, one try each. Local is Wan 2.1 on this

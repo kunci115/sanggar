@@ -10,9 +10,9 @@ use std::process::{Command, Stdio};
 use sanggar_ad::raster::Picture;
 use sanggar_ad::storyboard::Area;
 use sanggar_core::comic::{
-    Character, Drawn, Face, HEIGHT, Hair, Mood, Place, Prop, Scene, Setting, Shot, WIDTH, beats,
-    caption_svg, clean_line, cut_points, end_svg, movement, place_svg, reframe, safe_drawing,
-    scene_svg_with, view, word_times,
+    Age, Build, Character, Drawn, Face, HEIGHT, Hair, Mood, Place, Prop, Scene, Setting, Shot,
+    WIDTH, beats, caption_svg, clean_line, cut_points, end_svg, movement, place_svg, reframe,
+    safe_drawing, scene_svg_with, view, word_times,
 };
 use sanggar_core::story::caption_chunks;
 
@@ -122,7 +122,8 @@ pub fn instructions() -> String {
      card asks, at most 12 words; 'next' is what the button to the next episode says. \
      'cast' lists 1 to 4 recurring characters, each drawn the same way in every picture: \
      'name', 'skin' 0 to 3 (light to dark), 'hair' short, long, bald or scarf, 'shirt' 0 to 5 \
-     (a colour), 'beard' true for an old man. 'scenes' is 8 to 14 items. Each scene has 'line', \
+     (a colour), 'beard' true for an old man, 'age' child, adult or elder, 'build' slim, average or \
+     stout: give each character their own, so a child, a farmer and a grandmother never look alike. 'scenes' is 8 to 14 items. Each scene has 'line', \
      the narration: one emotion and at most 8 words, in exactly the language of the request. \
      'shot' is 'crowd' (many people seen from the front, 'rows' 3 to 10), 'close' (one big \
      face of the character 'who', the number of a cast member), 'lone' (one small figure \
@@ -131,7 +132,8 @@ pub fn instructions() -> String {
      'face' is calm, sad (it cries), angry, afraid or happy, and shows on a close-up, a lone \
      figure and the people of a crowd. 'prop' is the thing the story is about, drawn on empty \
      and lone pictures: none, boat, fire, house, tree, rod or well. 'mood' is dusk (warm \
-     evening), storm (grey rain), night (violet) or noon (bright sun high up, for midday). When the idea itself fixes the time of day or the place (midday, a rice field), keep \
+     evening), storm (grey rain), night (violet), noon (bright sun high up, for midday) or morning (pale gold, \
+     early in the day). When the idea itself fixes the time of day or the place (midday, a rice field), keep \
      every scene's 'mood' and 'setting' there and let the story move through its events instead; \
      the passing of time below applies only when the idea leaves it open. Every picture must be new: never two of the same 'shot' in a row, never the same \
      'setting' and 'prop' and 'face' twice, and let the story progress, so that time passes \
@@ -193,7 +195,9 @@ pub fn schema() -> serde_json::Value {
                     "properties": {
                         "name": text(30), "skin": number(3), "shirt": number(5),
                         "hair": { "enum": ["short", "long", "bald", "scarf"] },
-                        "beard": { "type": "boolean" }
+                        "beard": { "type": "boolean" },
+                        "age": { "enum": ["child", "adult", "elder"] },
+                        "build": { "enum": ["slim", "average", "stout"] }
                     }
                 }
             },
@@ -205,7 +209,7 @@ pub fn schema() -> serde_json::Value {
                     "properties": {
                         "line": text(90),
                         "shot": { "enum": ["crowd", "close", "lone", "empty"] },
-                        "mood": { "enum": ["dusk", "storm", "night", "noon"] },
+                        "mood": { "enum": ["dusk", "storm", "night", "noon", "morning"] },
                         "setting": { "enum": ["desert", "sea", "ice", "city", "forest", "village", "paddy"] },
                         "face": { "enum": ["calm", "sad", "angry", "afraid", "happy"] },
                         "prop": { "enum": ["none", "boat", "fire", "house", "tree", "rod", "well"] },
@@ -265,6 +269,16 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
                 _ => Hair::Short,
             },
             beard: one.get("beard").and_then(serde_json::Value::as_bool) == Some(true),
+            age: match word(one, "age").as_str() {
+                "child" => Age::Child,
+                "elder" => Age::Elder,
+                _ => Age::Adult,
+            },
+            build: match word(one, "build").as_str() {
+                "slim" => Build::Slim,
+                "stout" => Build::Stout,
+                _ => Build::Average,
+            },
         })
         .collect();
     let scenes: Vec<Scene> = found
@@ -296,6 +310,7 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
                 "storm" => Mood::Storm,
                 "night" => Mood::Night,
                 "noon" => Mood::Noon,
+                "morning" => Mood::Morning,
                 _ => Mood::Dusk,
             };
             let setting = match word(one, "setting").as_str() {
@@ -501,7 +516,7 @@ pub fn feeling(scene: &Scene) -> &'static str {
         (Face::Happy, _) => "[happy]",
         (Face::Calm, Mood::Storm) => "[serious]",
         (Face::Calm, Mood::Night) => "[whispers]",
-        (Face::Calm, Mood::Dusk | Mood::Noon) => "",
+        (Face::Calm, Mood::Dusk | Mood::Noon | Mood::Morning) => "",
     }
 }
 
@@ -530,6 +545,7 @@ pub fn from_lines(title: &str, lines: &[String]) -> Result<Comic, String> {
         hair,
         shirt,
         beard: false,
+        ..Character::default()
     };
     let shots = [
         Shot::Crowd { rows: 3 },
@@ -912,6 +928,29 @@ mod tests {
         );
         assert!(!other.contains("#4a4a52"));
         assert!(!named.contains("script"));
+    }
+
+    #[test]
+    fn each_character_gets_an_age_and_a_build_and_the_morning_is_known() {
+        let answer = r#"{"place":"S","episode":"E","question":"?","next":"n",
+            "cast":[{"name":"Darto","skin":2,"hair":"short","shirt":1,"age":"elder","build":"stout"},
+                    {"name":"Bayu","skin":1,"hair":"short","shirt":2,"age":"child","build":"slim"},
+                    {"name":"X","skin":1,"hair":"short","shirt":2,"age":"giant","build":"huge"}],
+            "scenes":[{"line":"Pagi","shot":"empty","mood":"morning","setting":"paddy"},
+                      {"line":"Dua","shot":"lone","mood":"morning","setting":"paddy"},
+                      {"line":"Tiga","shot":"close","mood":"morning","setting":"paddy"}]}"#;
+        let comic = read_draft(answer).unwrap_or_else(|e| panic!("{e}"));
+        let looks: Vec<_> = comic.cast.iter().map(|c| (c.age, c.build)).collect();
+        assert_eq!(
+            looks,
+            [
+                (Age::Elder, Build::Stout),
+                (Age::Child, Build::Slim),
+                (Age::Adult, Build::Average)
+            ]
+        );
+        assert!(comic.scenes.iter().all(|s| s.mood == Mood::Morning));
+        assert!(instructions().contains("a child, a farmer and a grandmother"));
     }
 
     #[test]

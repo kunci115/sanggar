@@ -33,6 +33,8 @@ pub enum Mood {
     Storm,
     /// A violet sky and a pale moon.
     Night,
+    /// Pale gold light and a low sun, early in the day.
+    Morning,
     /// A bright blue sky with the sun high up.
     Noon,
 }
@@ -159,6 +161,61 @@ pub enum Hair {
     Scarf,
 }
 
+/// How old a character looks: it changes the proportions of the head and body and how tall the
+/// figure stands, so a child, an adult and an old person are never the same drawing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Age {
+    /// Short, with a large head and rosy cheeks.
+    Child,
+    /// The usual proportions.
+    #[default]
+    Adult,
+    /// A little shorter, with lines on the forehead.
+    Elder,
+}
+
+impl Age {
+    /// How tall the figure stands, against an adult.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn stature(self) -> f64 {
+        match self {
+            Self::Child => 0.68,
+            Self::Adult => 1.0,
+            Self::Elder => 0.94,
+        }
+    }
+}
+
+/// How broad a character is built.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Build {
+    /// Narrow shoulders.
+    Slim,
+    /// The usual width.
+    #[default]
+    Average,
+    /// Broad and heavy.
+    Stout,
+}
+
+impl Build {
+    /// How wide the body is, against an average one.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn girth(self) -> f64 {
+        match self {
+            Self::Slim => 0.82,
+            Self::Average => 1.0,
+            Self::Stout => 1.28,
+        }
+    }
+}
+
 /// A character who looks the same in every scene.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Character {
@@ -172,6 +229,10 @@ pub struct Character {
     pub shirt: u8,
     /// Whether they have a grey beard.
     pub beard: bool,
+    /// How old they look.
+    pub age: Age,
+    /// How broad they are.
+    pub build: Build,
 }
 
 /// What a scene shows.
@@ -699,6 +760,37 @@ mod tests {
         );
         let field = scene_svg(&one("Orang-orangan di sawah"), &[], 3);
         assert!(field.contains("#b5532f"), "the scarecrow is drawn");
+    }
+
+    #[test]
+    fn age_and_build_change_the_drawing_and_morning_has_its_own_light() {
+        let look = |age, build| {
+            let cast = [Character {
+                age,
+                build,
+                ..Character::default()
+            }];
+            let mut one = lone_scene(Setting::Paddy, Prop::None);
+            one.who = 0;
+            scene_svg(&one, &cast, 0)
+        };
+        let adult = look(Age::Adult, Build::Average);
+        let child = look(Age::Child, Build::Average);
+        let elder = look(Age::Elder, Build::Average);
+        let stout = look(Age::Adult, Build::Stout);
+        assert!(adult != child && adult != elder && adult != stout);
+        assert!(child.contains("#e8806a"), "a child has rosy cheeks");
+        assert!(!adult.contains("#e8806a"));
+        assert!(Age::Child.stature() < Age::Elder.stature());
+        assert!(Age::Elder.stature() < Age::Adult.stature());
+        assert!(Build::Slim.girth() < Build::Average.girth());
+        assert!(Build::Average.girth() < Build::Stout.girth());
+        let mut dawn = lone_scene(Setting::Paddy, Prop::None);
+        dawn.mood = Mood::Morning;
+        let mut noon = dawn.clone();
+        noon.mood = Mood::Noon;
+        assert!(scene_svg(&dawn, &[], 0).contains("#fbd9a8"));
+        assert!(!scene_svg(&noon, &[], 0).contains("#fbd9a8"));
     }
 
     #[test]
