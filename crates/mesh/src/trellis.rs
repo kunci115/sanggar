@@ -6,7 +6,9 @@ use std::path::Path;
 
 use crate::refine::{Light, save};
 use crate::voxel::{Voxels, dual_grid_mesh, read_npz};
-use crate::{bake_core, drop_floor_slab, drop_small_islands, remesh_shell, simplify, smart_unwrap};
+use crate::{
+    bake_core, drop_floor_slab, drop_small_islands, remesh_shell, simplify, smart_unwrap, taubin,
+};
 
 /// The offsets, in voxels, over which metal and roughness are averaged: the point and its six
 /// neighbours two voxels away.
@@ -19,6 +21,9 @@ const SMOOTH_STEPS: [[f32; 3]; 7] = [
     [0.0, 0.0, 2.0],
     [0.0, 0.0, -2.0],
 ];
+
+/// Rounds of Taubin smoothing the shell gets: the dents the network leaves are a few voxels wide.
+const SMOOTHING_ROUNDS: usize = 8;
 
 /// How much of the network's metal is kept.
 const METAL_SHARE: f32 = 0.6;
@@ -74,6 +79,7 @@ pub fn export_decoded(dir: &Path, out: &Path, faces: usize, size: u32) -> Result
     let (mut shell, offset) = remesh_shell(&raw, SHELL_GRID, 1.0)?;
     drop_small_islands(&mut shell, 0.01);
     drop_floor_slab(&mut shell, 0.03);
+    taubin(&mut shell, SMOOTHING_ROUNDS);
     let mesh = smart_unwrap(&simplify(&shell, faces)?, size, 80.0)?;
     let shade = |spot: &crate::Spot| {
         // The shell stands a band outside the surface; the voxels hold the surface itself.

@@ -17,6 +17,7 @@ mod refine;
 mod remesh;
 mod repair;
 mod simplify;
+mod smooth;
 mod topology;
 mod trellis;
 mod voxel;
@@ -37,6 +38,7 @@ pub use repair::{
     unify_orientations,
 };
 pub use simplify::simplify;
+pub use smooth::taubin;
 pub use trellis::export_decoded;
 pub use voxel::{Array, Voxels, dual_grid_mesh, read_npz};
 pub use write::write_ply;
