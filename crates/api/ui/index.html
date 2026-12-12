@@ -55,9 +55,6 @@ input[type=checkbox],input[type=range]{accent-color:var(--accent);padding:0;bord
 .looks button{flex:none;width:72px;aspect-ratio:9/16;padding:0;border:3px solid transparent;border-radius:8px;overflow:hidden;background:var(--soft);cursor:pointer}
 .looks button[aria-pressed="true"]{border-color:var(--ink)}
 .looks img{width:100%;height:100%;object-fit:cover;display:block}
-.finder{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:0 0 32px;display:grid;gap:12px}
-.finder .chips{display:flex;gap:8px;flex-wrap:wrap}
-.finder .say{margin:0;color:var(--dim);font-size:14px}
 .group{margin-top:36px} .group h2{margin-bottom:4px} .group .why,.work .why{margin:0 0 16px;color:var(--dim)}
 .group .tools{grid-template-columns:repeat(auto-fit,minmax(260px,420px))}
 .tool.suggest{border-color:var(--accent);box-shadow:0 0 0 3px var(--soft)}
@@ -220,18 +217,6 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <p class="lead">One sentence can become a short vertical film, with pictures, motion, voice and captions, all made on this Mac. Nothing is uploaded anywhere. Start from what you have and Sanggar guides you step by step.</p>
   <p class="note" id="setupHint" hidden></p>
 
-  <div class="finder" role="group" aria-labelledby="finderTitle">
-    <b id="finderTitle">Not sure where to start? What do you have?</b>
-    <div class="chips">
-      <button type="button" class="chip" data-have="ad">Photos of a product I sell</button>
-      <button type="button" class="chip" data-have="story">A story, one scene at a time</button>
-      <button type="button" class="chip" data-have="explain">A topic to explain, with a voice</button>
-      <button type="button" class="chip" data-have="anime">One picture to restyle</button>
-      <button type="button" class="chip" data-have="studio">Only a sentence</button>
-    </div>
-    <p class="say found" id="finderSay" aria-live="polite">Pick one and we point you to the right tool.</p>
-  </div>
-
   <section class="group" aria-labelledby="g1">
     <h2 id="g1">Sell a product</h2>
     <p class="why">For shop owners and marketers who have photos and want a short ad.</p>
@@ -239,27 +224,19 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       <button type="button" class="tool" data-open="ad">
         <img src="/art/ad.jpg" alt="A green bicycle against a yellow wall" width="640" height="368">
         <span class="txt"><em>Sell</em><b>Product ad</b><span>Photos of your product become a 15-second video ad. The product is never redrawn, so it stays true to the real thing.</span>
-          <span class="facts"><i>You give</i><i>3 photos of the product</i><i>You get</i><i>A vertical 15-second ad with captions and a beat</i></span>
           <span class="meta">About 10 minutes</span></span>
       </button>
     </div>
   </section>
 
   <section class="group" aria-labelledby="g2">
-    <h2 id="g2">Tell a story or explain an idea</h2>
-    <p class="why">Both give a finished vertical film with a voice. The difference is who draws the scenes.</p>
+    <h2 id="g2">Make a video</h2>
+    <p class="why">Type your idea, pick a style. Sanggar writes it, draws it and reads it aloud.</p>
     <div class="tools">
-      <button type="button" class="tool" data-open="story">
+      <button type="button" class="tool" data-open="video">
         <img src="/art/story.jpg" alt="An anime city road seen from a motorcycle" width="640" height="368">
-        <span class="txt"><em>You direct</em><b>Story video</b><span>Write the scenes, one line each, or give the agent one sentence and let it write them. Every scene is painted, then set in motion, in a look you choose: anime film, TV anime, 90s anime, ink cartoon or realistic.</span>
-          <span class="facts"><i>You give</i><i>Up to 15 scene lines</i><i>You get</i><i>A painted, moving film with a narrator</i></span>
-          <span class="meta">About 3 minutes per scene</span></span>
-      </button>
-      <button type="button" class="tool" data-open="explain">
-        <img src="/art/explain.jpg" alt="A cartoon figure carrying three labelled boxes on its head" width="640" height="368">
-        <span class="txt"><em>Sanggar directs</em><b>Explainer</b><span>Give a topic in any language. An agent writes the lines, builds the 3D things the video needs, and records the voice with captions.</span>
-          <span class="facts"><i>You give</i><i>A topic, or 2 to 8 lines</i><i>You get</i><i>A 3D animated short with captions and a voice</i></span>
-          <span class="meta">A few minutes</span></span>
+        <span class="txt"><em>Idea in, film out</em><b>Make a video</b><span>Comic, painted or 3D. Add a video if you want its style followed.</span>
+          <span class="meta">About 1 minute for a comic</span></span>
       </button>
     </div>
   </section>
@@ -271,13 +248,11 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       <button type="button" class="tool" data-open="anime">
         <img src="/art/anime.jpg" alt="A city street, half photo and half anime" width="640" height="368">
         <span class="txt"><em>Restyle</em><b>Anime look</b><span>Turn a picture into anime art, then make it move with a steady camera.</span>
-          <span class="facts"><i>You give</i><i>1 picture</i><i>You get</i><i>An anime picture and a short clip</i></span>
           <span class="meta">About 7 minutes</span></span>
       </button>
       <button type="button" class="tool" data-open="studio">
         <img src="/art/clip.jpg" alt="A boat on a calm lake" width="640" height="368">
         <span class="txt"><em>Single pieces</em><b>Image &amp; clip</b><span>Type what you want and get one picture or a short clip. No steps, no project.</span>
-          <span class="facts"><i>You give</i><i>1 sentence</i><i>You get</i><i>One picture or one short clip</i></span>
           <span class="meta">2 to 5 minutes</span></span>
       </button>
     </div>
@@ -289,7 +264,6 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     <div class="tools">
       <button type="button" class="tool" data-open="scan">
         <span class="txt"><em>Scan</em><b>Scan a product</b><span>Film one slow turn all around a product, with no cuts. Sanggar cuts the video into pictures and builds a 3D model of the real thing, ready for the Explainer.</span>
-          <span class="facts"><i>You give</i><i>A video of one turn around it, 10 seconds or longer</i><i>You get</i><i>A coloured 3D model in your library</i></span>
           <span class="meta">About 2 to 10 minutes. Needs a Mac with Blender.</span></span>
       </button>
     </div>
@@ -685,6 +659,32 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
       </div>
     </div>
   </div>
+</section>
+
+<section data-screen="video" hidden>
+  <h2>Make a video</h2>
+  <p class="lead">Say what it is about. Pick a style.</p>
+  <div class="chips" role="group" aria-label="Style" id="videoStyle">
+    <button type="button" class="chip" data-gaya="comic" aria-pressed="true">Comic · about 1 minute</button>
+    <button type="button" class="chip" data-gaya="painted" aria-pressed="false">Painted · about 3 minutes a scene</button>
+    <button type="button" class="chip" data-gaya="3d" aria-pressed="false">3D explainer · a few minutes</button>
+  </div>
+  <label for="comicTopic">What is it about?</label>
+  <textarea id="comicTopic" maxlength="500" dir="auto" placeholder="Seorang nelayan menunggu ikan terakhir di desa yang kehabisan air"></textarea>
+  <label for="comicRef" id="comicRefLabel">Video to follow in style <span class="meta">optional, only its format is imitated, never its story</span></label>
+  <input id="comicRef" type="file" accept="video/*">
+  <div id="comicOnly">
+  <h3>Narrator <span class="meta">for comics</span></h3>
+  <div class="row">
+    <label>Voice from <select id="comicProvider"><option value="system">This Mac</option><option value="elevenlabs">ElevenLabs</option></select></label>
+    <label id="comicVoiceBox" hidden>Voice <select id="comicVoice"></select></label>
+    <label id="comicStableBox" hidden>Steadiness <input type="range" id="comicStable" min="0" max="100" step="5"> <span id="comicStableNow" class="meta"></span></label>
+  </div>
+  <p class="meta" id="comicVoiceNote" role="status"></p>
+  </div>
+  <p><button type="button" class="btn primary" id="comicGo" disabled>Write a topic first</button> <span class="meta" id="comicSay" role="status"></span></p>
+  <div class="phone"><video id="comicFilm" controls playsinline hidden></video></div>
+  <p><a class="btn" id="comicDownload" download="comic.mp4" hidden>Download MP4</a></p>
 </section>
 
 <section data-screen="scan" hidden>
@@ -1146,6 +1146,7 @@ const NEEDS = {
   story: [["engine", "pictures", "video", "ffmpeg"], VOICE_PARTS],
   explain: [["ffmpeg"], [...VOICE_PARTS, "blender", "writer"]],
   studio: [["engine", "pictures"], ["video"]],
+  video: [["ffmpeg"], []],
 };
 
 const named = (list) => list.map((p) => (p.size ? `${p.name} (${gigabytes(p.size)})` : p.name)).join(", ");
@@ -1303,6 +1304,111 @@ const scanner = (() => {
   return { sync };
 })();
 
+// A motion comic written, drawn and narrated from a topic.
+const comicer = (() => {
+  const state = { voices: null };
+  let gaya = "comic";
+  const sync = () => {
+    $("comicGo").disabled = !$("comicTopic").value.trim();
+    $("comicGo").textContent = !$("comicTopic").value.trim() ? "Write a topic first" : gaya === "comic" ? "Make the comic" : "Continue";
+    $("comicOnly").hidden = $("comicRef").hidden = $("comicRefLabel").hidden = gaya !== "comic";
+  };
+  document.querySelectorAll("[data-gaya]").forEach((chip) => {
+    chip.onclick = () => {
+      gaya = chip.dataset.gaya;
+      document.querySelectorAll("[data-gaya]").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+      sync();
+    };
+  });
+  const save = () => api("PUT", "/api/speech", {
+    provider: $("comicProvider").value,
+    voice_id: $("comicVoice").value || "",
+    stability: Number($("comicStable").value),
+  });
+  const draw = async () => {
+    const shown = await api("GET", "/api/speech");
+    const eleven = $("comicProvider").value === "elevenlabs";
+    $("comicVoiceBox").hidden = $("comicStableBox").hidden = !eleven;
+    $("comicStableNow").textContent = $("comicStable").value <= 40 ? "expressive" : $("comicStable").value >= 70 ? "even" : "balanced";
+    if (!eleven) {
+      $("comicVoiceNote").textContent = "The voice of this Mac reads flat. It never leaves your computer.";
+      return;
+    }
+    if (!shown.key_present) {
+      $("comicVoiceNote").textContent = `Put your ElevenLabs key in ${shown.key_variable} (home/cloud.env) and restart. It is never shown or saved here.`;
+      return;
+    }
+    $("comicVoiceNote").textContent = "Each scene is acted with the feeling of its picture. The text of the story is sent to ElevenLabs.";
+    if (!state.voices) state.voices = (await api("GET", "/api/speech/voices")).voices;
+    $("comicVoice").replaceChildren(...state.voices.map((v) => {
+      const option = element("option", `${v.name}${v.about ? " · " + v.about : ""}`);
+      option.value = v.id;
+      return option;
+    }));
+    $("comicVoice").value = shown.speech.voice_id || state.voices[0]?.id || "";
+  };
+  const open = async () => {
+    show("video");
+    const shown = await api("GET", "/api/speech");
+    $("comicProvider").value = shown.speech.provider;
+    $("comicStable").value = shown.speech.stability;
+    await draw();
+    sync();
+  };
+  $("comicTopic").oninput = sync;
+  $("comicProvider").onchange = $("comicStable").oninput = async () => {
+    try { await save(); await draw(); } catch (error) { tell(error); }
+  };
+  $("comicVoice").onchange = () => save().catch(tell);
+  $("comicGo").onclick = async () => {
+    const topic = $("comicTopic").value.trim();
+    if (gaya === "painted") {
+      story.reset();
+      await go("story1");
+      $("storyTopic").value = topic;
+      return;
+    }
+    if (gaya === "3d") {
+      explain.reset();
+      await go("explain1");
+      $("agentTopic").value = topic;
+      return;
+    }
+    $("comicGo").disabled = true;
+    $("comicFilm").hidden = $("comicDownload").hidden = true;
+    try {
+      let reference;
+      const file = $("comicRef").files[0];
+      if (file) {
+        $("comicSay").textContent = "Reading the reference video.";
+        const read = await fetch("/api/comics/reference", { method: "POST", headers: { Authorization: "Bearer " + token }, body: file });
+        const value = await read.json();
+        if (!read.ok) throw new Error(value.error || read.status);
+        reference = value.describe;
+      }
+      const made = await api("POST", "/api/comics", { topic: $("comicTopic").value.trim(), reference });
+      for (;;) {
+        const now = await api("GET", "/api/comics/" + made.id);
+        if (now.state === "failed") throw new Error(now.error);
+        if (now.state === "done") break;
+        $("comicSay").textContent = now.state === "writing" ? "Writing the scenes." : "Drawing and recording the voice.";
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+      const video = await fetch(`/api/comics/${made.id}/video`, { headers: { Authorization: "Bearer " + token } });
+      const url = URL.createObjectURL(await video.blob());
+      $("comicFilm").src = $("comicDownload").href = url;
+      $("comicFilm").hidden = $("comicDownload").hidden = false;
+      $("comicSay").textContent = "Done.";
+    } catch (error) {
+      $("comicSay").textContent = "";
+      tell(error);
+    } finally {
+      sync();
+    }
+  };
+  return { open };
+})();
+
 function reachable(flow, step) {
   if (flow === "story") return story.reachable(step);
   if (flow === "explain") return step === 1 || explain.ready();
@@ -1319,6 +1425,7 @@ async function go(name) {
   if (name === "home" || name === "publish") backTo = null;
   try {
     if (name === "home") await home();
+    else if (name === "video") await comicer.open();
     else if (name === "studio" || name === "scan") show(name);
     else if (name === "publish") await publish.open();
     else if (name.startsWith("anime")) await anime.go(name);
@@ -1363,23 +1470,6 @@ function footer() {
   }
 }
 
-const WHAT = {
-  ad: "Product ad: your photos become a 15-second ad. Needs 3 photos.",
-  story: "Story video: you write the scenes, each one is painted and set in motion.",
-  explain: "Explainer: give a topic, Sanggar writes it, builds the 3D things and adds a voice.",
-  anime: "Anime look: restyle one picture, then make it move.",
-  studio: "Image & clip: type one sentence and get a picture or a short clip.",
-  scan: "Scan a product: one video turning around it becomes a 3D model.",
-};
-document.querySelectorAll("[data-have]").forEach((chip) => {
-  chip.onclick = () => {
-    const pick = chip.dataset.have;
-    document.querySelectorAll("[data-have]").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
-    document.querySelectorAll(".tool").forEach((t) => t.classList.toggle("suggest", t.dataset.open === pick));
-    $("finderSay").replaceChildren(WHAT[pick] + " ", button("Open it", "btn primary", () => document.querySelector(`.tool[data-open="${pick}"]`).click()));
-  };
-});
-
 $("home").onclick = () => go("home");
 $("close").onclick = () => go(backTo || "home");
 document.querySelectorAll("[data-open]").forEach((node) => {
@@ -1397,6 +1487,8 @@ document.querySelectorAll("[data-open]").forEach((node) => {
     } else if (node.dataset.open === "anime") {
       anime.reset();
       go("anime1");
+    } else if (node.dataset.open === "video") {
+      go("video");
     } else if (node.dataset.open === "scan") {
       go("scan");
     } else {

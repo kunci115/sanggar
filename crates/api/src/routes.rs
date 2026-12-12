@@ -848,10 +848,11 @@ mod tests {
     fn the_home_page_groups_tools_by_goal_and_explains_itself() {
         has(&[
             "Sell a product",
-            "Tell a story or explain an idea",
+            "Make a video",
             "Start from a picture or a sentence",
-            "data-have=\"explain\"",
-            "id=\"finderSay\"",
+            "data-gaya=\"comic\"",
+            "data-gaya=\"painted\"",
+            "data-gaya=\"3d\"",
             "How it works",
             "Why it runs on your Mac",
             "Technical details: what does the work",
@@ -859,10 +860,23 @@ mod tests {
             "Open Setup to add it",
             "Common questions",
         ]);
-        for tool in ["ad", "story", "explain", "anime", "studio"] {
+        for tool in ["ad", "video", "anime", "studio"] {
             let card = format!("class=\"tool\" data-open=\"{tool}\"");
             assert_eq!(PAGE.matches(&card).count(), 1, "one card for {tool}");
         }
+    }
+
+    #[test]
+    fn the_home_page_has_one_card_for_every_narrated_video_and_no_separate_comic_card() {
+        for gone in ["story", "explain", "comic"] {
+            let card = format!("class=\"tool\" data-open=\"{gone}\"");
+            assert!(!PAGE.contains(&card), "{gone} is a style, not a card");
+        }
+        assert_eq!(
+            PAGE.matches("class=\"tool\" data-open=\"video\"").count(),
+            1
+        );
+        has(&["id=\"comicProvider\"", "id=\"comicVoice\"", "ElevenLabs"]);
     }
 
     #[test]
@@ -897,9 +911,10 @@ mod tests {
     fn the_home_page_promises_a_film_from_one_sentence_and_says_the_agent_can_write_scenes() {
         has(&[
             "One sentence can become a short vertical film",
-            "or give the agent one sentence and let it write them",
+            "Let the agent write the scenes",
         ]);
         assert!(!PAGE.contains("<span>You write the scenes, one line each."));
+        assert!(!PAGE.contains("finderSay"), "the finder is gone");
     }
 
     #[test]
@@ -1090,7 +1105,7 @@ mod tests {
     #[test]
     fn the_page_guides_an_explainer_from_words_to_download() {
         has(&[
-            "data-open=\"explain\"",
+            "data-gaya=\"3d\"",
             "data-screen=\"explain1\"",
             "data-screen=\"explain2\"",
             "/api/explainers",
@@ -1100,14 +1115,13 @@ mod tests {
             "data-language=\"other\"",
             "id=\"explainVoice\"",
             "id=\"explainHd\"",
-            "/art/explain.jpg",
         ]);
     }
 
     #[test]
     fn the_page_guides_a_story_video_from_scenes_to_download() {
         has(&[
-            "data-open=\"story\"",
+            "data-gaya=\"painted\"",
             "id=\"storyWrite\"",
             "id=\"storyPicture\"",
             "/reference`",
