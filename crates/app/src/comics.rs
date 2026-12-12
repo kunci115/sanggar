@@ -166,7 +166,12 @@ impl Comics {
     /// O(f p) for f frames of p pixels.
     pub fn check(&self, id: u32) -> Result<crate::review::Report, String> {
         let video = self.video(id).ok_or("the comic is not made yet")?;
-        Ok(crate::review::read(&self.tools.inspect(&video)?))
+        let mut report = crate::review::read(&self.tools.inspect(&video)?);
+        // A comic made with no voice is silent on purpose; that is not a loudness fault.
+        if self.folder(id).join(SILENT).is_file() {
+            report.issues.retain(|issue| issue.code != "loudness");
+        }
+        Ok(report)
     }
 
     /// A contact sheet of the finished video of comic `id`, kept beside it.
@@ -190,6 +195,9 @@ impl Comics {
     }
 }
 
+/// The file that says a comic was made with no voice.
+const SILENT: &str = "no-voice";
+
 /// Writes, draws and joins one comic.
 ///
 /// # Complexity
@@ -203,6 +211,9 @@ fn make(
     folder: &Path,
 ) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    if speech.is_off() {
+        std::fs::write(folder.join(SILENT), "").map_err(|e| e.to_string())?;
+    }
     let comic = if lines.iter().any(|l| !l.trim().is_empty()) {
         crate::comic::from_lines(topic, lines)?
     } else {
@@ -270,6 +281,29 @@ mod tests {
         );
         assert_eq!(comics.state(9), None);
         assert_eq!(comics.video(9), None);
+    }
+
+    #[test]
+    fn a_comic_made_with_no_voice_is_marked_so_its_silence_is_not_a_fault() {
+        let comics = comics("quiet", "{}");
+        let folder = comics.folder(1);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("comic.mp4"), b"x").unwrap();
+        // The fake tools cannot inspect, so the check fails; the marker is what is tested.
+        assert!(!folder.join(SILENT).is_file());
+        let speech = Speech {
+            provider: "off".into(),
+            ..Speech::default()
+        };
+        let _ = make(
+            &Fake("{}"),
+            &Mutex::new(BTreeMap::new()),
+            1,
+            ("", &["Satu.".to_owned()]),
+            (&speech, Path::new("ffmpeg")),
+            &folder,
+        );
+        assert!(folder.join(SILENT).is_file());
     }
 
     #[test]
