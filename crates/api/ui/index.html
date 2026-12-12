@@ -55,6 +55,7 @@ input[type=checkbox],input[type=range]{accent-color:var(--accent);padding:0;bord
 .looks button{flex:none;width:72px;aspect-ratio:9/16;padding:0;border:3px solid transparent;border-radius:8px;overflow:hidden;background:var(--soft);cursor:pointer}
 .looks button[aria-pressed="true"]{border-color:var(--ink)}
 .looks img{width:100%;height:100%;object-fit:cover;display:block}
+.quick{margin-top:20px}
 .group{margin-top:36px} .group h2{margin-bottom:4px} .group .why,.work .why{margin:0 0 16px;color:var(--dim)}
 .group .tools{grid-template-columns:repeat(auto-fit,minmax(260px,420px))}
 .tool.suggest{border-color:var(--accent);box-shadow:0 0 0 3px var(--soft)}
@@ -214,60 +215,26 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 
 <section data-screen="home">
   <h1>What do you want to make?</h1>
-  <p class="lead">One sentence can become a short vertical film, with pictures, motion, voice and captions, all made on this Mac. Nothing is uploaded anywhere. Start from what you have and Sanggar guides you step by step.</p>
+  <p class="lead">One sentence can become a short vertical film with pictures, voice and captions. It runs on this Mac; an online writer or voice is used only if you switch it on in Settings.</p>
   <p class="note" id="setupHint" hidden></p>
 
-  <section class="group" aria-labelledby="g1">
-    <h2 id="g1">Sell a product</h2>
-    <p class="why">For shop owners and marketers who have photos and want a short ad.</p>
-    <div class="tools">
-      <button type="button" class="tool" data-open="ad">
-        <img src="/art/ad.jpg" alt="A green bicycle against a yellow wall" width="640" height="368">
-        <span class="txt"><em>Sell</em><b>Product ad</b><span>Photos of your product become a 15-second video ad. The product is never redrawn, so it stays true to the real thing.</span>
-          <span class="meta">About 10 minutes</span></span>
-      </button>
-    </div>
-  </section>
-
-  <section class="group" aria-labelledby="g2">
-    <h2 id="g2">Make a video</h2>
-    <p class="why">Type your idea, pick a style. Sanggar writes it, draws it and reads it aloud.</p>
-    <div class="tools">
-      <button type="button" class="tool" data-open="video">
-        <img src="/art/story.jpg" alt="An anime city road seen from a motorcycle" width="640" height="368">
-        <span class="txt"><em>Idea in, film out</em><b>Make a video</b><span>Comic, painted or 3D. Add a video if you want its style followed.</span>
-          <span class="meta">About 1 minute for a comic</span></span>
-      </button>
-    </div>
-  </section>
-
-  <section class="group" aria-labelledby="g3">
-    <h2 id="g3">Start from a picture or a sentence</h2>
-    <p class="why">Quick pieces. Good for trying a look before you commit to a whole film.</p>
-    <div class="tools">
-      <button type="button" class="tool" data-open="anime">
-        <img src="/art/anime.jpg" alt="A city street, half photo and half anime" width="640" height="368">
-        <span class="txt"><em>Restyle</em><b>Anime look</b><span>Turn a picture into anime art, then make it move with a steady camera.</span>
-          <span class="meta">About 7 minutes</span></span>
-      </button>
-      <button type="button" class="tool" data-open="studio">
-        <img src="/art/clip.jpg" alt="A boat on a calm lake" width="640" height="368">
-        <span class="txt"><em>Single pieces</em><b>Image &amp; clip</b><span>Type what you want and get one picture or a short clip. No steps, no project.</span>
-          <span class="meta">2 to 5 minutes</span></span>
-      </button>
-    </div>
-  </section>
-
-  <section class="group" aria-labelledby="g4">
-    <h2 id="g4">Scan a real object</h2>
-    <p class="why">For a product you can walk around. The 3D shape comes from your video, not from a guess, so films of it keep the real shape.</p>
-    <div class="tools">
-      <button type="button" class="tool" data-open="scan">
-        <span class="txt"><em>Scan</em><b>Scan a product</b><span>Film one slow turn all around a product, with no cuts. Sanggar cuts the video into pictures and builds a 3D model of the real thing, ready for the Explainer.</span>
-          <span class="meta">About 2 to 10 minutes. Needs a Mac with Blender.</span></span>
-      </button>
-    </div>
-  </section>
+  <div class="tools" id="mainTools">
+    <button type="button" class="tool" data-open="video">
+      <img src="/art/story.jpg" alt="An anime city road seen from a motorcycle" width="640" height="368">
+      <span class="txt"><em>Idea in, film out</em><b>Make a video</b><span>Type an idea, or paste your own scenes. Comic, painted or 3D, with a voice and captions.</span>
+        <span class="meta">About 1 minute for a comic</span></span>
+    </button>
+    <button type="button" class="tool" data-open="ad">
+      <img src="/art/ad.jpg" alt="A green bicycle against a yellow wall" width="640" height="368">
+      <span class="txt"><em>Sell</em><b>Product ad</b><span>Photos of your product become a 15-second ad. The product is never redrawn.</span>
+        <span class="meta">About 10 minutes</span></span>
+    </button>
+    <button type="button" class="tool" data-open="scan">
+      <span class="txt"><em>Scan</em><b>Scan a product</b><span>Film one slow turn around a product and get a real 3D model for your films. Needs Blender.</span>
+        <span class="meta">About 2 to 10 minutes</span></span>
+    </button>
+  </div>
+  <p class="why quick">Just one piece? <button type="button" class="link" data-open="studio">Make one picture or clip</button> or <button type="button" class="link" data-open="anime">restyle a picture as anime</button>.</p>
 
   <div class="work" id="work" hidden>
     <h2>Your work</h2>
@@ -287,7 +254,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <section class="about" aria-labelledby="local">
     <h2 id="local">Why it runs on your Mac</h2>
     <div class="grid3">
-      <div><b>Private</b><span>Photos, words and films stay on this computer. Nothing is sent to a cloud service to make them.</span></div>
+      <div><b>Private</b><span>Photos, words and films are made on this computer. Words leave it only if you switch on an online writer or voice in Settings, and the page says so before you start.</span></div>
       <div><b>One big model at a time</b><span>Sanggar loads a single large model, uses it, then frees the memory, so a 16 GB Mac is enough. Other apps may feel slower while it works.</span></div>
       <div><b>You approve what leaves</b><span>Nothing is published to YouTube unless you watch the film and approve it first.</span></div>
     </div>
@@ -339,6 +306,15 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
     <label for="agentBase">Address (OpenAI-compatible only, https://...)</label><input id="agentBase" maxlength="200" placeholder="https://api.openai.com/v1">
     <label for="agentKeyEnv">Key variable (empty = usual one)</label><input id="agentKeyEnv" maxlength="60"></p>
   <p><button type="button" class="btn" id="agentSave">Save agent</button> <span class="meta" id="agentStatus" role="status"></span></p>
+
+  <h3>Who reads your films aloud (every kind of video)</h3>
+  <p class="meta">The voice of this Mac is private but flat. ElevenLabs acts each line with feeling, and the words of the video are sent to it. Its key is never typed here: put it in the variable named below and restart Sanggar.</p>
+  <p class="field"><label for="setProvider">Voice from</label>
+    <select id="setProvider"><option value="system">This Mac - private</option><option value="elevenlabs">ElevenLabs - sends the words online</option><option value="off">No voice (captions only)</option></select></p>
+  <p class="field" id="setMore" hidden>
+    <label for="setVoice">Voice</label><select id="setVoice"></select>
+    <label for="setStable">Steadiness <span class="meta" id="setStableNow"></span></label><input type="range" id="setStable" min="0" max="100" step="5"></p>
+  <p><button type="button" class="btn" id="voiceSave">Save voice</button> <span class="meta" id="voiceStatus" role="status"></span></p>
 </section>
 
 <section data-screen="publish" id="screenPublish" hidden>
@@ -1556,7 +1532,18 @@ async function home() {
     card.append(art, text);
     cards.push(card);
   }
-  $("workList").replaceChildren(...cards);
+  // Only the first few are shown, so a long history does not bury the tools above it.
+  const SHOWN = 6;
+  const draw = (all) => {
+    $("workList").replaceChildren(...(all ? cards : cards.slice(0, SHOWN)));
+    $("work").querySelector(".more")?.remove();
+    if (cards.length > SHOWN && !all) {
+      const more = element("p", undefined, "more");
+      more.append(button(`Show all ${cards.length}`, "link", () => draw(true)));
+      $("work").append(more);
+    }
+  };
+  draw(false);
   $("work").hidden = !cards.length;
 }
 
@@ -3223,6 +3210,34 @@ $("agentSave").onclick = () => {
     .then(showAgent).catch(tell);
 };
 showAgent().catch(() => {});
+let voiceList = null;
+async function showVoice() {
+  const shown = await api("GET", "/api/speech");
+  $("setProvider").value = shown.speech.provider;
+  $("setStable").value = shown.speech.stability;
+  const eleven = shown.speech.provider === "elevenlabs";
+  $("setMore").hidden = !eleven;
+  $("setStableNow").textContent = $("setStable").value <= 40 ? "expressive" : $("setStable").value >= 70 ? "even" : "balanced";
+  if (eleven && shown.key_present) {
+    if (!voiceList) voiceList = (await api("GET", "/api/speech/voices")).voices;
+    $("setVoice").replaceChildren(...voiceList.map((v) => {
+      const option = element("option", `${v.name}${v.about ? " \u00b7 " + v.about : ""}`);
+      option.value = v.id;
+      return option;
+    }));
+    $("setVoice").value = shown.speech.voice_id || voiceList[0]?.id || "";
+  }
+  $("voiceStatus").textContent = eleven
+    ? (shown.key_present ? "ElevenLabs is on. Key found." : `Missing: start Sanggar with ${shown.key_variable} set.`)
+    : shown.speech.provider === "off" ? "No voice: films have captions only." : "Voice of this Mac: nothing leaves it.";
+}
+$("setProvider").onchange = () => { $("setMore").hidden = $("setProvider").value !== "elevenlabs"; if (!$("setMore").hidden) { const keep = $("setProvider").value; api("PUT", "/api/speech", { provider: keep, voice_id: "", stability: Number($("setStable").value) }).then(showVoice).catch(tell); } };
+$("setStable").oninput = () => { $("setStableNow").textContent = $("setStable").value <= 40 ? "expressive" : $("setStable").value >= 70 ? "even" : "balanced"; };
+$("voiceSave").onclick = () => {
+  api("PUT", "/api/speech", { provider: $("setProvider").value, voice_id: $("setVoice").value || "", stability: Number($("setStable").value) })
+    .then(showVoice).catch(tell);
+};
+showVoice().catch(() => {});
 $("agentChip").onclick = openSetup;
 $("checkAgain").onclick = () => {
   partsDrawn = "";

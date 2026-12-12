@@ -858,9 +858,10 @@ mod tests {
     #[test]
     fn the_home_page_groups_tools_by_goal_and_explains_itself() {
         has(&[
-            "Sell a product",
             "Make a video",
-            "Start from a picture or a sentence",
+            "Product ad",
+            "Scan a product",
+            "Make one picture or clip",
             "data-gaya=\"comic\"",
             "data-gaya=\"painted\"",
             "data-gaya=\"3d\"",
@@ -871,10 +872,38 @@ mod tests {
             "Open Setup to add it",
             "Common questions",
         ]);
-        for tool in ["ad", "video", "anime", "studio"] {
+        for tool in ["ad", "video", "scan"] {
             let card = format!("class=\"tool\" data-open=\"{tool}\"");
             assert_eq!(PAGE.matches(&card).count(), 1, "one card for {tool}");
         }
+        // Building blocks used by other tools are small links, not cards of their own.
+        for piece in ["anime", "studio"] {
+            let card = format!("class=\"tool\" data-open=\"{piece}\"");
+            assert!(!PAGE.contains(&card), "{piece} is not a home card");
+            let link = format!("class=\"link\" data-open=\"{piece}\"");
+            assert_eq!(PAGE.matches(&link).count(), 1, "one link for {piece}");
+        }
+    }
+
+    #[test]
+    fn the_work_list_is_short_and_the_privacy_note_is_true() {
+        has(&[
+            "Show all ${cards.length}",
+            "only if you switch on an online writer",
+        ]);
+        assert!(!PAGE.contains("Nothing is sent to a cloud service to make them"));
+    }
+
+    #[test]
+    fn settings_has_the_elevenlabs_voice_and_says_where_the_key_goes() {
+        has(&[
+            "Who reads your films aloud",
+            "id=\"setProvider\"",
+            "id=\"setVoice\"",
+            "id=\"setStable\"",
+            "id=\"voiceSave\"",
+            "ElevenLabs - sends the words online",
+        ]);
     }
 
     #[test]
@@ -1099,7 +1128,7 @@ mod tests {
     #[test]
     fn each_tool_shows_a_photograph_that_needs_no_token() {
         let server = Server::new("art");
-        for name in ["ad", "anime", "clip"] {
+        for name in ["ad", "story"] {
             has(&[&format!("src=\"/art/{name}.jpg\"")]);
             let asked = Incoming {
                 method: "GET".into(),
