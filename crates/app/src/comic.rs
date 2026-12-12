@@ -10,8 +10,8 @@ use std::process::{Command, Stdio};
 use sanggar_ad::raster::Picture;
 use sanggar_ad::storyboard::Area;
 use sanggar_core::comic::{
-    Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH, caption_svg,
-    clean_line, end_svg, movement, place_svg, scene_svg, vary, view, word_times,
+    Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH, beats, caption_svg,
+    clean_line, end_svg, movement, place_svg, reframe, scene_svg, vary, view, word_times,
 };
 use sanggar_core::story::caption_chunks;
 
@@ -84,7 +84,9 @@ pub fn instructions() -> String {
      village, then city), new things appear, and each face shows a new feeling. Begin with a hook, alternate wide pictures \
      (crowd, lone, empty) with close ones, show the thing the line talks about with 'setting' \
      and 'prop', let the face and the mood follow the feeling, and end on the moment that makes \
-     the viewer want the next episode. Invent your own characters and events; keep the story \
+     the viewer want the next episode. The hero is cast number 0 and is the 'who' of most close and \
+     lone pictures, so the viewer follows one person; things must fit the place: a boat only on \
+     the sea, a rod only at sea or on ice, no house or well on sea or ice. Invent your own characters and events; keep the story \
      respectful and never show a real person."
         .to_owned()
 }
@@ -245,7 +247,7 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
                 shot,
                 face,
                 who,
-                prop,
+                prop: prop.on(setting),
                 line,
             })
         })
@@ -498,6 +500,7 @@ pub fn render(
             |(_, seconds)| *seconds,
         );
         let seconds = scene_seconds(spoken);
+        let cuts = beats(seconds);
         let master = painted(&scene_svg(scene, &comic.cast, n))?;
         let times = word_times(&scene.line, spoken.max(0.5));
         let chunks = chunked(&scene.line);
@@ -505,7 +508,13 @@ pub fn render(
         let frames = (seconds * f64::from(FPS)).round() as u32;
         for frame in 0..frames {
             let second = f64::from(frame) / f64::from(FPS);
-            let (share, left, top) = view(movement(scene, n), second, seconds);
+            // A long scene is cut again so that no shot is held for more than about 3 s.
+            let each = seconds / f64::from(cuts);
+            let beat = ((second / each) as u32).min(cuts - 1);
+            let (share, left, top) = reframe(
+                beat,
+                view(movement(scene, n), second - f64::from(beat) * each, each),
+            );
             let (w, h, share) = (WIDTH as f32, HEIGHT as f32, share as f32);
             let area = Area {
                 x: w * (1.0 - share) * left as f32,
@@ -694,7 +703,8 @@ mod tests {
         let third = comic.scenes.get(2);
         assert_eq!(
             third.map(|s| (s.setting, s.prop, s.shot)),
-            Some((Setting::Desert, Prop::Boat, Shot::Lone { melting: true }))
+            // The agent asked for a boat in the desert: a boat cannot be there, so it is dropped.
+            Some((Setting::Desert, Prop::None, Shot::Lone { melting: true }))
         );
         assert!(read_draft("not json").is_err());
         assert!(read_draft(r#"{"scenes":[]}"#).is_err());

@@ -66,6 +66,61 @@ pub enum Prop {
     Well,
 }
 
+impl Prop {
+    /// Whether this thing can exist in `setting`: a boat floats on water, a fishing rod needs
+    /// water or ice to fish through, and nothing is built or planted on open sea.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn fits(self, setting: Setting) -> bool {
+        match self {
+            Self::None => true,
+            Self::Boat => setting == Setting::Sea,
+            Self::Rod => matches!(setting, Setting::Sea | Setting::Ice),
+            Self::Fire => setting != Setting::Sea,
+            Self::House | Self::Well => !matches!(setting, Setting::Sea | Setting::Ice),
+            Self::Tree => !matches!(setting, Setting::Sea | Setting::Ice | Setting::City),
+        }
+    }
+
+    /// This thing if it fits `setting`, otherwise nothing, so no picture shows a house on the
+    /// sea or a boat in the desert.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn on(self, setting: Setting) -> Self {
+        if self.fits(setting) { self } else { Self::None }
+    }
+}
+
+/// How many cuts a scene of `seconds` needs so that no shot is held longer than about three
+/// seconds: one to three.
+///
+/// # Complexity
+/// O(1).
+#[must_use]
+pub fn beats(seconds: f64) -> u32 {
+    ((seconds / 3.0).ceil() as u32).clamp(1, 3)
+}
+
+/// The camera for beat `beat` of a scene: the first beat keeps the scene's view, later ones cut
+/// to a tighter, shifted framing so the cut is seen.
+///
+/// # Complexity
+/// O(1).
+#[must_use]
+pub fn reframe(beat: u32, (share, left, top): (f64, f64, f64)) -> (f64, f64, f64) {
+    if beat == 0 {
+        return (share, left, top);
+    }
+    let odd = beat % 2 == 1;
+    let tight = if odd { 0.62 } else { 0.78 };
+    let side = if odd { 0.2 } else { 0.8 };
+    (share * tight, side, 0.45)
+}
+
 /// How a face looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
@@ -592,28 +647,33 @@ mod tests {
 
     #[test]
     fn a_prop_is_drawn_only_when_asked_and_not_over_a_face() {
-        let bare = scene_svg(&scene(Shot::Empty), &[], 0);
-        for prop in [
-            Prop::Boat,
-            Prop::Fire,
-            Prop::House,
-            Prop::Tree,
-            Prop::Rod,
-            Prop::Well,
+        // A rod is drawn only in a hand, so it has its own test below.
+        for (prop, setting) in [
+            (Prop::Boat, Setting::Sea),
+            (Prop::Fire, Setting::Village),
+            (Prop::House, Setting::Village),
+            (Prop::Tree, Setting::Village),
+            (Prop::Well, Setting::Village),
         ] {
-            let with = Scene {
-                prop,
+            let place = Scene {
+                setting,
                 ..scene(Shot::Empty)
             };
-            assert_ne!(scene_svg(&with, &[], 0), bare);
+            let with = Scene {
+                prop,
+                ..place.clone()
+            };
+            assert_ne!(scene_svg(&with, &[], 0), scene_svg(&place, &[], 0));
             let face = Scene {
                 prop,
+                setting,
                 ..scene(Shot::Close)
             };
-            assert_eq!(
-                scene_svg(&face, &[], 0),
-                scene_svg(&scene(Shot::Close), &[], 0)
-            );
+            let bare = Scene {
+                setting,
+                ..scene(Shot::Close)
+            };
+            assert_eq!(scene_svg(&face, &[], 0), scene_svg(&bare, &[], 0));
         }
     }
 
@@ -799,5 +859,58 @@ mod tests {
     fn text_with_markup_cannot_break_a_card() {
         let svg = place_svg("a<b>&c", "x");
         assert!(svg.contains("A&lt;B&gt;&amp;C") && svg.matches("<svg").count() == 1);
+    }
+
+    #[test]
+    fn a_thing_only_exists_where_it_belongs() {
+        assert!(Prop::Boat.fits(Setting::Sea));
+        assert_eq!(Prop::Boat.on(Setting::Desert), Prop::None);
+        assert_eq!(Prop::House.on(Setting::Sea), Prop::None);
+        assert_eq!(Prop::Rod.on(Setting::Forest), Prop::None);
+        assert_eq!(Prop::Rod.on(Setting::Ice), Prop::Rod);
+        assert_eq!(Prop::Fire.on(Setting::Village), Prop::Fire);
+    }
+
+    #[test]
+    fn a_long_scene_is_cut_and_the_cut_is_seen() {
+        assert_eq!(beats(2.0), 1);
+        assert_eq!(beats(3.1), 2);
+        assert_eq!(beats(30.0), 3);
+        let first = (0.9, 0.5, 0.5);
+        assert_eq!(reframe(0, first), first);
+        assert!(reframe(1, first).0 < first.0 * 0.7);
+        assert_ne!(reframe(1, first), reframe(2, first));
+    }
+
+    fn lone_scene(setting: Setting, prop: Prop) -> Scene {
+        Scene {
+            mood: Mood::Dusk,
+            setting,
+            shot: Shot::Lone { melting: false },
+            face: Face::Calm,
+            who: 0,
+            prop,
+            line: "x".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_person_has_two_legs_and_two_hands() {
+        let svg = scene_svg(
+            &lone_scene(Setting::Desert, Prop::None),
+            &[Character::default()],
+            0,
+        );
+        assert_eq!(svg.matches("#2a2220").count(), 2, "two shoes");
+        assert!(svg.matches("<circle").count() >= 2, "two hands");
+    }
+
+    #[test]
+    fn nobody_stands_on_the_sea_and_a_rod_is_held() {
+        let cast = [Character::default()];
+        let sea = scene_svg(&lone_scene(Setting::Sea, Prop::Rod), &cast, 0);
+        assert!(sea.contains("#8a5a34"), "a figure at sea sits in a boat");
+        let dry = scene_svg(&lone_scene(Setting::Desert, Prop::Boat), &cast, 0);
+        assert!(!dry.contains("#f1e7d0"), "no sail in the desert");
     }
 }
