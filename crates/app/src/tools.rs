@@ -323,6 +323,38 @@ pub fn read_times(text: &str) -> Option<Vec<(f64, f64)>> {
     times.filter(|times| !times.is_empty())
 }
 
+/// The emotion tag a spoken style is acted with when ElevenLabs reads it.
+///
+/// # Complexity
+/// O(n) in the length of the description.
+pub fn feeling_of(manner: &str) -> &'static str {
+    let manner = manner.to_lowercase();
+    if manner.contains("energetic") {
+        "[excited]"
+    } else if manner.contains("serious") {
+        "[serious]"
+    } else {
+        ""
+    }
+}
+
+/// Lines of speech laid one after another with `gap` seconds between them: the whole sound
+/// and when each line starts and ends.
+///
+/// # Complexity
+/// O(n) samples.
+pub fn join_spoken(rate: u32, lines: &[Vec<i16>], gap: f64) -> (Vec<i16>, Vec<(f64, f64)>) {
+    let silence = vec![0i16; (gap * f64::from(rate)) as usize];
+    let (mut sound, mut times) = (Vec::new(), Vec::new());
+    for line in lines {
+        let start = sound.len() as f64 / f64::from(rate);
+        sound.extend_from_slice(line);
+        times.push((start, sound.len() as f64 / f64::from(rate)));
+        sound.extend_from_slice(&silence);
+    }
+    (sound, times)
+}
+
 /// The arguments that make `ffmpeg` join clips over a sound.
 ///
 /// # Complexity
@@ -641,6 +673,52 @@ fn complaint(name: &str, output: &std::process::Output) -> String {
 }
 
 impl SystemTools {
+    /// The narrator the person chose; the voice program of this machine unless they chose
+    /// ElevenLabs.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn narrator(&self) -> crate::speech::Speech {
+        crate::speech::Speech::load(&self.home.join("speech.json"))
+    }
+
+    /// Has ElevenLabs read `text` acted in `manner` into the MP3 file `out`.
+    ///
+    /// # Complexity
+    /// O(n) in the text; the service dominates.
+    fn speak_cloud(
+        &self,
+        speech: &crate::speech::Speech,
+        text: &str,
+        manner: &str,
+        out: &Path,
+    ) -> Result<(), String> {
+        speech.speak(&speech.with_feeling(feeling_of(manner), text), out)
+    }
+
+    /// The samples of a sound file, as mono 24 kHz.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the sound.
+    fn samples(&self, file: &Path) -> Result<Vec<i16>, String> {
+        let decoded = Command::new(self.video_tool()?)
+            .args(["-v", "error", "-i"])
+            .arg(file)
+            .args(["-f", "s16le", "-ar", "24000", "-ac", "1", "-"])
+            .output()
+            .map_err(|e| format!("ffmpeg did not start: {e}"))?;
+        if !decoded.status.success() {
+            return Err(complaint("ffmpeg", &decoded));
+        }
+        Ok(decoded
+            .stdout
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b))
+            .collect())
+    }
+
     /// Has the voice program say `text` into `out`.
     ///
     /// # Complexity
@@ -846,6 +924,12 @@ impl Tools for SystemTools {
     /// # Complexity
     /// O(n) in the length of the speech.
     fn narrate(&self, text: &str, manner: &str, music: &Path, out: &Path) -> Result<(), String> {
+        let speech = self.narrator();
+        if speech.is_cloud() {
+            let said = out.with_extension("voice.mp3");
+            self.speak_cloud(&speech, text, manner, &said)?;
+            return self.mix(music, &said, out);
+        }
         let said = out.with_extension("voice.wav");
         self.say(text, manner, &said)?;
         self.mix(music, &said, out)
@@ -861,6 +945,22 @@ impl Tools for SystemTools {
         manner: &str,
         out: &Path,
     ) -> Result<Vec<(f64, f64)>, String> {
+        let speech = self.narrator();
+        if speech.is_cloud() {
+            let mut spoken = Vec::new();
+            for (n, line) in lines.iter().enumerate() {
+                let file = out.with_extension(format!("line{n}.mp3"));
+                self.speak_cloud(&speech, line, manner, &file)?;
+                spoken.push(self.samples(&file)?);
+                let _ = std::fs::remove_file(&file);
+            }
+            let (sound, times) = join_spoken(24_000, &spoken, 0.25);
+            std::fs::write(out, sanggar_media::wav::mono(24_000, &sound))
+                .map_err(|e| e.to_string())?;
+            let noted: String = times.iter().map(|(a, b)| format!("{a} {b}\n")).collect();
+            std::fs::write(out.with_extension("times"), noted).map_err(|e| e.to_string())?;
+            return Ok(times);
+        }
         let marked: Vec<String> = lines.iter().map(|line| format!("> {line}")).collect();
         self.say(&marked.join("\n"), manner, out)?;
         let noted = std::fs::read_to_string(out.with_extension("times"))
@@ -1209,6 +1309,26 @@ impl Drop for Ffmpeg {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_spoken_style_becomes_an_emotion_tag_only_when_it_has_one() {
+        assert_eq!(
+            feeling_of("A young man, energetic and excited advertising voice"),
+            "[excited]"
+        );
+        assert_eq!(
+            feeling_of("A middle-aged man, deep serious voice"),
+            "[serious]"
+        );
+        assert_eq!(feeling_of("A young woman, friendly and warm voice"), "");
+    }
+
+    #[test]
+    fn spoken_lines_are_joined_with_a_gap_and_timed() {
+        let (sound, times) = join_spoken(10, &[vec![1; 20], vec![2; 10]], 0.5);
+        assert_eq!(times, vec![(0.0, 2.0), (2.5, 3.5)]);
+        assert_eq!(sound.len(), 20 + 5 + 10 + 5);
+    }
+
     use super::*;
 
     #[test]
