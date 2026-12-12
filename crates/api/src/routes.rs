@@ -880,6 +880,15 @@ mod tests {
     }
 
     #[test]
+    fn the_narrator_panel_serves_every_style_and_says_the_words_go_to_the_cloud() {
+        has(&["for every video you make", "are sent to ElevenLabs"]);
+        assert!(
+            !PAGE.contains("for comics"),
+            "the voice is not only for comics"
+        );
+    }
+
+    #[test]
     fn the_steps_are_named_for_screen_readers_and_a_clean_report_is_not_overclaimed() {
         has(&[
             "Step ${step}: ${label}",

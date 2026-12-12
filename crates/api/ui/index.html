@@ -674,7 +674,7 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
   <label for="comicRef" id="comicRefLabel">Video to follow in style <span class="meta">optional, only its format is imitated, never its story</span></label>
   <input id="comicRef" type="file" accept="video/*">
   <div id="comicOnly">
-  <h3>Narrator <span class="meta">for comics</span></h3>
+  <h3>Narrator <span class="meta">for every video you make</span></h3>
   <div class="row">
     <label>Voice from <select id="comicProvider"><option value="system">This Mac</option><option value="elevenlabs">ElevenLabs</option></select></label>
     <label id="comicVoiceBox" hidden>Voice <select id="comicVoice"></select></label>
@@ -1311,7 +1311,7 @@ const comicer = (() => {
   const sync = () => {
     $("comicGo").disabled = !$("comicTopic").value.trim();
     $("comicGo").textContent = !$("comicTopic").value.trim() ? "Write a topic first" : gaya === "comic" ? "Make the comic" : "Continue";
-    $("comicOnly").hidden = $("comicRef").hidden = $("comicRefLabel").hidden = gaya !== "comic";
+    $("comicRef").hidden = $("comicRefLabel").hidden = gaya !== "comic";
   };
   document.querySelectorAll("[data-gaya]").forEach((chip) => {
     chip.onclick = () => {
@@ -1338,7 +1338,7 @@ const comicer = (() => {
       $("comicVoiceNote").textContent = `Put your ElevenLabs key in ${shown.key_variable} (home/cloud.env) and restart. It is never shown or saved here.`;
       return;
     }
-    $("comicVoiceNote").textContent = "Each scene is acted with the feeling of its picture. The text of the story is sent to ElevenLabs.";
+    $("comicVoiceNote").textContent = "Comic scenes are acted with the feeling of their picture; other styles use their tone. The words of the video are sent to ElevenLabs.";
     if (!state.voices) state.voices = (await api("GET", "/api/speech/voices")).voices;
     $("comicVoice").replaceChildren(...state.voices.map((v) => {
       const option = element("option", `${v.name}${v.about ? " · " + v.about : ""}`);
