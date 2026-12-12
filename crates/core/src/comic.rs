@@ -8,28 +8,21 @@
 
 use std::fmt::Write as _;
 
+mod art;
+
 /// Width of every picture, in drawing units. The renderer scales to any size of this shape.
 pub const WIDTH: f64 = 720.0;
 
 /// Height of every picture, in drawing units.
 pub const HEIGHT: f64 = 1280.0;
 
-/// Where the ground meets the sky.
-const HORIZON: f64 = 700.0;
-
 /// Outline colour of everything drawn.
 const INK: &str = "#1b1210";
-
-/// Skin tones of the crowd, picked in turn.
-const SKINS: [&str; 3] = ["#f6e3cf", "#efd3b6", "#e8c9a6"];
-
-/// Shirt colours of the crowd, picked in turn.
-const SHIRTS: [&str; 5] = ["#2f6f6a", "#6b6a3a", "#7a3b32", "#3b4f73", "#8a6a3c"];
 
 /// The light of a scene.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mood {
-    /// A low orange sun over warm sand.
+    /// A low orange sun.
     Dusk,
     /// Grey rain and a dark sky.
     Storm,
@@ -37,25 +30,102 @@ pub enum Mood {
     Night,
 }
 
+/// Where a scene happens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// Sand and far hills.
+    Desert,
+    /// Open water.
+    Sea,
+    /// A frozen plain with cracks.
+    Ice,
+    /// Tall buildings with lit windows.
+    City,
+    /// Conifers along the horizon.
+    Forest,
+    /// A row of small houses.
+    Village,
+}
+
+/// A thing a scene is about, drawn in the middle distance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prop {
+    /// Nothing in particular.
+    None,
+    /// A boat with a sail.
+    Boat,
+    /// A campfire.
+    Fire,
+    /// A house.
+    House,
+    /// A tree.
+    Tree,
+    /// A fishing rod and its line.
+    Rod,
+    /// A stone well with a roof.
+    Well,
+}
+
+/// How a face looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// Level brows and a straight mouth.
+    Calm,
+    /// Brows raised in the middle, a frown and tears.
+    Sad,
+    /// Brows drawn down in the middle and a frown.
+    Angry,
+    /// High brows and an open mouth.
+    Afraid,
+    /// A smile.
+    Happy,
+}
+
+/// How a character wears their hair.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hair {
+    /// A short cap of hair.
+    #[default]
+    Short,
+    /// Hair falling to the shoulders.
+    Long,
+    /// None.
+    Bald,
+    /// A headscarf in the colour of the shirt.
+    Scarf,
+}
+
+/// A character who looks the same in every scene.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Character {
+    /// The name, for the writer's sake.
+    pub name: String,
+    /// Skin tone, 0 to 3, light to dark.
+    pub skin: u8,
+    /// The hair.
+    pub hair: Hair,
+    /// Shirt colour, 0 to 5.
+    pub shirt: u8,
+    /// Whether they have a grey beard.
+    pub beard: bool,
+}
+
 /// What a scene shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shot {
-    /// Rows of people seen from behind and above the horizon: more rows, more people.
+    /// Rows of people seen from the front: more rows, more people.
     Crowd {
         /// How many rows stand in the picture.
         rows: u32,
     },
     /// One face filling the frame.
-    Close {
-        /// Whether it cries.
-        tears: bool,
-    },
-    /// A single small figure far off on an empty plain.
+    Close,
+    /// A single small figure far off, maybe melting away.
     Lone {
         /// Whether it is melting into a puddle.
         melting: bool,
     },
-    /// Only the land and the sky.
+    /// Only the land and the sky, and perhaps a thing.
     Empty,
 }
 
@@ -64,260 +134,26 @@ pub enum Shot {
 pub struct Scene {
     /// The light.
     pub mood: Mood,
+    /// Where it happens.
+    pub setting: Setting,
     /// What is shown.
     pub shot: Shot,
+    /// How the face looks, for a close-up, a lone figure or a crowd.
+    pub face: Face,
+    /// Which character of the cast is shown, by number.
+    pub who: usize,
+    /// The thing in the middle distance, for shots without a crowd or a face.
+    pub prop: Prop,
     /// What the narrator says, in the language of the story.
     pub line: String,
 }
 
-/// Colours that make a mood.
-struct Palette {
-    /// Sky at the top.
-    top: &'static str,
-    /// Sky at the horizon.
-    low: &'static str,
-    /// Far hills.
-    hills: &'static str,
-    /// Ground.
-    ground: &'static str,
-    /// Sun or moon, if any.
-    orb: Option<&'static str>,
-}
-
-impl Mood {
-    /// The colours of this mood.
-    ///
-    /// # Complexity
-    /// O(1).
-    fn palette(self) -> Palette {
-        match self {
-            Self::Dusk => Palette {
-                top: "#8e86a8",
-                low: "#e9a56b",
-                hills: "#6c5a73",
-                ground: "#c8873f",
-                orb: Some("#f4c26b"),
-            },
-            Self::Storm => Palette {
-                top: "#3a3a3d",
-                low: "#6f6a66",
-                hills: "#4a4546",
-                ground: "#6b5a45",
-                orb: None,
-            },
-            Self::Night => Palette {
-                top: "#2b2650",
-                low: "#6d5a8c",
-                hills: "#3a3158",
-                ground: "#7a5a4a",
-                orb: Some("#e8e2c8"),
-            },
-        }
-    }
-}
-
-/// A small repeatable source of numbers, so a crowd looks the same every time it is drawn.
-struct Dice(u64);
-
-impl Dice {
-    /// The next number between 0 and 1.
-    ///
-    /// # Complexity
-    /// O(1).
-    fn next(&mut self) -> f64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((self.0 >> 33) as f64) / f64::from(1u32 << 31)
-    }
-}
-
-/// The picture of a scene as SVG, `WIDTH` by `HEIGHT` drawing units.
+/// The picture of a scene as SVG, `WIDTH` by `HEIGHT` drawing units, with `cast` to draw from.
 ///
 /// # Complexity
 /// O(p) in the number of people drawn, which is at most a few hundred.
-pub fn scene_svg(scene: &Scene) -> String {
-    let palette = scene.mood.palette();
-    let mut svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" viewBox="0 0 {WIDTH} {HEIGHT}">"#
-    );
-    sky(&mut svg, &palette);
-    match scene.shot {
-        Shot::Crowd { rows } => crowd(&mut svg, rows),
-        Shot::Close { tears } => close(&mut svg, tears),
-        Shot::Lone { melting } => lone(&mut svg, melting),
-        Shot::Empty => {}
-    }
-    if scene.mood == Mood::Storm {
-        rain(&mut svg);
-    }
-    svg.push_str("</svg>");
-    svg
-}
-
-/// Sky, sun, hills and ground.
-///
-/// # Complexity
-/// O(1).
-fn sky(svg: &mut String, palette: &Palette) {
-    let _ = write!(
-        svg,
-        r#"<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs><rect width="{WIDTH}" height="{HEIGHT}" fill="url(#s)"/>"#,
-        palette.top, palette.low
-    );
-    if let Some(orb) = palette.orb {
-        let _ = write!(
-            svg,
-            r#"<circle cx="560" cy="170" r="48" fill="{orb}" opacity="0.95"/>"#
-        );
-    }
-    let _ = write!(
-        svg,
-        r#"<polygon points="0,{h} 90,{a} 200,{b} 330,{c} 450,{a} 580,{b} 720,{c} 720,{h}" fill="{}"/><rect y="{h}" width="{WIDTH}" height="{g}" fill="{}"/>"#,
-        palette.hills,
-        palette.ground,
-        h = HORIZON,
-        a = HORIZON - 70.0,
-        b = HORIZON - 45.0,
-        c = HORIZON - 95.0,
-        g = HEIGHT - HORIZON,
-    );
-}
-
-/// One person seen from the front, feet on `base`, `height` tall.
-///
-/// # Complexity
-/// O(1).
-fn person(svg: &mut String, x: f64, base: f64, height: f64, look: usize, tears: bool) {
-    let head = height * 0.17;
-    let head_y = base - height + head;
-    let shirt = SHIRTS.get(look % SHIRTS.len()).copied().unwrap_or(INK);
-    let skin = SKINS.get(look % SKINS.len()).copied().unwrap_or(INK);
-    let line = (height * 0.03).max(1.2);
-    let body_w = height * 0.36;
-    let _ = write!(
-        svg,
-        r#"<g class="p" stroke="{INK}" stroke-width="{line:.1}" stroke-linejoin="round">"#
-    );
-    let _ = write!(
-        svg,
-        r##"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{:.1}" fill="#5a4636"/><rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{:.1}" fill="{shirt}"/>"##,
-        x - body_w * 0.4,
-        base - height * 0.3,
-        body_w * 0.8,
-        height * 0.3,
-        line,
-        x - body_w / 2.0,
-        head_y + head * 0.9,
-        body_w,
-        height * 0.45,
-        height * 0.06,
-    );
-    let _ = write!(
-        svg,
-        r#"<circle cx="{x:.1}" cy="{head_y:.1}" r="{head:.1}" fill="{skin}"/><path d="M{:.1},{:.1} A{head:.1},{head:.1} 0 0 1 {:.1},{:.1} Z" fill="{INK}"/>"#,
-        x - head,
-        head_y - head * 0.1,
-        x + head,
-        head_y - head * 0.1,
-    );
-    let eye = head * 0.09;
-    for side in [-1.0, 1.0] {
-        let _ = write!(
-            svg,
-            r#"<circle cx="{:.1}" cy="{:.1}" r="{eye:.1}" fill="{INK}" stroke="none"/>"#,
-            x + side * head * 0.38,
-            head_y + head * 0.2,
-        );
-        if tears {
-            let _ = write!(
-                svg,
-                r##"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" fill="#8cc4e8" stroke="none"/>"##,
-                x + side * head * 0.5,
-                head_y + head * 0.5,
-                eye,
-                eye * 2.2,
-            );
-        }
-    }
-    svg.push_str("</g>");
-}
-
-/// Rows of people, the far ones small and the near ones large, drawn far to near.
-///
-/// # Complexity
-/// O(r w) for r rows of at most w people.
-fn crowd(svg: &mut String, rows: u32) {
-    let rows = rows.clamp(1, 12);
-    let mut dice = Dice(7);
-    for row in 0..rows {
-        let depth = f64::from(row) / f64::from(rows.max(2) - 1).max(1.0);
-        let height = 60.0 + 260.0 * depth * depth;
-        let base = HORIZON + 40.0 + (HEIGHT - HORIZON - 40.0) * depth.powf(1.4);
-        let step = height * 0.42;
-        let mut x = -step * 0.3;
-        while x < WIDTH + step {
-            let look = (dice.next() * 100.0) as usize;
-            let jitter = (dice.next() - 0.5) * step * 0.3;
-            person(svg, x + jitter, base, height, look, false);
-            x += step;
-        }
-    }
-}
-
-/// A face filling the frame.
-///
-/// # Complexity
-/// O(1).
-fn close(svg: &mut String, tears: bool) {
-    person(svg, WIDTH / 2.0, HEIGHT + 260.0, 1500.0, 0, tears);
-}
-
-/// One small figure far off, in a dark robe, maybe melting.
-///
-/// # Complexity
-/// O(1).
-fn lone(svg: &mut String, melting: bool) {
-    let (x, base) = (WIDTH / 2.0, HORIZON + 120.0);
-    if melting {
-        let _ = write!(
-            svg,
-            r##"<ellipse cx="{x}" cy="{base}" rx="120" ry="22" fill="#f3e6d2" stroke="{INK}" stroke-width="3"/>"##
-        );
-    }
-    let height = if melting { 120.0 } else { 220.0 };
-    let _ = write!(
-        svg,
-        r##"<g stroke="{INK}" stroke-width="3" stroke-linejoin="round"><path d="M{:.1},{base:.1} L{:.1},{:.1} L{:.1},{:.1} L{:.1},{base:.1} Z" fill="#2a2326"/><circle cx="{x}" cy="{:.1}" r="{:.1}" fill="#c64a38"/></g>"##,
-        x - height * 0.3,
-        x - height * 0.18,
-        base - height * 0.8,
-        x + height * 0.18,
-        base - height * 0.8,
-        x + height * 0.3,
-        base - height * 0.9,
-        height * 0.14,
-    );
-}
-
-/// Slanting rain over everything.
-///
-/// # Complexity
-/// O(1): a fixed number of streaks.
-fn rain(svg: &mut String) {
-    let mut dice = Dice(11);
-    svg.push_str(r##"<g stroke="#d8dde0" stroke-width="2" opacity="0.45">"##);
-    for _ in 0..120 {
-        let (x, y) = (dice.next() * WIDTH, dice.next() * HEIGHT);
-        let _ = write!(
-            svg,
-            r#"<line x1="{x:.0}" y1="{y:.0}" x2="{:.0}" y2="{:.0}"/>"#,
-            x - 14.0,
-            y + 42.0
-        );
-    }
-    svg.push_str("</g>");
+pub fn scene_svg(scene: &Scene, cast: &[Character]) -> String {
+    art::picture(scene, cast)
 }
 
 /// The text with the characters XML does not allow made safe.
@@ -464,29 +300,151 @@ mod tests {
         svg.matches(r#"class="p""#).count()
     }
 
+    fn scene(shot: Shot) -> Scene {
+        Scene {
+            mood: Mood::Dusk,
+            setting: Setting::Desert,
+            shot,
+            face: Face::Calm,
+            who: 0,
+            prop: Prop::None,
+            line: String::new(),
+        }
+    }
+
     #[test]
     fn more_rows_put_more_people_in_the_crowd() {
-        let few = scene_svg(&Scene {
-            mood: Mood::Dusk,
-            shot: Shot::Crowd { rows: 2 },
-            line: String::new(),
-        });
-        let many = scene_svg(&Scene {
-            mood: Mood::Dusk,
-            shot: Shot::Crowd { rows: 8 },
-            line: String::new(),
-        });
+        let few = scene_svg(&scene(Shot::Crowd { rows: 2 }), &[]);
+        let many = scene_svg(&scene(Shot::Crowd { rows: 8 }), &[]);
         assert!(people(&many) > people(&few) && people(&few) > 0);
     }
 
     #[test]
     fn a_crowd_is_drawn_the_same_way_twice() {
-        let scene = Scene {
-            mood: Mood::Dusk,
-            shot: Shot::Crowd { rows: 5 },
-            line: String::new(),
+        let one = scene(Shot::Crowd { rows: 5 });
+        assert_eq!(scene_svg(&one, &[]), scene_svg(&one, &[]));
+    }
+
+    #[test]
+    fn every_setting_has_its_own_land() {
+        let all = [
+            Setting::Desert,
+            Setting::Sea,
+            Setting::Ice,
+            Setting::City,
+            Setting::Forest,
+            Setting::Village,
+        ];
+        let drawn: Vec<String> = all
+            .iter()
+            .map(|&setting| {
+                scene_svg(
+                    &Scene {
+                        setting,
+                        ..scene(Shot::Empty)
+                    },
+                    &[],
+                )
+            })
+            .collect();
+        for (n, one) in drawn.iter().enumerate() {
+            assert!(drawn.iter().skip(n + 1).all(|other| other != one));
+        }
+    }
+
+    #[test]
+    fn a_prop_is_drawn_only_when_asked_and_not_over_a_face() {
+        let bare = scene_svg(&scene(Shot::Empty), &[]);
+        for prop in [
+            Prop::Boat,
+            Prop::Fire,
+            Prop::House,
+            Prop::Tree,
+            Prop::Rod,
+            Prop::Well,
+        ] {
+            let with = Scene {
+                prop,
+                ..scene(Shot::Empty)
+            };
+            assert_ne!(scene_svg(&with, &[]), bare);
+            let face = Scene {
+                prop,
+                ..scene(Shot::Close)
+            };
+            assert_eq!(scene_svg(&face, &[]), scene_svg(&scene(Shot::Close), &[]));
+        }
+    }
+
+    #[test]
+    fn only_a_sad_face_cries_and_each_face_differs() {
+        let cry = |face| {
+            let one = Scene {
+                face,
+                ..scene(Shot::Close)
+            };
+            scene_svg(&one, &[]).matches("#8cc4e8").count()
         };
-        assert_eq!(scene_svg(&scene), scene_svg(&scene));
+        assert!(cry(Face::Sad) > 0);
+        assert_eq!(cry(Face::Calm) + cry(Face::Angry) + cry(Face::Happy), 0);
+        let faces = [
+            Face::Calm,
+            Face::Sad,
+            Face::Angry,
+            Face::Afraid,
+            Face::Happy,
+        ]
+        .map(|face| {
+            scene_svg(
+                &Scene {
+                    face,
+                    ..scene(Shot::Close)
+                },
+                &[],
+            )
+        });
+        for (n, one) in faces.iter().enumerate() {
+            assert!(faces.iter().skip(n + 1).all(|other| other != one));
+        }
+    }
+
+    #[test]
+    fn a_character_looks_the_same_in_every_scene_and_unlike_another() {
+        let cast = [
+            Character {
+                name: "A".into(),
+                skin: 3,
+                shirt: 5,
+                hair: Hair::Scarf,
+                ..Character::default()
+            },
+            Character {
+                name: "B".into(),
+                skin: 0,
+                shirt: 1,
+                beard: true,
+                ..Character::default()
+            },
+        ];
+        let draw = |who| {
+            scene_svg(
+                &Scene {
+                    who,
+                    ..scene(Shot::Close)
+                },
+                &cast,
+            )
+        };
+        assert_eq!(draw(0), draw(0));
+        assert_ne!(draw(0), draw(1));
+        let lone = scene_svg(
+            &Scene {
+                who: 1,
+                ..scene(Shot::Lone { melting: false })
+            },
+            &cast,
+        );
+        assert!(lone.contains("#8c8c8c"));
     }
 
     #[test]

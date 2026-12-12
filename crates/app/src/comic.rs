@@ -10,8 +10,8 @@ use std::process::{Command, Stdio};
 use sanggar_ad::raster::Picture;
 use sanggar_ad::storyboard::Area;
 use sanggar_core::comic::{
-    HEIGHT, Mood, Scene, Shot, WIDTH, caption_svg, end_svg, place_svg, push_in, scene_svg,
-    word_times,
+    Character, Face, HEIGHT, Hair, Mood, Prop, Scene, Setting, Shot, WIDTH, caption_svg, end_svg,
+    place_svg, push_in, scene_svg, word_times,
 };
 use sanggar_core::story::caption_chunks;
 
@@ -44,12 +44,17 @@ pub struct Comic {
     pub question: String,
     /// What the red button on the closing card says.
     pub next: String,
+    /// The recurring characters, drawn the same way in every scene.
+    pub cast: Vec<Character>,
     /// The scenes, in order.
     pub scenes: Vec<Scene>,
 }
 
 /// The most scenes a comic has.
 const MOST_SCENES: usize = 16;
+
+/// The most characters a comic has.
+const MOST_CAST: usize = 4;
 
 /// How to write a motion comic: a story told in flat pictures read by a narrator.
 ///
@@ -59,18 +64,24 @@ pub fn instructions() -> String {
     "You write a short vertical motion comic: a serial episode told in flat vector pictures \
      that a narrator reads, one short line per picture. Answer with JSON only. 'place' is the \
      name of where it happens, at most three words; 'episode' names the series and episode, \
-     such as 'Penantian Hujan - Musim 1 Episode 1'; 'scenes' is 8 to 14 items; 'question' is \
-     the cliffhanger the closing card asks, a sentence of at most 12 words; 'next' is what the \
-     button to the next episode says. Each scene has 'line', the narration: one emotion and \
-     at most 8 words, in exactly the language of the request. Each scene also picks 'shot': \
-     'crowd' (many people seen from the front, set 'rows' from 3 to 10 for how many), 'close' \
-     (one big face; set 'flag' true if it cries), 'lone' (one small figure far away on an empty \
-     plain; set 'flag' true if it is melting away) or 'empty' (only land and sky). And it picks \
-     'mood': 'dusk' (warm orange evening), 'storm' (grey rain) or 'night' (violet). Begin with \
-     a hook, alternate wide pictures (crowd, lone, empty) with close ones, let the mood change \
-     as the tension changes, and end on the moment that makes the viewer want the next episode. \
-     Invent your own characters and events; keep the story respectful and never show a real \
-     person."
+     such as 'Penantian Hujan - Musim 1 Episode 1'; 'question' is the cliffhanger the closing \
+     card asks, at most 12 words; 'next' is what the button to the next episode says. \
+     'cast' lists 1 to 4 recurring characters, each drawn the same way in every picture: \
+     'name', 'skin' 0 to 3 (light to dark), 'hair' short, long, bald or scarf, 'shirt' 0 to 5 \
+     (a colour), 'beard' true for an old man. 'scenes' is 8 to 14 items. Each scene has 'line', \
+     the narration: one emotion and at most 8 words, in exactly the language of the request. \
+     'shot' is 'crowd' (many people seen from the front, 'rows' 3 to 10), 'close' (one big \
+     face of the character 'who', the number of a cast member), 'lone' (one small figure \
+     'who' far away; 'melting' true if it melts away) or 'empty' (only land and sky). \
+     'setting' is desert, sea, ice, city, forest or village: pick the one the story is in. \
+     'face' is calm, sad (it cries), angry, afraid or happy, and shows on a close-up, a lone \
+     figure and the people of a crowd. 'prop' is the thing the story is about, drawn on empty \
+     and lone pictures: none, boat, fire, house, tree, rod or well. 'mood' is dusk (warm \
+     evening), storm (grey rain) or night (violet). Begin with a hook, alternate wide pictures \
+     (crowd, lone, empty) with close ones, show the thing the line talks about with 'setting' \
+     and 'prop', let the face and the mood follow the feeling, and end on the moment that makes \
+     the viewer want the next episode. Invent your own characters and events; keep the story \
+     respectful and never show a real person."
         .to_owned()
 }
 
@@ -80,22 +91,40 @@ pub fn instructions() -> String {
 /// O(1).
 pub fn schema() -> serde_json::Value {
     let text = |most: u32| serde_json::json!({ "type": "string", "maxLength": most });
+    let number =
+        |most: u32| serde_json::json!({ "type": "integer", "minimum": 0, "maximum": most });
     serde_json::json!({
         "type": "object",
-        "required": ["place", "episode", "question", "next", "scenes"],
+        "required": ["place", "episode", "question", "next", "cast", "scenes"],
         "properties": {
             "place": text(30), "episode": text(60), "question": text(90), "next": text(30),
+            "cast": {
+                "type": "array", "minItems": 1, "maxItems": MOST_CAST,
+                "items": {
+                    "type": "object",
+                    "required": ["name", "skin", "hair", "shirt"],
+                    "properties": {
+                        "name": text(30), "skin": number(3), "shirt": number(5),
+                        "hair": { "enum": ["short", "long", "bald", "scarf"] },
+                        "beard": { "type": "boolean" }
+                    }
+                }
+            },
             "scenes": {
                 "type": "array", "minItems": 4, "maxItems": MOST_SCENES,
                 "items": {
                     "type": "object",
-                    "required": ["line", "shot", "mood"],
+                    "required": ["line", "shot", "mood", "setting"],
                     "properties": {
                         "line": text(90),
                         "shot": { "enum": ["crowd", "close", "lone", "empty"] },
                         "mood": { "enum": ["dusk", "storm", "night"] },
+                        "setting": { "enum": ["desert", "sea", "ice", "city", "forest", "village"] },
+                        "face": { "enum": ["calm", "sad", "angry", "afraid", "happy"] },
+                        "prop": { "enum": ["none", "boat", "fire", "house", "tree", "rod", "well"] },
+                        "who": number(3),
                         "rows": { "type": "integer", "minimum": 1, "maximum": 12 },
-                        "flag": { "type": "boolean" }
+                        "melting": { "type": "boolean" }
                     }
                 }
             }
@@ -103,13 +132,20 @@ pub fn schema() -> serde_json::Value {
     })
 }
 
-/// The comic in the agent's answer, every text cut to what a card allows.
+/// The comic in the agent's answer, every text cut to what a card allows and every choice
+/// that is not known replaced by a plain one.
 ///
 /// # Complexity
 /// O(n) in the length of the answer.
 pub fn read_draft(answer: &str) -> Result<Comic, String> {
     let found: serde_json::Value =
         serde_json::from_str(answer).map_err(|_| "the agent did not answer with JSON")?;
+    let word = |one: &serde_json::Value, key: &str| -> String {
+        one.get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
     let tidy = |value: Option<&serde_json::Value>, most: usize| -> String {
         let words = value.and_then(serde_json::Value::as_str).unwrap_or("");
         words
@@ -120,6 +156,30 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
             .take(most)
             .collect()
     };
+    let number = |one: &serde_json::Value, key: &str, most: u64| -> u64 {
+        one.get(key)
+            .and_then(serde_json::Value::as_u64)
+            .map_or(0, |n| n.min(most))
+    };
+    let cast: Vec<Character> = found
+        .get("cast")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(MOST_CAST)
+        .map(|one| Character {
+            name: tidy(one.get("name"), 30),
+            skin: number(one, "skin", 3) as u8,
+            shirt: number(one, "shirt", 5) as u8,
+            hair: match word(one, "hair").as_str() {
+                "long" => Hair::Long,
+                "bald" => Hair::Bald,
+                "scarf" => Hair::Scarf,
+                _ => Hair::Short,
+            },
+            beard: one.get("beard").and_then(serde_json::Value::as_bool) == Some(true),
+        })
+        .collect();
     let scenes: Vec<Scene> = found
         .get("scenes")
         .and_then(serde_json::Value::as_array)
@@ -127,24 +187,56 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
         .flatten()
         .filter_map(|one| {
             let line = tidy(one.get("line"), 90);
-            let flag = one.get("flag").and_then(serde_json::Value::as_bool) == Some(true);
-            let rows = one
-                .get("rows")
-                .and_then(serde_json::Value::as_u64)
-                .map_or(5, |n| n.clamp(1, 12) as u32);
-            let shot = match one.get("shot").and_then(serde_json::Value::as_str)? {
-                "crowd" => Shot::Crowd { rows },
-                "close" => Shot::Close { tears: flag },
-                "lone" => Shot::Lone { melting: flag },
+            let rows = number(one, "rows", 12).clamp(1, 12) as u32;
+            let melting = one.get("melting").and_then(serde_json::Value::as_bool) == Some(true);
+            let shot = match word(one, "shot").as_str() {
+                "crowd" => Shot::Crowd {
+                    rows: if rows < 2 { 5 } else { rows },
+                },
+                "close" => Shot::Close,
+                "lone" => Shot::Lone { melting },
                 "empty" => Shot::Empty,
                 _ => return None,
             };
-            let mood = match one.get("mood").and_then(serde_json::Value::as_str) {
-                Some("storm") => Mood::Storm,
-                Some("night") => Mood::Night,
+            let mood = match word(one, "mood").as_str() {
+                "storm" => Mood::Storm,
+                "night" => Mood::Night,
                 _ => Mood::Dusk,
             };
-            (!line.is_empty()).then_some(Scene { mood, shot, line })
+            let setting = match word(one, "setting").as_str() {
+                "sea" => Setting::Sea,
+                "ice" => Setting::Ice,
+                "city" => Setting::City,
+                "forest" => Setting::Forest,
+                "village" => Setting::Village,
+                _ => Setting::Desert,
+            };
+            let face = match word(one, "face").as_str() {
+                "sad" => Face::Sad,
+                "angry" => Face::Angry,
+                "afraid" => Face::Afraid,
+                "happy" => Face::Happy,
+                _ => Face::Calm,
+            };
+            let prop = match word(one, "prop").as_str() {
+                "boat" => Prop::Boat,
+                "fire" => Prop::Fire,
+                "house" => Prop::House,
+                "tree" => Prop::Tree,
+                "rod" => Prop::Rod,
+                "well" => Prop::Well,
+                _ => Prop::None,
+            };
+            let who = (number(one, "who", 3) as usize).min(cast.len().saturating_sub(1));
+            (!line.is_empty()).then_some(Scene {
+                mood,
+                setting,
+                shot,
+                face,
+                who,
+                prop,
+                line,
+            })
         })
         .take(MOST_SCENES)
         .collect();
@@ -156,6 +248,7 @@ pub fn read_draft(answer: &str) -> Result<Comic, String> {
         episode: tidy(found.get("episode"), 60),
         question: tidy(found.get("question"), 90),
         next: tidy(found.get("next"), 30),
+        cast,
         scenes,
     })
 }
@@ -295,7 +388,7 @@ pub fn render(
             |(_, seconds)| *seconds,
         );
         let seconds = scene_seconds(spoken);
-        let master = painted(&scene_svg(scene))?;
+        let master = painted(&scene_svg(scene, &comic.cast))?;
         let times = word_times(&scene.line, spoken.max(0.5));
         let chunks = chunked(&scene.line);
         let mut captions: HashMap<(usize, usize), Picture> = HashMap::new();
@@ -405,20 +498,27 @@ mod tests {
     #[test]
     fn the_agents_answer_becomes_scenes_and_bad_ones_are_dropped() {
         let answer = r#"{"place":"Gurun","episode":"Ep 1","question":"Siapa?","next":"Lanjut",
-            "scenes":[{"line":"Satu","shot":"crowd","mood":"storm","rows":99},
-                      {"line":"Dua","shot":"close","mood":"night","flag":true},
-                      {"line":"Tiga","shot":"lone","mood":"dusk","flag":true},
+            "cast":[{"name":"Darma","skin":9,"hair":"scarf","shirt":2,"beard":true}],
+            "scenes":[{"line":"Satu","shot":"crowd","mood":"storm","setting":"sea","rows":99},
+                      {"line":"Dua","shot":"close","mood":"night","setting":"ice","face":"sad","who":7},
+                      {"line":"Tiga","shot":"lone","mood":"dusk","setting":"mars","melting":true,"prop":"boat"},
                       {"line":"","shot":"empty","mood":"dusk"},
                       {"line":"Lima","shot":"dragon","mood":"dusk"}]}"#;
         let comic = read_draft(answer).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(comic.scenes.len(), 3);
+        assert_eq!(comic.cast.len(), 1);
         assert_eq!(
-            comic.scenes.first().map(|s| s.shot),
-            Some(Shot::Crowd { rows: 12 })
+            comic.cast.first().map(|c| (c.skin, c.hair, c.beard)),
+            Some((3, Hair::Scarf, true))
         );
+        let first = comic.scenes.first().map(|s| (s.shot, s.setting));
+        assert_eq!(first, Some((Shot::Crowd { rows: 12 }, Setting::Sea)));
+        let second = comic.scenes.get(1);
+        assert_eq!(second.map(|s| (s.face, s.who)), Some((Face::Sad, 0)));
+        let third = comic.scenes.get(2);
         assert_eq!(
-            comic.scenes.get(1).map(|s| (s.mood, s.shot)),
-            Some((Mood::Night, Shot::Close { tears: true }))
+            third.map(|s| (s.setting, s.prop, s.shot)),
+            Some((Setting::Desert, Prop::Boat, Shot::Lone { melting: true }))
         );
         assert!(read_draft("not json").is_err());
         assert!(read_draft(r#"{"scenes":[]}"#).is_err());
