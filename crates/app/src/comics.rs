@@ -80,10 +80,19 @@ impl Comics {
     ///
     /// # Complexity
     /// O(1) to start; the comic itself is O(f p) for f frames of p pixels.
-    pub fn start(&self, topic: &str, ffmpeg: PathBuf) -> Result<u32, String> {
-        let topic = topic.trim().to_owned();
+    pub fn start(
+        &self,
+        topic: &str,
+        reference: Option<&str>,
+        ffmpeg: PathBuf,
+    ) -> Result<u32, String> {
+        let mut topic = topic.trim().to_owned();
         if !(3..=500).contains(&topic.chars().count()) {
             return Err("say what the story is about, in 3 to 500 characters".to_owned());
+        }
+        if let Some(seen) = reference.map(str::trim).filter(|r| !r.is_empty()) {
+            topic.push_str("\n\n");
+            topic.extend(seen.chars().take(1500));
         }
         let id = {
             let mut board = lock(&self.board);
@@ -123,6 +132,25 @@ impl Comics {
     pub fn state(&self, id: u32) -> Option<State> {
         let known = lock(&self.board).get(&id).cloned();
         known.or_else(|| self.video(id).map(|_| State::Done))
+    }
+
+    /// Reads the reference video in `bytes`, which is kept only while it is read.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    pub fn read_reference(
+        &self,
+        bytes: &[u8],
+        ffmpeg: &Path,
+    ) -> Result<crate::reference::Reference, String> {
+        std::fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        let file = self
+            .root
+            .join(format!("reference-{}.tmp", std::process::id()));
+        std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+        let read = crate::reference::analyze(ffmpeg, &file);
+        let _ = std::fs::remove_file(&file);
+        read
     }
 
     /// What measuring the finished video of comic `id` found.
@@ -224,16 +252,27 @@ mod tests {
     #[test]
     fn a_topic_too_short_or_an_unknown_comic_is_refused() {
         let comics = comics("short", "{}");
-        assert!(comics.start("a", PathBuf::from("ffmpeg")).is_err());
+        assert!(comics.start("a", None, PathBuf::from("ffmpeg")).is_err());
         assert_eq!(comics.state(9), None);
         assert_eq!(comics.video(9), None);
+    }
+
+    #[test]
+    fn a_video_that_is_not_one_is_refused_and_nothing_is_kept() {
+        let comics = comics("ref", "{}");
+        let read = comics.read_reference(b"not a video", Path::new("/nonexistent/ffmpeg"));
+        assert!(read.is_err());
+        let left = std::fs::read_dir(&comics.root)
+            .map(|d| d.flatten().count())
+            .unwrap_or(0);
+        assert_eq!(left, 0);
     }
 
     #[test]
     fn an_answer_that_is_not_a_comic_ends_as_a_failure_with_its_reason() {
         let comics = comics("bad", "not json");
         let id = comics
-            .start("a story about rain", PathBuf::from("ffmpeg"))
+            .start("a story about rain", None, PathBuf::from("ffmpeg"))
             .unwrap();
         let mut state = comics.state(id);
         for _ in 0..200 {

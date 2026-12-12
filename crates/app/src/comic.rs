@@ -462,6 +462,14 @@ pub fn integrated(printed: &str) -> Option<f64> {
     })
 }
 
+/// How loud the audio of `file` is, in LUFS, or `None` if it has none.
+///
+/// # Complexity
+/// O(n) in the length of the audio.
+pub fn loudness_of(ffmpeg: &Path, file: &Path) -> Option<f64> {
+    loudness(ffmpeg, file)
+}
+
 /// How loud the audio of `file` is, in LUFS.
 ///
 /// # Complexity

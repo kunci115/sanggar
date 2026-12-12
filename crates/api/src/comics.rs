@@ -21,9 +21,22 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], body: &[u8]) -> Outgo
             let Some(ffmpeg) = studio.tools().ffmpeg_path() else {
                 return refusal(409, "ffmpeg is not installed");
             };
-            match comics.start(topic, ffmpeg) {
+            let reference = asked.get("reference").and_then(Value::as_str);
+            match comics.start(topic, reference, ffmpeg) {
                 Ok(id) => reply(202, &json!({ "id": id })),
                 Err(why) => refusal(409, &why),
+            }
+        }
+        ("POST", ["reference"]) => {
+            let Some(ffmpeg) = studio.tools().ffmpeg_path() else {
+                return refusal(409, "ffmpeg is not installed");
+            };
+            match comics.read_reference(body, &ffmpeg) {
+                Ok(read) => reply(
+                    200,
+                    &json!({ "reference": read, "describe": read.describe() }),
+                ),
+                Err(why) => refusal(400, &why),
             }
         }
         ("GET", [id]) => match id.parse().ok().and_then(|id| comics.state(id)) {

@@ -13,6 +13,7 @@ pub mod machine;
 pub mod paint;
 pub mod publisher;
 pub mod recipes;
+pub mod reference;
 pub mod review;
 pub mod room;
 pub mod setup;
