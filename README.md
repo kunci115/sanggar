@@ -49,6 +49,39 @@ first seconds. Every number was measured on the M5 on 12 December 2026.
   The painted **Story** look (anime, ink, realistic) takes about 3 minutes a scene.
 - Details can be wrong: a stick of chewing gum came out as a pink candy.
 
+## Local against ElevenLabs, one to one
+
+The same ask went to both engines: one first picture (made locally, seed 42), the same words for the
+motion, the same 9:16. Clips are silent previews. **One try each, so read it as an example, not a score.**
+
+![Local Wan 2.2 above, ElevenLabs Veo 3.1 Fast below, from the same first picture](docs/media/compare-1to1-scooter.jpg)
+
+[Local clip](docs/media/scooter-local-wan.mp4) · [ElevenLabs clip](docs/media/scooter-cloud-veo.mp4)
+
+| | Local | ElevenLabs |
+| --- | --- | --- |
+| Engine | Wan 2.2 5B Q4 on this Mac | Veo 3.1 Fast, cloud |
+| Length and size | 2 s, 704x1280 | 4 s, 720x1280 (first 2 s shown) |
+| Time | 263 s, plus 121 s for the first picture | 58 s |
+| Camera | drifted, though told to hold still | held still |
+| The motion asked for (steam) | barely visible | clear |
+| Leaves this Mac | nothing | the prompt and the picture |
+| Cost | none | credits, Pro plan needed |
+
+What the cloud pipeline does that ours does not, and so what to copy:
+
+- **It rewrites your prompt first.** For Veo this cannot be switched off (the service refuses
+  `enhance_prompt: false`). A local step that turns a short prompt into a camera and motion brief is
+  the first thing to try.
+- **It takes a seed, a negative prompt, a first frame and 4 to 8 s.** We have the seed and the first
+  frame; we have no negative prompt, and the local model makes at most 2 s.
+- **It filters.** A first frame that shows a person was refused as "moderated" (nothing charged), so
+  the one to one had to use a scooter. Text to video with a person worked.
+- **Wan is not offered through its API**, so the cloud side is Veo, not the same model.
+
+Both requests come from one description of the clip (`crates/app/src/clipspec.rs`), so the shapes match.
+In the web page, Image & clip has an opt-in panel to make the same prompt at ElevenLabs.
+
 ## Choose how it is made
 
 Every film has a **writer** and a **voice**. All nine pairs below produced a finished video in our
