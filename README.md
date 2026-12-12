@@ -54,9 +54,9 @@ first seconds. Every number was measured on the M5 on 12 December 2026.
 The same ask went to both engines: one first picture (made locally, seed 42), the same words for the
 motion, the same 9:16. Clips are silent previews. **One try each, so read it as an example, not a score.**
 
-![Local Wan 2.2 above, ElevenLabs Veo 3.1 Fast below, from the same first picture](docs/media/compare-1to1-scooter.jpg)
+![Local A (plain words), local B (words rewritten by the local agent) and ElevenLabs Veo 3.1 Fast, from the same first picture](docs/media/compare-1to1-scooter.jpg)
 
-[Local clip](docs/media/scooter-local-wan.mp4) · [ElevenLabs clip](docs/media/scooter-cloud-veo.mp4)
+[Local A](docs/media/scooter-local-wan.mp4) · [Local B, with the prompt director](docs/media/scooter-local-brief.mp4) · [ElevenLabs](docs/media/scooter-cloud-veo.mp4)
 
 | | Local | ElevenLabs |
 | --- | --- | --- |
@@ -68,11 +68,16 @@ motion, the same 9:16. Clips are silent previews. **One try each, so read it as 
 | Leaves this Mac | nothing | the prompt and the picture |
 | Cost | none | credits, Pro plan needed |
 
+**Local B** adds the step ElevenLabs cannot switch off: the local agent rewrites the same words into a
+short camera and motion brief (`crates/app/src/motionbrief.rs`) before Wan reads them. In this one try the
+camera held still and the steam showed, as in the cloud clip, but a second car appeared and drove through
+the street, which nobody asked for. The director helps with the camera; it does not stop Wan from inventing.
+
 What the cloud pipeline does that ours does not, and so what to copy:
 
 - **It rewrites your prompt first.** For Veo this cannot be switched off (the service refuses
-  `enhance_prompt: false`). A local step that turns a short prompt into a camera and motion brief is
-  the first thing to try.
+  `enhance_prompt: false`). We now have that step locally (Local B above); it is not yet wired into the
+  web page.
 - **It takes a seed, a negative prompt, a first frame and 4 to 8 s.** We have the seed and the first
   frame; we have no negative prompt, and the local model makes at most 2 s.
 - **It filters.** A first frame that shows a person was refused as "moderated" (nothing charged), so

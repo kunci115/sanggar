@@ -13,6 +13,7 @@ pub mod explainers;
 pub mod export;
 pub mod layout;
 pub mod machine;
+pub mod motionbrief;
 pub mod paint;
 pub mod pipeline;
 pub mod publisher;
