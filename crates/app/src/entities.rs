@@ -210,7 +210,7 @@ pub(crate) fn tokens(text: &str) -> Vec<String> {
 }
 
 /// The other names each asset goes by, in English and Indonesian.
-const ALIASES: [(&str, &str); 60] = [
+const ALIASES: [(&str, &str); 65] = [
     (
         "person",
         "person people man woman human crowd orang manusia pria wanita kerumunan warga penduduk kaum",
@@ -236,6 +236,11 @@ const ALIASES: [(&str, &str); 60] = [
         "ship",
         "ship boat ark vessel kapal perahu bahtera sampan biduk",
     ),
+    ("train", "train metro mrt lrt krl kereta commuter"),
+    ("station", "station platform stasiun peron halte"),
+    ("tunnel", "tunnel underground terowongan"),
+    ("crane", "crane construction derek proyek konstruksi"),
+    ("excavator", "excavator digger backhoe ekskavator beko"),
     ("coins", "coins coin koin receh"),
     ("money", "money cash salary uang duit gaji"),
     ("wallet", "wallet dompet"),
@@ -540,6 +545,21 @@ mod tests {
             role,
             action: "appear".into(),
         }
+    }
+
+    #[test]
+    fn rail_and_building_works_are_found_by_their_names_in_both_languages() {
+        let policy = Policy::standard();
+        let found = |n: &str, e: &str| resolve(&entity(n, e, Role::Lead), &policy, &|_| None).0;
+        assert_eq!(found("kereta MRT", ""), Resolution::Asset("train"));
+        assert_eq!(found("", "metro train"), Resolution::Asset("train"));
+        assert_eq!(found("stasiun", ""), Resolution::Asset("station"));
+        assert_eq!(found("terowongan", ""), Resolution::Asset("tunnel"));
+        assert_eq!(found("crane proyek", ""), Resolution::Asset("crane"));
+        assert_eq!(
+            found("ekskavator", "digger"),
+            Resolution::Asset("excavator")
+        );
     }
 
     #[test]

@@ -53,7 +53,7 @@ pub const ACTIONS: [&str; 11] = [
 ];
 
 /// Everything that can stand in a scene, with what it can stand for.
-pub const THINGS: [(&str, &str); 60] = [
+pub const THINGS: [(&str, &str); 65] = [
     ("person", "a human"),
     ("tree", "nature, growth"),
     ("plant", "small start, growing"),
@@ -73,6 +73,11 @@ pub const THINGS: [(&str, &str); 60] = [
     ("plane", "flying, travel"),
     ("rocket", "fast growth, launch"),
     ("ship", "sea trade, import"),
+    ("train", "metro or commuter train, rail line"),
+    ("station", "train or metro station, platform"),
+    ("tunnel", "underground line, tunnel"),
+    ("crane", "construction site, building works"),
+    ("excavator", "digging, groundwork"),
     ("coins", "savings, small money"),
     ("money", "salary, cash"),
     ("wallet", "spending money"),

@@ -189,6 +189,65 @@ def ship():
             box((2.6, 0.9, 0.18), (0, 0, 0.12), BLUE, rough=0.1)]
 
 
+# ---------- rail and building works ----------
+
+GLASS = (170, 220, 245)
+
+
+@thing
+def train():
+    """An urban rail train of three cars: white body, blue band, dark windows, a rounded nose."""
+    cars = []
+    for i in range(3):
+        x = -1.45 + i * 1.45
+        cars += [box((1.4, 0.8, 0.95), (x, 0, 0.85), WHITE, bevel=0.14), box((1.4, 0.82, 0.14), (x, 0, 0.72), BLUE, bevel=0.03)]
+        cars += [box((0.26, 0.84, 0.3), (x - 0.45 + j * 0.45, 0, 1.0), GLASS) for j in range(3)]
+        cars += [box((1.3, 0.5, 0.08), (x, 0, 1.36), GREY, bevel=0.03)]
+    cars += [box((0.3, 0.78, 0.7), (2.28, 0, 0.8), WHITE, bevel=0.22), box((0.12, 0.7, 0.3), (2.4, 0, 1.0), GLASS),
+             ball(0.07, (2.45, -0.25, 0.6), YELLOW, glow=0.9), ball(0.07, (2.45, 0.25, 0.6), YELLOW, glow=0.9)]
+    cars += [box((4.9, 0.55, 0.1), (0.4, 0, 0.3), DARK)]
+    return cars
+
+
+@thing
+def station():
+    """A platform with a canopy on posts, a yellow safety line and a name board."""
+    posts = [tube(0.05, 1.5, (x, y, 0.85), GREY) for x in (-1.3, 0.0, 1.3) for y in (-0.5, 0.5)]
+    return [box((3.4, 1.7, 0.3), (0, 0, 0.15), GREY, bevel=0.03), box((3.4, 0.1, 0.02), (0, -0.7, 0.31), YELLOW),
+            box((3.6, 1.5, 0.1), (0, 0, 1.65), BLUE, bevel=0.04), box((1.1, 0.06, 0.34), (0, -0.55, 1.35), WHITE),
+            box((0.5, 0.06, 0.18), (0, -0.58, 1.35), BLUE)] + posts + [box((0.9, 0.35, 0.06), (-0.9, 0.5, 0.5), BROWN)]
+
+
+@thing
+def tunnel():
+    """A tunnel mouth in a bank of earth: a dark opening in an arch of concrete."""
+    arch = []
+    for i in range(9):
+        a = math.pi * i / 8
+        arch.append(box((0.3, 0.9, 0.3), (1.0 * math.cos(a), 0, 0.5 + 1.0 * math.sin(a)), (176, 176, 168), bevel=0.04))
+    return [box((3.2, 1.0, 1.9), (0, 0.3, 0.95), (120, 96, 70), bevel=0.06), box((1.7, 0.2, 1.4), (0, -0.2, 0.75), (14, 14, 18)),
+            box((0.12, 0.2, 0.02), (0, -0.3, 0.03), GREY)] + arch + [box((1.9, 0.3, 0.08), (0, -0.25, 0.04), GREY)]
+
+
+@thing
+def crane():
+    """A tower crane: a lattice mast, a long jib with a counterweight, a cable and a hook."""
+    mast = [rod((x, y, 0.0), (x * 0.8, y * 0.8, 2.6), 0.035, YELLOW) for x in (-0.2, 0.2) for y in (-0.2, 0.2)]
+    mast += [rod((-0.2, 0, 0.5 * k), (0.2, 0, 0.5 * k + 0.4), 0.025, YELLOW) for k in range(5)]
+    return mast + [box((0.7, 0.7, 0.1), (0, 0, 0.05), GREY), box((3.0, 0.14, 0.14), (0.7, 0, 2.7), YELLOW),
+                   box((0.5, 0.3, 0.3), (-0.65, 0, 2.55), GREY), box((0.3, 0.3, 0.3), (0, 0, 2.85), ORANGE, bevel=0.05),
+                   rod((1.5, 0, 2.65), (1.5, 0, 1.6), 0.02, DARK), box((0.2, 0.12, 0.12), (1.5, 0, 1.55), RED)]
+
+
+@thing
+def excavator():
+    """A digger on tracks: cab, a bent arm and a bucket."""
+    return [box((1.6, 0.9, 0.3), (0, 0, 0.2), DARK, bevel=0.12), box((1.0, 0.8, 0.5), (-0.1, 0, 0.6), YELLOW, bevel=0.08),
+            box((0.5, 0.7, 0.5), (0.15, 0, 1.0), YELLOW, bevel=0.08), box((0.34, 0.72, 0.34), (0.2, 0, 1.02), GLASS),
+            rod((0.4, 0, 0.8), (1.15, 0, 1.4), 0.1, YELLOW), rod((1.15, 0, 1.4), (1.55, 0, 0.7), 0.08, YELLOW),
+            box((0.4, 0.5, 0.25), (1.6, 0, 0.55), GREY, bevel=0.05)]
+
+
 # ---------- money and trade ----------
 
 @thing
