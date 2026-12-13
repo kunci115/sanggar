@@ -28,6 +28,9 @@ def prop_kwargs(p, drop):
     return {k: tup(v) for k, v in p.items() if k not in drop}
 
 
+LOOK = ""
+
+
 def track_name(p):
     """The key under which a prop is reported as seen: it names the kind for vehicles and buildings, the text for labels."""
     kind = p["kind"]
@@ -129,7 +132,9 @@ def build_shot(shot, fps, size):
             kit.move(root, tup(m["to"]), round(m.get("seconds", shot["seconds"]) * fps), 1 + round(m.get("delay", 0) * fps), m.get("smooth", False))
         if root is not None and p.get("spin"):
             kit.spin(root, p["spin"].get("axis", 2), p["spin"].get("turns", 1), n)
-    kit.outline()
+    if LOOK == "anime":
+        kit.toon()
+    kit.outline(ink=(0.07, 0.04, 0.06) if LOOK == "anime" else (0.02, 0.02, 0.03), thickness=0.007 if LOOK == "anime" else 0.006)
     c = shot.get("camera", {"from": (0, -3, 1), "look": (0, 0, 0.3)})
     kit.camera(n - 1, tup(c["from"]), tup(c.get("to", c["from"])), tup(c["look"]), tup(c["look_to"]) if c.get("look_to") else None,
                c.get("lens", 35), 1, c.get("smooth", True))
@@ -219,6 +224,9 @@ def main():
         size = (int(w), int(h))
     pos = [a for i, a in enumerate(args) if not a.startswith("--") and not (i > 0 and args[i - 1] == "--size")]
     spec = json.load(open(pos[0]))
+    global LOOK
+    LOOK = spec.get("look", "")
+    kit.ANIME = LOOK == "anime"
     out, only = pos[1], set(pos[2:])
     fps = spec.get("fps", 20)
     if "--report" in args:

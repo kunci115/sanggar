@@ -109,7 +109,34 @@ pub fn probe_seconds(file: &Path) -> Result<f64, String> {
 /// Makes a recording of a text in a voice.
 pub type Say<'a> = dyn FnMut(&str, &str) -> Result<Vec<u8>, String> + 'a;
 
-/// Records every shot's narration into `out/audio`, sets `_audio` and `seconds` on the shot,
+/// The silence kept between one shot's voice and the next, in seconds.
+pub const GAP: f64 = 0.1;
+
+/// Writes `to` as `from` without silence at its start and end (ElevenLabs pads both), through ffmpeg.
+///
+/// # Complexity
+/// O(n) in the audio.
+pub fn trim_silence(from: &Path, to: &Path) -> Result<(), String> {
+    let cut = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.03";
+    let filter = format!("{cut},areverse,{cut},areverse");
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-i"])
+        .arg(from)
+        .args(["-af", &filter])
+        .arg(to)
+        .output()
+        .map_err(|e| format!("ffmpeg: {e}"))?;
+    out.status
+        .success()
+        .then_some(())
+        .ok_or_else(|| "ffmpeg could not trim the voice".to_owned())
+}
+
+/// Makes the trimmed copy of a recording.
+pub type Trim<'a> = dyn Fn(&Path, &Path) -> Result<(), String> + 'a;
+
+/// Records every shot's narration into `out/audio`, trims its silence, sets `_audio` and `seconds`
+/// (the voice's length plus [`GAP`]) on the shot,
 /// and writes `out/resolved.json`. A recording that exists is reused. `say(voice, text)` makes
 /// a new recording; `length(file)` measures one.
 ///
@@ -119,12 +146,12 @@ pub fn narrate(
     spec: &mut Value,
     out: &Path,
     say: &mut Say,
+    trim: &Trim,
     length: &dyn Fn(&Path) -> Result<f64, String>,
 ) -> Result<(), String> {
     let audio = out.join("audio");
     fs::create_dir_all(&audio).map_err(|e| e.to_string())?;
     let voice = spec["voice"].as_str().unwrap_or(USUAL_VOICE).to_owned();
-    let usual_min = spec["min_seconds"].as_f64().unwrap_or(4.0);
     for shot in spec["shots"]
         .as_array_mut()
         .ok_or("the spec has no shots")?
@@ -137,9 +164,12 @@ pub fn narrate(
         if !file.exists() {
             fs::write(&file, say(&voice, &text)?).map_err(|e| e.to_string())?;
         }
-        let min = shot["min_seconds"].as_f64().unwrap_or(usual_min);
-        shot["seconds"] = json!(min.max(length(&file)? + 0.6));
-        shot["_audio"] = json!(file.to_string_lossy());
+        let tight = audio.join(format!("{}.trim.mp3", cache_name(&voice, &text)));
+        if !tight.exists() {
+            trim(&file, &tight)?;
+        }
+        shot["seconds"] = json!(length(&tight)? + GAP);
+        shot["_audio"] = json!(tight.to_string_lossy());
     }
     let text = serde_json::to_string_pretty(spec).map_err(|e| e.to_string())?;
     fs::write(out.join("resolved.json"), text).map_err(|e| e.to_string())
@@ -158,14 +188,17 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_is_made_once_and_the_shot_length_follows_it() {
+    fn a_recording_is_made_once_and_the_shot_is_its_trimmed_voice_plus_a_tenth() {
         let out = std::env::temp_dir().join(format!("sanggar-film-narrate-{}", std::process::id()));
         let _ = fs::remove_dir_all(&out);
-        let mut spec = json!({"min_seconds": 3.0, "shots": [
+        let mut spec = json!({"shots": [
             {"id": "a", "narration": "Halo dunia"},
-            {"id": "b", "narration": "", "min_seconds": 2.0},
-            {"id": "c", "narration": "Panjang sekali", "min_seconds": 9.0}]});
+            {"id": "b", "narration": ""},
+            {"id": "c", "narration": "Panjang sekali"}]});
         let mut calls = 0;
+        let trims = std::cell::Cell::new(0);
+        let trim =
+            |from: &Path, to: &Path| fs::copy(from, to).map(|_| ()).map_err(|e| e.to_string());
         narrate(
             &mut spec,
             &out,
@@ -173,17 +206,27 @@ mod tests {
                 calls += 1;
                 Ok(vec![1, 2, 3])
             },
+            &|a, b| {
+                trims.set(trims.get() + 1);
+                trim(a, b)
+            },
             &|_| Ok(5.0),
         )
         .unwrap();
-        assert_eq!(calls, 2);
-        assert_eq!(spec["shots"][0]["seconds"], 5.6);
+        assert_eq!((calls, trims.get()), (2, 2));
+        assert_eq!(spec["shots"][0]["seconds"], 5.1);
         assert!(spec["shots"][1]["seconds"].is_null());
-        assert_eq!(spec["shots"][2]["seconds"], 9.0);
+        assert!(
+            spec["shots"][0]["_audio"]
+                .as_str()
+                .unwrap()
+                .ends_with(".trim.mp3")
+        );
         narrate(
             &mut spec,
             &out,
             &mut |_, _| Err("cached, must not be called".into()),
+            &|_, _| Err("already trimmed".into()),
             &|_| Ok(5.0),
         )
         .unwrap();

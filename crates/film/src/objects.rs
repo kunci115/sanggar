@@ -536,6 +536,38 @@ mod tests {
         }
     }
 
+    /// Vehicles that may not use an Indonesian toll road (UU 38/2004, PP 15/2005): bikes and three-wheelers, small public transport.
+    const NOT_ON_TOLL: [&str; 6] = ["motor", "bajaj", "angkot", "kopaja", "metromini", "bus_tj"];
+
+    #[test]
+    fn no_motorbike_or_angkot_is_placed_on_the_toll_deck() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../helpers/film/specs/mrt_jakarta.json"
+        );
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let spec: Value = serde_json::from_str(&text).unwrap();
+        let mut wrong = Vec::new();
+        for shot in spec["shots"].as_array().unwrap() {
+            for p in shot["props"].as_array().into_iter().flatten() {
+                let kind = p
+                    .pointer("/args/kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let z = p
+                    .pointer("/args/at/2")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                if NOT_ON_TOLL.contains(&kind) && z > 0.3 {
+                    wrong.push(format!("{}: {} at height {}", shot["id"], kind, z));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
     #[test]
     fn the_real_film_names_nothing_it_does_not_show() {
         let path = concat!(

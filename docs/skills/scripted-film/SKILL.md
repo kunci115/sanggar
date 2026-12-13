@@ -116,3 +116,15 @@ Labels (3D text) are fitted automatically: shrunk to 86% of the frame width, sli
 - Beats never end on a phrase opener ("ke", "yang", "dan", "bisa"...): `beats.rs` moves the cut.
 - Music: `sanggar film assemble` mixes a synthetic ambient bed (`music.rs`, no licence), ducked under the voice by sidechain compression, then two-pass loudnorm to -14 LUFS (`"music": false` in the spec turns the bed off).
 - Pace: `min_seconds` 4.5, camera variety (five platform cameras: low, end-on, high wide, bird's-eye) so shots do not repeat.
+
+## Local vs cloud: one prompt for both
+
+- Each shot has one `brief` (English description of what the shot shows) and the film has `look_text` and `avoid`, all in the spec. Write the brief to match
+  what the local scene really contains; the local gate (`film check --seen`) and the cloud both work from it.
+- `helpers/film/cloud_clips.py <resolved.json> <out>` makes one ElevenLabs Veo clip per shot from `brief + look_text`, fits it to the shot's length
+  and writes frames in the same layout as the Blender render, so `sanggar film assemble` puts the same narration, subtitles, title and loudness on both.
+- Never write a prompt for the cloud alone. If a cloud prompt must change (for example a moderation refusal), change the spec brief, then redo BOTH the
+  local render of that shot and the cloud clip. Each clip has a `.stamp` (hash of prompt, avoid and length); a stale stamp makes it be made again.
+- Domain rules live in the scene builders, not in the prompt: motorbikes, bajaj and angkot are not placed on a toll deck (`NOT_ON_TOLL` in `scenes.py`,
+  with a Rust test over the spec). A cloud clip is not checked by that gate; review it by eye.
+- Looks: `"look": "anime"` in a spec turns on `kit.toon()` (cel shading) and code-drawn faces (`faces.py`); still experimental.

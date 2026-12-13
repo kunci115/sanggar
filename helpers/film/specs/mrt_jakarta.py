@@ -68,7 +68,7 @@ def highway_aerial(seed, bus_count=0):
         dense = 0.6 if z < 0.1 else 0.8
         y = -5.5 + r.uniform(0, 0.4)
         while y < 11:
-            kind = pick_vehicle(r, mix)
+            kind = pick_vehicle(r, mix if z < 0.1 else TOLL_MIX)          # the elevated deck is the toll road: no motorbikes, bajaj or angkot up there
             pr.append(vehicle(kind, (lx, round(y, 2), z + 0.04), 90 if d > 0 else -90, to=(lx, round(y + d * r.uniform(0.5, 1.2), 2), z + 0.04)))
             y += dense * (0.55 if kind == "motor" else 1.0) + r.uniform(0, 0.4)
     return pr
@@ -113,7 +113,7 @@ def timeline_blocks(years, y=0.0):
 
 def reporter(seed, shirt=(0.2, 0.45, 0.85), kind="krl"):
     """The presenter in front of a passing train (so 'kereta' / 'MRT' in what they say is on screen)."""
-    return tracks(1.6, -6, 6) + [train(kind, at=(-0.5, 1.6, 0.04), rot=90, move={"to": [0.6, 1.6, 0.04], "smooth": True})] + [{"kind": "person", "at": [0.0, 0.0, 0.0], "rot": 0, "shirt": list(shirt), "pants": [0.12, 0.14, 0.22], "hair": "Hair_SimpleParted", "anim": "Idle_Talking_Loop", "height": 0.42}] \
+    return tracks(1.6, -6, 6) + [train(kind, at=(-0.5, 1.6, 0.04), rot=90, move={"to": [0.6, 1.6, 0.04], "smooth": True})] + [{"kind": "person", "at": [0.0, 0.0, 0.0], "rot": 0, "shirt": list(shirt), "pants": [0.12, 0.14, 0.22], "hair": "Hair_SimpleParted", "anim": "Idle_Talking_Loop", "height": 0.42, "style": "suit", "tie_rgb": [0.7, 0.12, 0.15], "shoes": [0.05, 0.05, 0.06]}] \
         + street(-1.0, -6, 6) + skyline(2.8, -6, 6, seed) + [palms([(-1.4, 0.3, 0), (1.5, 0.4, 0)])]
 
 

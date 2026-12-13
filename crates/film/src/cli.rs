@@ -121,6 +121,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 &mut spec,
                 &out,
                 &mut |voice, text| narrate::speak(&key, voice, text),
+                &narrate::trim_silence,
                 &narrate::probe_seconds,
             )?;
             Ok(format!("{}/resolved.json", out.display()))

@@ -16,7 +16,7 @@ const TARGET: &str = "I=-14:TP=-1.5:LRA=11";
 const MUSIC_GAIN: f64 = 0.5;
 
 /// When each beat shows: `(start, end)` seconds, in proportion to its length, inside the
-/// shot's `secs` with 0.3 s of lead-in and 0.3 s of tail.
+/// shot's `secs`: the voice starts at once and the shot ends [`narrate::GAP`] after it.
 ///
 /// # Complexity
 /// O(b) for b beats.
@@ -26,8 +26,8 @@ pub fn beat_times(beats: &[String], secs: f64) -> Vec<(f64, f64)> {
         .map(|b| b.chars().count())
         .sum::<usize>()
         .max(1) as f64;
-    let span = (secs - 0.6).max(0.5);
-    let mut at = 0.3;
+    let span = (secs - crate::narrate::GAP).max(0.5);
+    let mut at = 0.0;
     beats
         .iter()
         .map(|b| {
@@ -40,7 +40,7 @@ pub fn beat_times(beats: &[String], secs: f64) -> Vec<(f64, f64)> {
 }
 
 /// The `-filter_complex` graph of one shot: frames, title, a subtitle per beat shown only in
-/// its time slot, and the voice delayed 0.3 s and padded to the shot. Returns the graph and the
+/// its time slot, and the voice from the first frame, padded to the shot. Returns the graph and the
 /// label of the finished video.
 ///
 /// # Complexity
@@ -57,9 +57,7 @@ pub fn filter_graph(beats: &[String], secs: f64, has_audio: bool) -> (String, St
     }
     let audio_idx = beats.len() + 2;
     if has_audio {
-        graph.push_str(&format!(
-            ";[{audio_idx}:a]adelay=300|300,apad,atrim=duration={secs}[aud]"
-        ));
+        graph.push_str(&format!(";[{audio_idx}:a]apad,atrim=duration={secs}[aud]"));
     } else {
         graph.push_str(&format!(
             ";anullsrc=r=44100:cl=stereo,atrim=duration={secs}[aud]"
@@ -344,10 +342,10 @@ mod tests {
     #[test]
     fn beat_slots_follow_length_and_fit_inside_the_shot() {
         let bt = vec!["aaaa".to_owned(), "bb".to_owned()];
-        let slots = beat_times(&bt, 6.6);
-        assert!((slots[0].0 - 0.3).abs() < 1e-9);
-        assert!((slots[0].1 - 4.3).abs() < 1e-9);
-        assert!((slots[1].1 - 6.3).abs() < 1e-9);
+        let slots = beat_times(&bt, 6.1);
+        assert!(slots[0].0.abs() < 1e-9);
+        assert!((slots[0].1 - 4.0).abs() < 1e-9);
+        assert!((slots[1].1 - 6.0).abs() < 1e-9);
         assert!((slots[0].1 - slots[1].0).abs() < 1e-9);
     }
 
@@ -356,8 +354,8 @@ mod tests {
         let bt = vec!["satu".to_owned(), "dua".to_owned()];
         let (graph, last) = filter_graph(&bt, 5.0, true);
         assert_eq!(last, "v3");
-        assert!(graph.contains("[v1][2:v]overlay=enable='between(t,0.30,"));
-        assert!(graph.contains("[4:a]adelay=300|300,apad,atrim=duration=5[aud]"));
+        assert!(graph.contains("[v1][2:v]overlay=enable='between(t,0.00,"));
+        assert!(graph.contains("[4:a]apad,atrim=duration=5[aud]"));
         assert!(filter_graph(&bt, 5.0, false).0.contains("anullsrc"));
     }
 
