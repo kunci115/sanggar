@@ -13,6 +13,7 @@ sanggar-api = { path = "../api" }
 sanggar-app = { path = "../app" }
 sanggar-core = { path = "../core" }
 sanggar-engine = { path = "../engine" }
+sanggar-film = { path = "../film" }
 sanggar-media = { path = "../media" }
 sanggar-models = { path = "../models" }
 sanggar-store = { path = "../store" }

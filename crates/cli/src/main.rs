@@ -205,6 +205,15 @@ impl mcp::Remote for Lazy {
     }
 }
 
+/// Runs a film command and prints what it made.
+///
+/// # Complexity
+/// O(n) in the work asked; see `sanggar_film::cli::run`.
+fn film(args: Vec<String>) -> Result<(), String> {
+    let said = sanggar_film::cli::run(&args)?;
+    writeln!(io::stdout(), "{said}").map_err(|e| e.to_string())
+}
+
 /// Picks the subcommand.
 ///
 /// # Complexity
@@ -214,6 +223,7 @@ fn main() -> ExitCode {
     let outcome = match args.peek().map(String::as_str) {
         Some("serve") => args::parse_serve(args.skip(1), default_home()).and_then(serve),
         Some("mcp") => speak_mcp(),
+        Some("film") => film(args.skip(1).collect()),
         _ => args::parse(args).and_then(generate),
     };
     match outcome {

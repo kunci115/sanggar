@@ -1,0 +1,181 @@
+//! `sanggar film ...`: the film pipeline from the command line.
+//!
+//! ```text
+//! film check    <spec.json> [--hard] [--fail]      every named thing is in its shot?
+//! film resolve  <spec.json> <out> [--osm <dir>]     narrate, real maps -> <out>/resolved.json
+//! film render   <out> [shot ids...]                 Blender draws the frames
+//! film assemble <out> [shot ids...]                 titles, subtitles, voice, final cut
+//! ```
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+
+use crate::{assemble, beats, mapdata, narrate, objects};
+
+/// Reads a JSON file.
+///
+/// # Complexity
+/// O(n) in the file.
+fn read_json(path: &Path) -> Result<Value, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The report of the grounding check and the number of hard misses.
+///
+/// # Complexity
+/// O(S * b * R * k) for S shots, b beats, R registry entries and k words each.
+pub fn check_report(spec: &Value, hard_only: bool) -> (String, usize) {
+    let (mut report, mut hard, mut soft, mut mentions) = (String::new(), 0, 0, 0);
+    for shot in spec["shots"].as_array().map_or(&[][..], Vec::as_slice) {
+        let bt = beats::split_beats(shot["narration"].as_str().unwrap_or(""), beats::MAX_WORDS);
+        mentions += bt.iter().map(|b| objects::extract(b).len()).sum::<usize>();
+        for m in objects::check_shot(shot, &bt) {
+            if hard_only && !m.hard {
+                continue;
+            }
+            if m.hard {
+                hard += 1
+            } else {
+                soft += 1
+            }
+            report.push_str(&format!(
+                "{} {:<5} {:<10} <- \"{}\"\n",
+                shot["id"].as_str().unwrap_or("?"),
+                if m.hard { "HARD" } else { "soft" },
+                m.id,
+                m.beat
+            ));
+        }
+    }
+    report.push_str(&format!(
+        "\n{mentions} mentions checked: {hard} hard misses, {soft} soft misses\n"
+    ));
+    (report, hard)
+}
+
+/// The value after `flag`.
+///
+/// # Complexity
+/// O(a) for a arguments.
+fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+}
+
+/// Shot ids given after the fixed arguments (anything not starting with `--`).
+///
+/// # Complexity
+/// O(a).
+fn shot_ids(args: &[String], skip: usize) -> Vec<String> {
+    args.iter()
+        .skip(skip)
+        .filter(|a| !a.starts_with("--"))
+        .cloned()
+        .collect()
+}
+
+/// Runs a film command; `args` start after the word `film`. Returns what to print.
+///
+/// # Complexity
+/// O(n) in the work asked; rendering and recording dominate.
+pub fn run(args: &[String]) -> Result<String, String> {
+    let word = |i: usize| {
+        args.get(i)
+            .map(String::as_str)
+            .ok_or_else(|| "usage: film check|resolve|render|assemble ...".to_owned())
+    };
+    match word(0)? {
+        "check" => {
+            let (report, hard) = check_report(
+                &read_json(Path::new(word(1)?))?,
+                args.iter().any(|a| a == "--hard"),
+            );
+            if args.iter().any(|a| a == "--fail") && hard > 0 {
+                return Err(report);
+            }
+            Ok(report)
+        }
+        "resolve" => {
+            let (spec_path, out) = (word(1)?, PathBuf::from(word(2)?));
+            let mut spec = read_json(Path::new(spec_path))?;
+            let cache = after(args, "--osm")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_osm);
+            mapdata::resolve_routes(&mut spec, &cache, &mut mapdata::fetch_osm)?;
+            let key = narrate::api_key()?;
+            narrate::narrate(
+                &mut spec,
+                &out,
+                &mut |voice, text| narrate::speak(&key, voice, text),
+                &narrate::probe_seconds,
+            )?;
+            Ok(format!("{}/resolved.json", out.display()))
+        }
+        "render" => {
+            let out = word(1)?;
+            let blender = std::env::var("BLENDER")
+                .unwrap_or_else(|_| "/Applications/Blender.app/Contents/MacOS/Blender".to_owned());
+            let script =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../helpers/film/render_spec.py");
+            let status = Command::new(blender)
+                .args(["-b", "--python"])
+                .arg(script)
+                .args([
+                    "--",
+                    &format!("{out}/resolved.json"),
+                    &format!("{out}/frames"),
+                ])
+                .args(shot_ids(args, 2))
+                .status()
+                .map_err(|e| format!("blender: {e}"))?;
+            status
+                .success()
+                .then(|| format!("{out}/frames"))
+                .ok_or_else(|| "blender failed".to_owned())
+        }
+        "assemble" => {
+            let out = PathBuf::from(word(1)?);
+            let spec = read_json(&out.join("resolved.json"))?;
+            assemble::assemble(&spec, &out, &shot_ids(args, 2), &mut |a| {
+                assemble::ffmpeg(a)
+            })
+        }
+        other => Err(format!("unknown film command: {other}")),
+    }
+}
+
+/// Where map tiles are kept unless told otherwise.
+///
+/// # Complexity
+/// O(1).
+fn default_osm() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    PathBuf::from(home).join("Documents/Projects_/sanggar-assets/osm")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_report_counts_hard_misses_and_fails_on_request() {
+        let spec =
+            json!({"shots": [{"id": "a", "narration": "Terowongan bawah tanah.", "props": []}]});
+        let (report, hard) = check_report(&spec, false);
+        assert_eq!(hard, 1);
+        assert!(report.contains("a HARD  terowongan"));
+    }
+
+    #[test]
+    fn unknown_words_are_errors_not_silence() {
+        assert!(run(&[]).is_err());
+        assert!(run(&["bogus".to_owned()]).is_err());
+    }
+}

@@ -1529,6 +1529,7 @@ dependencies = [
  "sanggar-app",
  "sanggar-core",
  "sanggar-engine",
+ "sanggar-film",
  "sanggar-media",
  "sanggar-models",
  "sanggar-store",
@@ -1546,6 +1547,16 @@ dependencies = [
  "base64 0.22.1",
  "sanggar-core",
  "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
+name = "sanggar-film"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "resvg",
  "serde_json",
  "ureq",
 ]

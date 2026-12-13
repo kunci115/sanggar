@@ -1,0 +1,12 @@
+//! Scripted films, driven from Rust: the story is cut into beats of at most six words, every
+//! thing a beat names must be built and present in its shot, and only then are the real
+//! map, the voice, the captions and the final cut made. Blender (Python) only draws frames.
+
+pub mod assemble;
+pub mod beats;
+pub mod cli;
+pub mod mapdata;
+pub mod narrate;
+pub mod objects;
+pub mod overlay;
+mod sha1;
