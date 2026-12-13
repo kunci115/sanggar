@@ -1,7 +1,7 @@
 //! `sanggar film ...`: the film pipeline from the command line.
 //!
 //! ```text
-//! film check    <spec.json> [--hard] [--fail]      every named thing is in its shot?
+//! film check    <spec.json> [--seen visibility.json] [--hard] [--fail]   every named thing is in its shot (and in view)?
 //! film resolve  <spec.json> <out> [--osm <dir>]     narrate, real maps -> <out>/resolved.json
 //! film render   <out> [shot ids...]                 Blender draws the frames
 //! film assemble <out> [shot ids...]                 titles, subtitles, voice, final cut
@@ -28,12 +28,16 @@ fn read_json(path: &Path) -> Result<Value, String> {
 ///
 /// # Complexity
 /// O(S * b * R * k) for S shots, b beats, R registry entries and k words each.
-pub fn check_report(spec: &Value, hard_only: bool) -> (String, usize) {
+pub fn check_report(spec: &Value, hard_only: bool, seen: Option<&Value>) -> (String, usize) {
     let (mut report, mut hard, mut soft, mut mentions) = (String::new(), 0, 0, 0);
     for shot in spec["shots"].as_array().map_or(&[][..], Vec::as_slice) {
         let bt = beats::split_beats(shot["narration"].as_str().unwrap_or(""), beats::MAX_WORDS);
         mentions += bt.iter().map(|b| objects::extract(b).len()).sum::<usize>();
-        for m in objects::check_shot(shot, &bt) {
+        let misses = match seen {
+            Some(all) => objects::check_seen(&all[shot["id"].as_str().unwrap_or("")], &bt),
+            None => objects::check_shot(shot, &bt),
+        };
+        for m in misses {
             if hard_only && !m.hard {
                 continue;
             }
@@ -92,9 +96,13 @@ pub fn run(args: &[String]) -> Result<String, String> {
     };
     match word(0)? {
         "check" => {
+            let seen = after(args, "--seen")
+                .map(|p| read_json(Path::new(p)))
+                .transpose()?;
             let (report, hard) = check_report(
                 &read_json(Path::new(word(1)?))?,
                 args.iter().any(|a| a == "--hard"),
+                seen.as_ref(),
             );
             if args.iter().any(|a| a == "--fail") && hard > 0 {
                 return Err(report);
@@ -168,7 +176,7 @@ mod tests {
     fn the_report_counts_hard_misses_and_fails_on_request() {
         let spec =
             json!({"shots": [{"id": "a", "narration": "Terowongan bawah tanah.", "props": []}]});
-        let (report, hard) = check_report(&spec, false);
+        let (report, hard) = check_report(&spec, false, None);
         assert_eq!(hard, 1);
         assert!(report.contains("a HARD  terowongan"));
     }

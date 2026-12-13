@@ -113,22 +113,27 @@ def timeline_blocks(years, y=0.0):
 
 def reporter(seed, shirt=(0.2, 0.45, 0.85), kind="krl"):
     """The presenter in front of a passing train (so 'kereta' / 'MRT' in what they say is on screen)."""
-    return tracks(1.6, -6, 6) + [train(kind, at=(-3.2, 1.6, 0.04), rot=90, move={"to": [3.2, 1.6, 0.04]})] + [{"kind": "person", "at": [0.0, 0.0, 0.0], "rot": 0, "shirt": list(shirt), "pants": [0.12, 0.14, 0.22], "hair": "Hair_SimpleParted", "anim": "Idle_Talking_Loop", "height": 0.42}] \
+    return tracks(1.6, -6, 6) + [train(kind, at=(-0.5, 1.6, 0.04), rot=90, move={"to": [0.6, 1.6, 0.04], "smooth": True})] + [{"kind": "person", "at": [0.0, 0.0, 0.0], "rot": 0, "shirt": list(shirt), "pants": [0.12, 0.14, 0.22], "hair": "Hair_SimpleParted", "anim": "Idle_Talking_Loop", "height": 0.42}] \
         + street(-1.0, -6, 6) + skyline(2.8, -6, 6, seed) + [palms([(-1.4, 0.3, 0), (1.5, 0.4, 0)])]
 
 
 # ---- cameras ----------------------------------------------------------------------------------------------------
-C_PLAT = [cam((-1.6, -2.3, 0.55), (0.1, 1.0, 0.1), (0.4, -2.3, 0.52), (0.1, 1.0, 0.1), 32), cam((0.0, -2.6, 0.6), (0.0, 1.0, 0.1), (0.5, -2.5, 0.55), (0.2, 1.0, 0.1), 32)]
-C_ROAD = [cam((-2.4, -2.2, 0.22), (0.0, 0.0, 0.6), (1.2, -2.4, 0.2), (0.3, 0.0, 0.6), 40), cam((0.0, -2.6, 0.7), (0.0, 0.2, 0.45), (0.5, -2.2, 0.55), (0.0, 0.2, 0.45), 38)]
+C_PLAT = [cam((-1.6, -2.3, 0.55), (0.1, 1.0, 0.1), (0.4, -2.3, 0.52), (0.1, 1.0, 0.1), 32), cam((0.0, -2.6, 0.6), (0.0, 1.0, 0.1), (0.5, -2.5, 0.55), (0.2, 1.0, 0.1), 32),
+          cam((-3.8, 0.1, 0.7), (1.2, 1.0, 0.45), (-3.2, 0.2, 0.7), (1.2, 1.0, 0.45), 34),          # end-on: along the platform toward the train
+          cam((0.6, -3.4, 1.7), (0.0, 1.0, 0.2), (-0.3, -3.2, 1.6), (0.0, 1.0, 0.2), 30),            # high and wide from the street side
+          cam((1.2, -1.9, 2.3), (0.0, 0.9, 0.0), (-0.6, -1.7, 2.1), (0.0, 0.9, 0.0), 34)]            # bird's-eye over the platform
+C_ROAD = [cam((-2.0, -3.3, 0.7), (-0.1, 0.0, 0.3), (0.4, -3.2, 0.65), (0.3, 0.0, 0.3), 30), cam((0.0, -2.6, 0.7), (0.0, 0.2, 0.45), (0.5, -2.2, 0.55), (0.0, 0.2, 0.45), 38)]
 C_MAP = [cam((0.0, -1.2, 6.8), (0.0, 0.0, 0.0), (0.1, -0.7, 6.1), (0.0, 0.0, 0.0), 35), cam((-0.2, -1.4, 7.0), (0.0, 0.1, 0.0), (0.2, -0.6, 6.2), (0.0, 0.0, 0.0), 35)]
 C_CUT = [cam((0.0, -2.4, 0.0), (0.0, 0, -0.15), (-0.4, -2.3, 0.0), (0.2, 0, -0.15), 34), cam((-0.8, -2.3, 0.0), (-0.4, 0, -0.15), (0.8, -2.3, 0.0), (0.4, 0, -0.15), 34)]
+C_TBM = cam((-1.2, -2.2, -0.25), (-0.5, 0.0, -0.5), (-0.4, -2.0, -0.3), (-0.3, 0.0, -0.5), 32)
+C_DEPO = cam((0.9, -3.3, 1.1), (0.0, 0.5, 0.4), (-0.5, -3.1, 1.0), (0.0, 0.5, 0.4), 32)
 C_SITE = [cam((-0.6, -2.4, 0.5), (0.2, 0.2, 0.65), (0.6, -2.2, 0.45), (0.2, 0.2, 0.65), 38), cam((1.6, -2.4, 0.9), (0.0, 0.2, 0.6), (-1.0, -2.6, 0.8), (0.0, 0.2, 0.6), 38)]
 C_AIR = [cam((0.0, -4.6, 3.2), (0.2, 0.0, 0.3), (0.8, -3.8, 2.6), (0.2, 0.0, 0.3), 34), cam((-3.0, -3.0, 2.0), (0.3, 0.0, 0.3), (1.0, -3.6, 2.4), (0.3, 0.0, 0.3), 34)]
 C_REP = [cam((0.25, -1.3, 0.32), (0.0, 0.0, 0.5), (0.05, -0.9, 0.34), (0.0, 0.0, 0.5), 40)]
 
 # ---- chapter 1: today -------------------------------------------------------------------------------------------
 add("1", "Setiap pagi, ribuan warga Bekasi berangkat ke Jakarta sebelum matahari benar-benar terbit.", platform(11), C_PLAT[0])
-add("1", "Kereta datang penuh. Peron sesak, dan banyak yang harus menunggu kereta berikutnya.", platform(12, 14), C_PLAT[1])
+add("1", "Kereta datang penuh. Peron sesak, dan banyak yang harus menunggu kereta berikutnya.", platform(12, 14), C_PLAT[2])
 add("1", "Sebagian warga bahkan berangkat sebelum subuh, supaya tidak terjebak macet di jalan.", road_scene(17, 4), C_ROAD[0], sky=[0.95, 0.7, 0.45], sun=2.0)
 add("1", "Yang tidak naik kereta turun ke jalan. Tol dan arteri menuju Jakarta padat sejak subuh.", highway_aerial(13), cam((-3.4, -3.2, 3.6), (0.4, 2.2, 0.1), (-2.6, -0.6, 3.3), (0.4, 3.6, 0.1), 32), sky=[0.95, 0.7, 0.45], sun=2.0)
 import scenes
@@ -138,7 +143,7 @@ scenes.ZONE = "bekasi"
 add("1", "Perjalanan yang di peta terlihat dekat, di jam sibuk bisa memakan waktu berjam-jam.", route([[-0.6, -1.8], [0.0, -0.4], [0.7, 1.7]], ["Bekasi", "", "Jakarta"]), C_MAP[0])
 add("1", "Karena itu pemerintah menyusun sejumlah rencana jalur kereta baru ke arah timur Jakarta.", route([[-1.1, -1.8], [-0.3, -0.6], [0.6, 0.7], [1.2, 1.8]], ["Bekasi", "Cikarang", "", "Jakarta"]), C_MAP[1])
 add("1", "Satu catatan penting: yang kita bahas di sini adalah rencana, belum ada yang selesai dibangun.", reporter(15), C_REP[0])
-add("1", "LRT Bekasi sampai Dukuh Atas sudah beroperasi. Kali ini kita bicara tentang yang belum ada.", platform(16, 8, False), C_PLAT[1])
+add("1", "LRT Bekasi sampai Dukuh Atas sudah beroperasi. Kali ini kita bicara tentang yang belum ada.", platform(16, 8, False), C_PLAT[3])
 
 # ---- chapter 2: MRT Timur-Barat ----------------------------------------------------------------------------------
 add("2", "Yang pertama adalah MRT Timur-Barat, jalur raksasa yang melintang dari barat ke timur Jakarta.", route([[-1.2, -1.9], [-0.6, -1.0], [0.0, -0.2], [0.5, 0.8], [1.1, 1.8]], ["Tomang", "Semanggi", "Thamrin", "", "Medan Satria"]), C_MAP[0])
@@ -146,10 +151,10 @@ add("2", "Tahap pertamanya direncanakan membentang dari Tomang sampai Medan Satr
 scenes.ZONE = "sudirman"
 add("2", "Di tengah kota, ruas Thamrin direncanakan berjalan di bawah tanah.", cutaway_scene(21, False), C_CUT[0])
 add("2", "Jalan di atasnya tetap ramai, sementara kereta melintas tenang di bawahnya.", cutaway_scene(22, False), C_CUT[1])
-add("2", "Untuk menggali terowongan, dipakai mesin bor raksasa yang bekerja pelan di bawah gedung dan jalan.", cutaway_scene(23, True, False), C_CUT[0])
+add("2", "Untuk menggali terowongan, dipakai mesin bor raksasa yang bekerja pelan di bawah gedung dan jalan.", cutaway_scene(23, True, False), C_TBM)
 add("2", "Di sekitar Semanggi, jalurnya direncanakan lewat dekat simpang susun dan pusat perbelanjaan.", [{"kind": "build", "name": "cloverleaf", "args": {"at": [0, 0, 0]}}, {"kind": "build", "name": "mall", "args": {"at": [1.2, -1.3, 0.0]}}] + skyline(2.7, -4, 4, 24, 1.0) + [palms([(-1.4, -1.1, 0), (-1.4, 1.1, 0), (1.5, 1.2, 0)])], C_AIR[0])
 scenes.ZONE = "bekasi"
-add("2", "Depo keretanya direncanakan berada di Rorotan, tempat kereta dirawat dan dirapikan setiap hari.", tracks(0.3, -3, 3) + tracks(0.8, -3, 3) + tracks(1.3, -3, 3) + [train("mrt", at=(-1.0, 0.3, 0.04)), train("mrt", at=(0.9, 0.8, 0.04), rot=90), train("mrt", at=(-0.4, 1.3, 0.04))] + skyline(3.5, -5, 5, 25) + site(25)[-3:], C_AIR[1])
+add("2", "Depo keretanya direncanakan berada di Rorotan, tempat kereta dirawat dan dirapikan setiap hari.", [{"kind": "build", "name": "depo", "args": {"at": [0.0, 0.45, 0.0], "length": 2.8, "height": 0.85}}, train("mrt", at=(-0.5, 0.72, 0.04), rot=90), train("mrt", at=(0.5, 0.12, 0.04), rot=90), {"kind": "label", "text": "DEPO ROROTAN", "at": [0.0, -0.3, 0.95], "size": 0.16, "color": [1, 0.85, 0.2]}] + street(-0.9, -6, 6) + skyline(3.5, -5, 5, 25) + site(25)[-3:], C_DEPO)
 scenes.ZONE = "sudirman"
 add("2", "Stasiun-stasiunnya direncanakan terhubung dengan MRT, LRT, dan KRL yang sudah ada, supaya pindah moda lebih mudah.", platform(20, 12, True, "mrt"), C_PLAT[1])
 scenes.ZONE = "bekasi"
@@ -160,19 +165,19 @@ add("2", "Jadi untuk saat ini, MRT Timur-Barat masih rencana. Cek kabar resmi se
 
 # ---- chapter 3: east line -----------------------------------------------------------------------------------------
 add("3", "Sekarang kita bergeser ke timur, ke jalur kereta rel listrik yang selama ini melayani warga Bekasi.", route([[-1.1, -1.8], [-0.5, -0.8], [0.2, 0.2], [0.9, 1.4], [1.3, 2.0]], ["Jakarta", "Bekasi", "Cikarang", "Karawang", "Cikampek"], end=(1.3, 2.0)), C_MAP[1])
-add("3", "Ada rencana memperpanjang layanan KRL sampai Cikampek, dengan target sekitar tahun dua ribu dua puluh tujuh sampai dua puluh delapan.", platform(31, 8, True), C_PLAT[0])
-add("3", "Artinya warga di timur Bekasi bisa naik kereta komuter tanpa harus berpindah jauh ke stasiun besar.", platform(32, 10, False), C_PLAT[1])
+add("3", "Ada rencana memperpanjang layanan KRL sampai Cikampek, dengan target sekitar tahun dua ribu dua puluh tujuh sampai dua puluh delapan.", platform(31, 8, True), C_PLAT[4])
+add("3", "Artinya warga di timur Bekasi bisa naik kereta komuter tanpa harus berpindah jauh ke stasiun besar.", platform(32, 10, False), C_PLAT[2])
 add("3", "Supaya kereta jarak jauh dan komuter tidak saling menunggu, diusulkan jalur ganda berganda antara Bekasi dan Cikarang.", tracks(0.3, -4, 4) + tracks(0.75, -4, 4) + tracks(1.2, -4, 4) + tracks(1.65, -4, 4) + [train(at=(-3.0, 0.75, 0.04), move={"to": [3.0, 0.75, 0.04]}), train("krl", at=(3.0, 1.2, 0.04), rot=-90, move={"to": [-3.0, 1.2, 0.04]})] + skyline(4.0, -6, 6, 33), cam((-2.5, -2.6, 1.4), (0.0, 1.0, 0.2), (1.5, -2.8, 1.2), (0.3, 1.0, 0.2), 32))
 add("3", "Selain itu ada rencana menambah jumlah kereta dan memperbanyak jadwal di jam sibuk.", platform(37, 14, True), C_PLAT[0])
 add("3", "Tetapi jalur ganda berganda itu belum dianggarkan. Status resminya masih sebatas usulan.", reporter(34, (0.9, 0.5, 0.2)), C_REP[0])
-add("3", "Pada dua puluh tujuh April dua ribu dua puluh enam, terjadi kecelakaan kereta di Bekasi Timur. Kejadian itu mengingatkan kita bahwa keselamatan harus selalu jadi prioritas.", platform(35, 3, False), cam((-1.0, -2.6, 0.7), (0.0, 1.0, 0.2), (0.6, -2.4, 0.7), (0.0, 1.0, 0.2), 32), sun=1.6)
+add("3", "Pada dua puluh tujuh April dua ribu dua puluh enam, terjadi kecelakaan kereta di Bekasi Timur. Kejadian itu mengingatkan kita bahwa keselamatan harus selalu jadi prioritas.", [p for p in platform(35, 3, False) if p.get("name") != "kendaraan"] + [{"kind": "asset", "name": "ambulance", "at": [-0.55, -0.7, 0.0], "rot": 20, "size": 0.45}, {"kind": "asset", "name": "police", "at": [0.5, -0.75, 0.0], "rot": -15, "size": 0.42}] + [{"kind": "asset", "name": "cone", "at": [x, -0.45, 0.0], "size": 0.08} for x in (-0.5, 0.0, 0.5)], cam((-0.4, -2.3, 0.55), (0.0, 0.2, 0.2), (0.4, -2.2, 0.55), (0.0, 0.2, 0.2), 32), sun=1.6)
 add("3", "Karena itu, peningkatan kapasitas dan keselamatan perlu berjalan bersama pembangunan jalur baru.", viaduct_scene := (street(-1.5) + [{"kind": "build", "name": "viaduct", "args": {"at": [0, 0.6, 0], "length": 7.0}}, train("lrt", at=(-3.4, 0.6, 0.36), size=0.9, move={"to": [2.2, 0.6, 0.36], "smooth": True})] + skyline(3.6, -6, 6, 36)), cam((-1.5, -2.8, 0.7), (0.0, 0.6, 0.35), (1.2, -2.8, 0.7), (0.5, 0.6, 0.35), 32))
 
 # ---- chapter 4: Bekasi station / TOD -------------------------------------------------------------------------------
 add("4", "Kembali ke Bekasi, ada rencana pembangunan Stasiun Bekasi Ekstensi di kawasan terpadu.", [{"kind": "build", "name": "station", "args": {"at": [0.0, 0.2, 0.0], "length": 3.0, "name": "BEKASI"}}] + tracks(1.4, -5, 5) + skyline(4.0, -6, 6, 41), C_PLAT[1])
 add("4", "Konsepnya transit oriented development, yaitu stasiun, apartemen, dan pusat belanja dibangun menyatu.", [{"kind": "asset", "name": n, "at": [x, 1.2, 0], "rot": 180, "size": s} for n, x, s in (("building-skyscraper-b", -1.8, 1.6), ("building-skyscraper-d", -0.6, 1.9), ("building-skyscraper-c", 0.7, 1.5), ("building-skyscraper-e", 1.9, 1.7))] + [{"kind": "build", "name": "station", "args": {"at": [0.0, -0.4, 0.0], "length": 3.2}}] + people(8, -1.4, 1.4, -0.6, -0.2, 0.05, 42, ("Walk_Formal_Loop", "Idle_Loop"), rot=90, walk_to=0.8), C_AIR[0])
 add("4", "Pengembangnya pernah menargetkan peletakan batu pertama pada Juli dua ribu dua puluh enam, tetapi belum ada kabar terbaru yang terkonfirmasi.", site(43), C_SITE[1])
-add("4", "Bila lancar, warga bisa turun dari kereta dan langsung sampai ke tempat tinggal atau tempat kerja.", platform(44, 12, True), C_PLAT[0])
+add("4", "Bila lancar, warga bisa turun dari kereta dan langsung sampai ke tempat tinggal atau tempat kerja.", platform(44, 12, True), C_PLAT[3])
 add("4", "Ruang publik dan jalur pejalan kaki juga direncanakan di sekitar stasiun, supaya warga nyaman berjalan.", [{"kind": "build", "name": "station", "args": {"at": [0.0, 0.4, 0.0], "length": 3.0}}] + people(10, -1.4, 1.4, -0.5, 0.1, 0.05, 47, ("Walk_Formal_Loop",), rot=90, walk_to=1.0) + skyline(3.8, -6, 6, 47) + [palms([(-1.2, -0.8, 0), (0.0, -0.8, 0), (1.2, -0.8, 0)])], C_PLAT[0])
 add("4", "Tentu rencana ini bergantung pada izin, pendanaan, dan koordinasi banyak pihak.", reporter(45), C_REP[0])
 add("4", "Karena itu jadwalnya bisa bergeser, dan angka yang kita sebut di sini adalah target, bukan kepastian.", timeline_blocks(["2026", "2027", "2028"]) + skyline(3.5, -5, 5, 46), cam((0.0, -3.0, 1.0), (0.0, 0.0, 0.3), (0.3, -2.7, 0.8), (0.2, 0.0, 0.3), 34))
@@ -181,7 +186,7 @@ add("4", "Karena itu jadwalnya bisa bergeser, dan angka yang kita sebut di sini 
 add("5", "Ada juga gagasan yang lebih besar, yaitu MRT dari Cikarang sampai Balaraja sepanjang kira-kira delapan puluh empat kilometer.", route([[-1.3, -1.9], [-0.7, -0.9], [0.0, 0.0], [0.7, 0.9], [1.3, 1.9]], ["Cikarang", "", "Jakarta", "", "Balaraja"]), C_MAP[0])
 add("5", "Gagasan itu masih tahap awal, jadi belum ada jadwal pasti dan belum ada kepastian pendanaan.", reporter(51, (0.5, 0.4, 0.8)), C_REP[0])
 add("5", "Kalau semua rencana ini berjalan, waktu tempuh Bekasi ke Jakarta bisa jauh lebih singkat.", route([[-0.6, -1.8], [0.0, -0.4], [0.7, 1.7]], ["Bekasi", "", "Jakarta"]), C_MAP[1])
-add("5", "Jadi apa yang pasti? Yang pasti adalah kebutuhan warga Bekasi akan transportasi yang cepat dan terjangkau.", platform(52, 14, False), C_PLAT[1])
+add("5", "Jadi apa yang pasti? Yang pasti adalah kebutuhan warga Bekasi akan transportasi yang cepat dan terjangkau.", platform(52, 14, False), C_PLAT[4])
 add("5", "Yang belum pasti adalah kapan jalur-jalur baru itu mulai dibangun dan kapan bisa dipakai.", [{"kind": "label", "text": "?", "at": [0.0, 0.0, 0.5], "size": 1.4, "color": [1, 0.85, 0.2]}] + skyline(3.6, -6, 6, 53), cam((0.0, -3.0, 0.7), (0.0, 0.0, 0.6), (0.2, -2.5, 0.6), (0.0, 0.0, 0.6), 34))
 add("5", "Sampai ada keputusan resmi, tetap rujuk pada kabar dari pemerintah dan operator kereta.", reporter(54), C_REP[0])
 add("5", "Tapi itu semua masih andai-andai. Kita tunggu keputusan dan jadwal resminya.", reporter(56, (0.8, 0.3, 0.3)), C_REP[0])
@@ -255,6 +260,6 @@ fix("c3_02", props=realroute("bkc", ["Bekasi", "Cikarang", "Karawang", "Cikampek
 fix("c5_01", props=realroute("cb", ["Balaraja", "Tomang", "Dukuh Atas", "Bekasi", "Cikarang"]), camera=C_MAP[0])
 fix("c5_03", props=realroute("bj", ["Bekasi", "Dukuh Atas"]), camera=C_MAP[1])
 
-json.dump({"fps": 20, "min_seconds": 6.0, "voice": "21m00Tcm4TlvDq8ikWAM", "title": CH["1"], "shots": P}, open(os.path.join(os.path.dirname(__file__), "mrt_jakarta.json"), "w"), ensure_ascii=False, indent=1)
+json.dump({"fps": 20, "min_seconds": 4.5, "voice": "o5s6XRBkPSTD4syv6mZg", "title": CH["1"], "shots": P}, open(os.path.join(os.path.dirname(__file__), "mrt_jakarta.json"), "w"), ensure_ascii=False, indent=1)
 words = sum(len(s["narration"].split()) for s in P)
 print("shots", len(P), "words", words, "est seconds", round(words / 2.6))

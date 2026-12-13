@@ -5,7 +5,7 @@
 //! thing but has no entry fails the tests, so somebody first researches the real thing and
 //! builds it, instead of a raw stock asset standing in for it.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Vehicle kinds the Blender kit can build.
 pub const VEHICLES: &[&str] = &[
@@ -167,6 +167,13 @@ pub const REGISTRY: &[Entry] = &[
         "terowongan",
         &["terowongan", "bawah tanah"],
         Req::Builder("cutaway"),
+        true,
+    ),
+    e("depo", &["depo"], Req::Builder("depo"), true),
+    e(
+        "insiden",
+        &["kecelakaan", "insiden", "kejadian itu"],
+        Req::Any(&[Req::Asset("ambulance"), Req::Asset("police")]),
         true,
     ),
     e(
@@ -391,6 +398,46 @@ pub fn satisfied(req: &Req, props: &[Value]) -> bool {
     }
 }
 
+/// Turns what Blender saw (`{"kind:name": [samples inside, samples]}` for one shot) into props
+/// that are really in view, so the same requirements decide whether a thing is *shown*, not
+/// only whether it was placed. A key seen in `inside` samples counts as `ceil(inside / 3)`
+/// things, because each thing is sampled at the start, middle and end of the shot.
+///
+/// # Complexity
+/// O(k + n) for k keys and n props made.
+pub fn seen_props(seen: &Value) -> Vec<Value> {
+    let mut props = Vec::new();
+    for (key, counts) in seen.as_object().into_iter().flatten() {
+        let inside = counts.get(0).and_then(Value::as_u64).unwrap_or(0);
+        let things = inside.div_ceil(3);
+        let mut parts = key.splitn(3, ':');
+        let (kind, name, sub) = (
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next(),
+        );
+        let prop = match (kind, sub) {
+            ("build", Some(sub)) => json!({"kind": "build", "name": name, "args": {"kind": sub}}),
+            ("build", None) => json!({"kind": "build", "name": name}),
+            ("asset", _) => json!({"kind": "asset", "name": name}),
+            ("label", _) => {
+                json!({"kind": "label", "text": key.strip_prefix("label:").unwrap_or("")})
+            }
+            (other, _) => json!({"kind": other}),
+        };
+        props.extend(std::iter::repeat_n(prop, things as usize));
+    }
+    props
+}
+
+/// Like [`check_shot`] but against the props Blender reports as in view.
+///
+/// # Complexity
+/// O(b * (R * k * t) + p) for b beats and the props seen.
+pub fn check_seen(seen: &Value, beats: &[String]) -> Vec<Miss> {
+    check_shot(&json!({"props": seen_props(seen)}), beats)
+}
+
 /// Every thing named by one of `beats` that `shot` does not contain.
 ///
 /// # Complexity
@@ -513,5 +560,26 @@ mod tests {
             assert!(uncovered_words(shot["narration"].as_str().unwrap_or("")).is_empty());
         }
         assert!(hard.is_empty(), "{hard:?}");
+    }
+    #[test]
+    fn a_thing_placed_but_never_in_view_is_not_shown() {
+        let seen = json!({"build:tbm": [0, 3], "build:cutaway": [3, 3]});
+        let beats = ["mesin bor raksasa bekerja".to_owned()];
+        assert!(
+            check_seen(&seen, &beats)
+                .iter()
+                .any(|m| m.id == "mesin_bor")
+        );
+        let seen = json!({"build:tbm": [2, 3]});
+        assert!(check_seen(&seen, &beats).is_empty());
+    }
+
+    #[test]
+    fn seen_vehicles_keep_their_kind_and_count() {
+        let seen = json!({"build:kendaraan:motor": [6, 6], "build:kendaraan:mpv": [3, 3]});
+        let props = seen_props(&seen);
+        assert_eq!(props.len(), 3);
+        assert!(check_seen(&seen, &["sepeda motor melaju".to_owned()]).is_empty());
+        assert!(!check_seen(&seen, &["taksi menunggu".to_owned()]).is_empty());
     }
 }

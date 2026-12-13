@@ -9,8 +9,11 @@ use serde_json::Value;
 
 use crate::{beats, overlay};
 
-/// Loudness target and a limiter that keeps the peak under -1 dBFS.
-const LOUDNESS: &str = "loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.7:level=false";
+/// Loudness target (LUFS), true-peak ceiling (dBFS) and loudness range for the whole film.
+const TARGET: &str = "I=-14:TP=-1.5:LRA=11";
+
+/// How loud the music bed sits before it is ducked under the voice.
+const MUSIC_GAIN: f64 = 0.5;
 
 /// When each beat shows: `(start, end)` seconds, in proportion to its length, inside the
 /// shot's `secs` with 0.3 s of lead-in and 0.3 s of tail.
@@ -110,39 +113,134 @@ pub fn shot_args(
     args
 }
 
-/// The ffmpeg arguments that join the clips listed in `list` and set the loudness.
+/// What loudnorm measured in a first pass: input loudness, true peak, range, threshold and offset.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measured {
+    /// Integrated loudness of the input (LUFS).
+    pub input_i: String,
+    /// True peak of the input (dBTP).
+    pub input_tp: String,
+    /// Loudness range of the input (LU).
+    pub input_lra: String,
+    /// Gating threshold of the input (LUFS).
+    pub input_thresh: String,
+    /// Offset loudnorm suggests.
+    pub target_offset: String,
+}
+
+/// Which loudness pass a join is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pass {
+    /// Measure only: print the numbers and write nothing.
+    Measure,
+    /// Normalise with the measured numbers, as a straight gain (no pumping).
+    Final(Measured),
+    /// Normalise in one pass (when no measurement could be read).
+    Single,
+}
+
+/// Reads the JSON block loudnorm prints at the end of a measuring pass.
+///
+/// # Complexity
+/// O(n) in the text.
+pub fn parse_loudnorm(stderr: &str) -> Option<Measured> {
+    let start = stderr.rfind('{')?;
+    let end = stderr.get(start..)?.find('}')? + start;
+    let v: Value = serde_json::from_str(stderr.get(start..=end)?).ok()?;
+    let field = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+    Some(Measured {
+        input_i: field("input_i")?,
+        input_tp: field("input_tp")?,
+        input_lra: field("input_lra")?,
+        input_thresh: field("input_thresh")?,
+        target_offset: field("target_offset")?,
+    })
+}
+
+/// The loudnorm filter for a pass.
 ///
 /// # Complexity
 /// O(1).
-pub fn join_args(list: &Path, out: &Path) -> Vec<String> {
-    let mut args: Vec<String> = ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i"]
+fn loudnorm(pass: &Pass) -> String {
+    match pass {
+        Pass::Measure => format!("loudnorm={TARGET}:print_format=json"),
+        Pass::Single => format!("loudnorm={TARGET}"),
+        Pass::Final(m) => format!(
+            "loudnorm={TARGET}:measured_I={}:measured_TP={}:measured_LRA={}:measured_thresh={}:offset={}:linear=true",
+            m.input_i, m.input_tp, m.input_lra, m.input_thresh, m.target_offset
+        ),
+    }
+}
+
+/// The audio graph of the join: with a music bed, the bed is lowered and ducked under the voice
+/// (the voice drives the compressor), then both are mixed and normalised.
+///
+/// # Complexity
+/// O(1).
+pub fn join_filter(music: bool, pass: &Pass) -> String {
+    let norm = loudnorm(pass);
+    if music {
+        format!(
+            "[0:a]asplit=2[v1][v2];[1:a]volume={MUSIC_GAIN}[m];[m][v2]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=500[d];[v1][d]amix=inputs=2:duration=first:normalize=0[mix];[mix]{norm}[a]"
+        )
+    } else {
+        format!("[0:a]{norm}[a]")
+    }
+}
+
+/// The ffmpeg arguments that join the clips listed in `list`, mix the music bed in (when
+/// given) and set the loudness for this pass.
+///
+/// # Complexity
+/// O(1).
+pub fn join_args(list: &Path, music: Option<&Path>, pass: &Pass, out: &Path) -> Vec<String> {
+    let mut args: Vec<String> = ["-v", "info", "-y", "-f", "concat", "-safe", "0", "-i"]
         .map(String::from)
         .to_vec();
     args.push(list.display().to_string());
-    args.extend(
-        [
-            "-af", LOUDNESS, "-c:v", "libx264", "-crf", "20", "-c:a", "aac",
-        ]
-        .map(String::from),
-    );
-    args.push(out.display().to_string());
+    if let Some(m) = music {
+        args.extend(["-i".into(), m.display().to_string()]);
+    }
+    args.extend([
+        "-filter_complex".into(),
+        join_filter(music.is_some(), pass),
+        "-map".into(),
+        "0:v".into(),
+        "-map".into(),
+        "[a]".into(),
+    ]);
+    args.extend(["-shortest".into()]);
+    if *pass == Pass::Measure {
+        args.extend(["-f", "null", "-"].map(String::from));
+    } else {
+        args.extend(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"].map(String::from));
+        args.push(out.display().to_string());
+    }
     args
 }
 
-/// Runs ffmpeg with `args`.
+/// Runs ffmpeg with `args` and returns what it printed on stderr (loudnorm prints its numbers there).
 ///
 /// # Complexity
 /// O(n) in the media; ffmpeg dominates.
-pub fn ffmpeg(args: &[String]) -> Result<(), String> {
-    let status = Command::new("ffmpeg")
+pub fn ffmpeg(args: &[String]) -> Result<String, String> {
+    let out = Command::new("ffmpeg")
         .args(args)
-        .status()
+        .output()
         .map_err(|e| format!("ffmpeg: {e}"))?;
-    status
-        .success()
-        .then_some(())
-        .ok_or_else(|| "ffmpeg failed".to_owned())
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    if out.status.success() {
+        Ok(text)
+    } else {
+        Err(format!(
+            "ffmpeg failed: {}",
+            text.lines().rev().take(3).collect::<Vec<_>>().join(" | ")
+        ))
+    }
 }
+
+/// What a runner returns: ffmpeg's stderr.
+pub type Runner<'a> = dyn FnMut(&[String]) -> Result<String, String> + 'a;
 
 /// Builds `out/film.mp4` from `out/frames/<id>/f_%04d.png` and the resolved spec. `only`
 /// limits it to some shots. `run` executes ffmpeg.
@@ -153,13 +251,14 @@ pub fn assemble(
     spec: &Value,
     out: &Path,
     only: &[String],
-    run: &mut dyn FnMut(&[String]) -> Result<(), String>,
+    run: &mut Runner,
 ) -> Result<String, String> {
     let parts = out.join("parts");
     fs::create_dir_all(&parts).map_err(|e| e.to_string())?;
     let fps = spec["fps"].as_u64().unwrap_or(20) as u32;
     let usual_title: Vec<String> = text_lines(&spec["title"]);
     let mut list = String::new();
+    let mut total = 0.0;
     for shot in spec["shots"].as_array().ok_or("the spec has no shots")? {
         let id = shot["id"].as_str().ok_or("a shot has no id")?;
         if !only.is_empty() && !only.iter().any(|o| o == id) {
@@ -195,12 +294,31 @@ pub fn assemble(
             fps,
             &clip,
         ))?;
+        total += secs;
         list.push_str(&format!("file '{}'\n", clip.display()));
     }
     let list_file = parts.join("list.txt");
     fs::write(&list_file, list).map_err(|e| e.to_string())?;
     let film = out.join("film.mp4");
-    run(&join_args(&list_file, &film))?;
+    let music = if spec["music"] == false {
+        None
+    } else {
+        let file = parts.join("music.wav");
+        fs::write(
+            &file,
+            crate::music::wav(&crate::music::ambient(total + 2.0)),
+        )
+        .map_err(|e| e.to_string())?;
+        Some(file)
+    };
+    let measured = parse_loudnorm(&run(&join_args(
+        &list_file,
+        music.as_deref(),
+        &Pass::Measure,
+        &film,
+    ))?);
+    let pass = measured.map_or(Pass::Single, Pass::Final);
+    run(&join_args(&list_file, music.as_deref(), &pass, &film))?;
     Ok(film.display().to_string())
 }
 
@@ -244,12 +362,32 @@ mod tests {
     }
 
     #[test]
-    fn the_join_sets_loudness_and_a_peak_limit() {
-        let args = join_args(Path::new("l.txt"), Path::new("f.mp4"));
-        assert!(
-            args.iter()
-                .any(|a| a.contains("loudnorm=I=-14") && a.contains("alimiter=limit=0.7"))
+    fn the_join_ducks_the_music_under_the_voice_and_sets_loudness() {
+        let with = join_filter(true, &Pass::Single);
+        assert!(with.contains("sidechaincompress") && with.contains("loudnorm=I=-14"));
+        assert!(!join_filter(false, &Pass::Single).contains("sidechaincompress"));
+        let measured = Measured {
+            input_i: "-20.1".into(),
+            input_tp: "-3.0".into(),
+            input_lra: "5.0".into(),
+            input_thresh: "-30.0".into(),
+            target_offset: "0.2".into(),
+        };
+        let last = join_filter(true, &Pass::Final(measured));
+        assert!(last.contains("measured_I=-20.1") && last.contains("linear=true"));
+        let args = join_args(Path::new("l.txt"), None, &Pass::Measure, Path::new("f.mp4"));
+        assert!(args.ends_with(&["-f".to_owned(), "null".to_owned(), "-".to_owned()]));
+    }
+
+    #[test]
+    fn loudnorm_numbers_are_read_from_the_end_of_the_log() {
+        let log = "frame= 1\n{\n\"input_i\" : \"-21.30\",\n\"input_tp\" : \"-4.10\",\n\"input_lra\" : \"7.20\",\n\"input_thresh\" : \"-31.80\",\n\"target_offset\" : \"0.10\"\n}\n";
+        let m = parse_loudnorm(log).unwrap();
+        assert_eq!(
+            (m.input_i.as_str(), m.target_offset.as_str()),
+            ("-21.30", "0.10")
         );
+        assert_eq!(parse_loudnorm("no numbers here"), None);
     }
 
     #[test]
@@ -262,16 +400,21 @@ mod tests {
         let mut runs = Vec::new();
         let film = assemble(&spec, &out, &[], &mut |a| {
             runs.push(a.to_vec());
-            Ok(())
+            Ok(String::new())
         })
         .unwrap();
-        assert_eq!(runs.len(), 3);
+        assert_eq!(
+            runs.len(),
+            4,
+            "two clips, a loudness measurement and the final join"
+        );
+        assert!(out.join("parts/music.wav").exists());
         assert!(film.ends_with("film.mp4"));
         assert!(out.join("parts/s1_title.png").exists() && out.join("parts/s1_2.png").exists());
-        let only = assemble(&spec, &out, &["s2".to_owned()], &mut |_| Ok(())).unwrap();
+        let only = assemble(&spec, &out, &["s2".to_owned()], &mut |_| Ok(String::new())).unwrap();
         assert!(only.ends_with("film.mp4"));
         let unready = json!({"shots": [{"id": "x", "narration": "a"}]});
-        assert!(assemble(&unready, &out, &[], &mut |_| Ok(())).is_err());
+        assert!(assemble(&unready, &out, &[], &mut |_| Ok(String::new())).is_err());
         fs::remove_dir_all(&out).unwrap();
     }
 }

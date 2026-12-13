@@ -384,19 +384,69 @@ def note(title=("CATATAN", "PENTING"), word="RENCANA", small=("BELUM ADA", "YANG
     return r
 
 
+def _lattice(r, mat, p0, p1, width, bars=6):
+    """A truss between two points (x along the span): two chords and zig-zag diagonals, the look of a crane arm or mast."""
+    x0, y0, z0 = p0
+    x1, y1, z1 = p1
+    for dz in (0, width):
+        box((abs(x1 - x0) + 0.01, 0.012, 0.012), ((x0 + x1) / 2, y0, z0 + dz), mat, parent=r)
+    step = (x1 - x0) / bars
+    for k in range(bars):
+        a = math.atan2(width, step) if step else 0
+        box((math.hypot(step, width), 0.008, 0.008), (x0 + step * (k + 0.5), y0, z0 + width / 2), mat, rot=(0, -a if k % 2 else a, 0), parent=r)
+
+
 def tower_crane(at=(0, 0, 0), height=1.3, rot=0.0):
+    """A tower crane as seen on any site: concrete base, lattice mast, slewing cab, a long jib with a trolley and hook, a counter-jib with weights."""
     r = empty("crane")
-    mat, dark = solid("cr", YELLOW), solid("crd", DARK)
-    for x in (-0.05, 0.05):
-        for y in (-0.05, 0.05):
-            o = box((0.015, 0.015, height), (x, y, height / 2), mat, parent=r)
-    for k in range(8):
-        box((0.1, 0.012, 0.012), (0, 0.05, 0.08 + k * height / 8), mat, parent=r)
-    box((1.0, 0.04, 0.04), (0.35, 0, height + 0.03), mat, parent=r)
-    box((0.15, 0.1, 0.1), (-0.25, 0, height - 0.02), solid("cw", GREY), parent=r)
-    box((0.08, 0.08, 0.08), (0, 0, height + 0.1), solid("cab", ORANGE), parent=r)
-    box((0.006, 0.006, 0.45), (0.65, 0, height - 0.2), dark, parent=r)
-    box((0.06, 0.04, 0.04), (0.65, 0, height - 0.44), solid("hk", RED), parent=r)
+    mat, dark, conc = solid("cr", YELLOW), solid("crd", DARK), solid("crc", (0.7, 0.7, 0.68))
+    box((0.22, 0.22, 0.05), (0, 0, 0.025), conc, parent=r)
+    w = 0.07
+    for x in (-w, w):
+        for y in (-w, w):
+            box((0.014, 0.014, height), (x, y, height / 2), mat, parent=r)
+    for k in range(int(height / 0.1)):
+        z = 0.06 + k * 0.1
+        a = 0.05 if k % 2 else -0.05
+        box((2 * w + 0.01, 0.01, 0.01), (0, w, z), mat, parent=r)
+        box((0.01, 2 * w + 0.01, 0.01), (w, 0, z + 0.05), mat, parent=r)
+        box((0.2, 0.008, 0.008), (0, -w, z + 0.05), mat, rot=(0, a * 5, 0), parent=r)
+    top = height + 0.02
+    box((0.2, 0.2, 0.05), (0, 0, top), dark, parent=r)
+    box((0.1, 0.09, 0.09), (0.06, 0, top + 0.07), solid("cab", ORANGE), parent=r)
+    box((0.07, 0.092, 0.04), (0.09, 0, top + 0.08), solid("cabg", GLASS), parent=r)
+    _lattice(r, mat, (-0.05, 0, top + 0.03), (1.05, 0, top + 0.03), 0.07, bars=12)
+    _lattice(r, mat, (-0.45, 0, top + 0.03), (-0.05, 0, top + 0.03), 0.07, bars=4)
+    box((0.16, 0.1, 0.1), (-0.38, 0, top + 0.05), solid("cw", GREY), parent=r)
+    box((0.12, 0.1, 0.08), (-0.25, 0, top + 0.05), solid("cw2", GREY), parent=r)
+    box((0.02, 0.02, 0.14), (0.0, 0, top + 0.16), mat, parent=r)
+    trolley = 0.75
+    box((0.06, 0.04, 0.03), (trolley, 0, top + 0.01), dark, parent=r)
+    box((0.004, 0.004, height * 0.5), (trolley, 0, top - height * 0.25), dark, parent=r)
+    box((0.05, 0.035, 0.04), (trolley, 0, top - height * 0.5 - 0.02), solid("hk", RED), parent=r)
+    box((0.07, 0.04, 0.03), (trolley, 0, top - height * 0.5 - 0.06), solid("load", (0.55, 0.55, 0.6)), parent=r)
+    r.location, r.rotation_euler.z = at, math.radians(rot)
+    return r
+
+
+def depo(at=(0, 0, 0), rot=0.0, length=2.4, depth=0.9, height=0.4, tracks=3):
+    """A rail depot: a long open-fronted shed over `tracks` rails running in at the front, with a sloped roof, pillars, a light strip, a washing gantry."""
+    r = empty("depo")
+    wall, roof, conc = solid("dw", (0.78, 0.8, 0.82)), solid("dr", (0.35, 0.42, 0.55)), solid("dc", (0.62, 0.62, 0.6))
+    box((length, depth + 0.5, 0.02), (0, -0.2, 0.01), conc, parent=r)
+    box((length, 0.03, height), (0, depth / 2, height / 2 + 0.02), wall, parent=r)
+    for sx in (-length / 2, length / 2):
+        box((0.03, depth, height), (sx, 0, height / 2 + 0.02), wall, parent=r)
+    box((length + 0.1, depth + 0.1, 0.03), (0, 0, height + 0.05), roof, rot=(0.12, 0, 0), parent=r)
+    box((length, 0.04, 0.03), (0, -depth / 2 + 0.05, height - 0.02), solid("dl", (1.0, 0.95, 0.6), 0.2), parent=r)
+    for k in range(int(length / 0.6) + 1):
+        box((0.04, 0.04, height), (-length / 2 + k * 0.6, -depth / 2, height / 2 + 0.02), conc, parent=r)
+    for k in range(tracks):
+        y = depth / 2 - 0.18 - k * (depth - 0.3) / max(1, tracks - 1)
+        for dy in (-0.025, 0.025):
+            box((length + 0.6, 0.008, 0.012), (0, y + dy, 0.03), solid("rail", GREY), parent=r)
+        for k2 in range(int(length / 0.12)):
+            box((0.02, 0.07, 0.008), (-length / 2 - 0.2 + k2 * 0.12, y, 0.025), solid("tie", (0.4, 0.3, 0.2)), parent=r)
     r.location, r.rotation_euler.z = at, math.radians(rot)
     return r
 

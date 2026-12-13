@@ -99,3 +99,20 @@ sanggar film resolve  <spec.json> <out>               real maps + ElevenLabs nar
 sanggar film render   <out> [shot ids]                Blender draws frames (helpers/film/render_spec.py)
 sanggar film assemble <out> [shot ids]                title bar, subtitles, voice, join, loudness -> <out>/film.mp4
 ```
+
+## Seen, not only placed (visibility gate)
+
+The check that a prop exists in the spec is not enough: a thing can sit behind a wall or half off the frame. So:
+
+1. `render_spec.py --report` renders nothing; for the start, middle and end of each shot it asks, per prop, whether a part of it is inside the frame, **not occluded** (ray cast from the camera) and **framed** (a small thing must be at least half inside and 0.05% of the frame, a lead thing such as the tunnel machine, train, depo or crane 1%; things that fill more than 60% of the frame may run off it).
+2. `sanggar film check <spec.json> --seen <out>/rep/visibility.json --fail` turns that into "props in view" and applies the same registry. A hard miss fails the film before any frame is rendered.
+3. Fix by moving the camera or the prop, not by loosening the rule.
+
+Labels (3D text) are fitted automatically: shrunk to 86% of the frame width, slid inside the margins and stacked when they overlap.
+
+## Sound
+
+- Voice: pick an Indonesian voice (ElevenLabs shared voices, `language=id`; "Arunika" = TV voice-over style). A default English voice sounds foreign.
+- Beats never end on a phrase opener ("ke", "yang", "dan", "bisa"...): `beats.rs` moves the cut.
+- Music: `sanggar film assemble` mixes a synthetic ambient bed (`music.rs`, no licence), ducked under the voice by sidechain compression, then two-pass loudnorm to -14 LUFS (`"music": false` in the spec turns the bed off).
+- Pace: `min_seconds` 4.5, camera variety (five platform cameras: low, end-on, high wide, bird's-eye) so shots do not repeat.
