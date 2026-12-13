@@ -1,0 +1,1494 @@
+{
+ "fps": 20,
+ "title": [
+  "RENCANA MRT",
+  "TIMUR-BARAT",
+  "Bekasi - Jakarta"
+ ],
+ "shots": [
+  {
+   "id": "t1_platform",
+   "narration": "Setiap pagi, warga Bekasi berdesakan di peron menuju Jakarta.",
+   "props": [
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      -8.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      -7.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      -6.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      -5.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      -4.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      -3.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      -2.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      -1.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      0.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      1.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      2.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      3.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      4.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      5.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      6.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      7.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      8.0,
+      -1.6,
+      0
+     ],
+     "rot": 0
+    },
+    {
+     "kind": "asset",
+     "name": "building-skyscraper-a",
+     "at": [
+      -6.0,
+      4.83663391496203,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-f",
+     "at": [
+      -5.05,
+      5.13419955125178,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-l",
+     "at": [
+      -4.1,
+      5.123584817855747,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-n",
+     "at": [
+      -3.15,
+      4.923254583035658,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-skyscraper-e",
+     "at": [
+      -2.2,
+      4.88488752426744,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-a",
+     "at": [
+      -1.25,
+      5.032481606844801,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-c",
+     "at": [
+      -0.3,
+      5.199887518378108,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-k",
+     "at": [
+      0.65,
+      4.957412728082149,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-skyscraper-e",
+     "at": [
+      1.6,
+      5.1797581892372975,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-i",
+     "at": [
+      2.55,
+      5.17428467406289,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-i",
+     "at": [
+      3.5,
+      4.907296296659731,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-a",
+     "at": [
+      4.45,
+      5.148413187347188,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-skyscraper-c",
+     "at": [
+      5.4,
+      4.985957544838925,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -6.0,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -5.65,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -5.3,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -4.95,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -4.6,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -4.25,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -3.9,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -3.55,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -3.2,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -2.85,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -2.5,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -2.15,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -1.8,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -1.45,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -1.1,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -0.75,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -0.4,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      -0.05,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      0.3,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      0.65,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      1.0,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      1.35,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      1.7,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      2.05,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      2.4,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      2.75,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      3.1,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      3.45,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      3.8,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      4.15,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      4.5,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      4.85,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      5.2,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      5.55,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "track-single",
+     "at": [
+      5.9,
+      2.0,
+      0.0
+     ],
+     "rot": 0,
+     "size": 0.35
+    },
+    {
+     "kind": "asset",
+     "name": "train-electric-subway-a",
+     "at": [
+      -3.5,
+      2.0,
+      0.04
+     ],
+     "rot": 90,
+     "size": 1.0,
+     "move": {
+      "to": [
+       1.2,
+       2.0,
+       0.04
+      ],
+      "seconds": 4.0,
+      "smooth": true
+     }
+    },
+    {
+     "kind": "build",
+     "name": "station",
+     "args": {
+      "at": [
+       0.0,
+       0.6,
+       0.0
+      ],
+      "length": 3.2
+     }
+    },
+    {
+     "kind": "person",
+     "at": [
+      -1.035,
+      0.766,
+      0.05
+     ],
+     "rot": 179.2216060964138,
+     "shirt": [
+      0.9,
+      0.3,
+      0.3
+     ],
+     "pants": [
+      0.15,
+      0.2,
+      0.35
+     ],
+     "skin": [
+      0.55,
+      0.38,
+      0.28
+     ],
+     "hair": "Hair_Long",
+     "hair_rgb": [
+      0.2,
+      0.12,
+      0.07
+     ],
+     "sex": "Female",
+     "anim": "Walk_Loop"
+    },
+    {
+     "kind": "person",
+     "at": [
+      -0.083,
+      0.735,
+      0.05
+     ],
+     "rot": 179.29059626098004,
+     "shirt": [
+      0.95,
+      0.8,
+      0.25
+     ],
+     "pants": [
+      0.2,
+      0.2,
+      0.22
+     ],
+     "skin": [
+      0.65,
+      0.45,
+      0.32
+     ],
+     "hair": "Hair_BuzzedFemale",
+     "hair_rgb": [
+      0.1,
+      0.07,
+      0.05
+     ],
+     "sex": "Female",
+     "anim": "Walk_Loop"
+    },
+    {
+     "kind": "person",
+     "at": [
+      0.776,
+      0.464,
+      0.05
+     ],
+     "rot": 193.72491216460605,
+     "shirt": [
+      0.2,
+      0.45,
+      0.85
+     ],
+     "pants": [
+      0.35,
+      0.28,
+      0.2
+     ],
+     "skin": [
+      0.78,
+      0.55,
+      0.4
+     ],
+     "hair": "Hair_Buzzed",
+     "hair_rgb": [
+      0.1,
+      0.07,
+      0.05
+     ],
+     "sex": "Male",
+     "anim": "Walk_Loop"
+    },
+    {
+     "kind": "person",
+     "at": [
+      0.6,
+      0.768,
+      0.05
+     ],
+     "rot": 176.84890212002233,
+     "shirt": [
+      0.2,
+      0.7,
+      0.75
+     ],
+     "pants": [
+      0.2,
+      0.2,
+      0.22
+     ],
+     "skin": [
+      0.88,
+      0.68,
+      0.52
+     ],
+     "hair": "Hair_SimpleParted",
+     "hair_rgb": [
+      0.05,
+      0.04,
+      0.04
+     ],
+     "sex": "Male",
+     "anim": "Idle_Talking_Loop"
+    },
+    {
+     "kind": "person",
+     "at": [
+      -0.678,
+      0.669,
+      0.05
+     ],
+     "rot": 188.36917757093497,
+     "shirt": [
+      0.95,
+      0.55,
+      0.2
+     ],
+     "pants": [
+      0.12,
+      0.3,
+      0.25
+     ],
+     "skin": [
+      0.55,
+      0.38,
+      0.28
+     ],
+     "hair": "Hair_BuzzedFemale",
+     "hair_rgb": [
+      0.1,
+      0.07,
+      0.05
+     ],
+     "sex": "Female",
+     "anim": "Idle_Loop"
+    },
+    {
+     "kind": "person",
+     "at": [
+      0.236,
+      0.762,
+      0.05
+     ],
+     "rot": 185.459464099049,
+     "shirt": [
+      0.2,
+      0.45,
+      0.85
+     ],
+     "pants": [
+      0.35,
+      0.28,
+      0.2
+     ],
+     "skin": [
+      0.65,
+      0.45,
+      0.32
+     ],
+     "hair": "Hair_Beard",
+     "hair_rgb": [
+      0.1,
+      0.07,
+      0.05
+     ],
+     "sex": "Male",
+     "anim": "Idle_Talking_Loop"
+    },
+    {
+     "kind": "person",
+     "at": [
+      0.194,
+      0.686,
+      0.05
+     ],
+     "rot": 171.33374951026795,
+     "shirt": [
+      0.95,
+      0.55,
+      0.2
+     ],
+     "pants": [
+      0.35,
+      0.28,
+      0.2
+     ],
+     "skin": [
+      0.78,
+      0.55,
+      0.4
+     ],
+     "hair": "Hair_SimpleParted",
+     "hair_rgb": [
+      0.1,
+      0.07,
+      0.05
+     ],
+     "sex": "Male",
+     "anim": "Walk_Loop"
+    },
+    {
+     "kind": "person",
+     "at": [
+      -1.152,
+      0.72,
+      0.05
+     ],
+     "rot": 177.31385482037726,
+     "shirt": [
+      0.95,
+      0.8,
+      0.25
+     ],
+     "pants": [
+      0.15,
+      0.2,
+      0.35
+     ],
+     "skin": [
+      0.88,
+      0.68,
+      0.52
+     ],
+     "hair": "Hair_Buzzed",
+     "hair_rgb": [
+      0.1,
+      0.07,
+      0.05
+     ],
+     "sex": "Male",
+     "anim": "Idle_Talking_Loop"
+    },
+    {
+     "kind": "person",
+     "at": [
+      0.294,
+      0.705,
+      0.05
+     ],
+     "rot": 176.3341430690379,
+     "shirt": [
+      0.6,
+      0.4,
+      0.8
+     ],
+     "pants": [
+      0.35,
+      0.28,
+      0.2
+     ],
+     "skin": [
+      0.65,
+      0.45,
+      0.32
+     ],
+     "hair": "Hair_SimpleParted",
+     "hair_rgb": [
+      0.1,
+      0.07,
+      0.05
+     ],
+     "sex": "Male",
+     "anim": "Idle_Loop"
+    }
+   ],
+   "camera": {
+    "from": [
+     -1.8,
+     -1.0,
+     0.45
+    ],
+    "look": [
+     0.2,
+     0.6,
+     0.25
+    ],
+    "lens": 35,
+    "smooth": true,
+    "to": [
+     0.8,
+     -1.2,
+     0.4
+    ],
+    "look_to": [
+     0.2,
+     0.6,
+     0.25
+    ]
+   }
+  },
+  {
+   "id": "t2_map",
+   "narration": "Rencana MRT Timur-Barat dari Tomang sampai Medan Satria.",
+   "ground": false,
+   "sky": [
+    0.1,
+    0.16,
+    0.3
+   ],
+   "props": [
+    {
+     "kind": "route",
+     "points": [
+      [
+       -1.1,
+       -1.8
+      ],
+      [
+       -0.6,
+       -1.0
+      ],
+      [
+       0.0,
+       -0.2
+      ],
+      [
+       0.5,
+       0.8
+      ],
+      [
+       1.0,
+       1.7
+      ]
+     ],
+     "names": [
+      "Tomang",
+      "Semanggi",
+      "Thamrin",
+      "Pulogadung",
+      "Medan Satria"
+     ],
+     "size": [
+      3.4,
+      5.0
+     ],
+     "at": [
+      0,
+      0,
+      0
+     ]
+    }
+   ],
+   "camera": {
+    "from": [
+     0,
+     -4.0,
+     4.2
+    ],
+    "look": [
+     0,
+     0,
+     0
+    ],
+    "lens": 35,
+    "smooth": true,
+    "to": [
+     0.2,
+     -3.2,
+     3.2
+    ],
+    "look_to": [
+     0,
+     0.3,
+     0
+    ]
+   }
+  },
+  {
+   "id": "t3_cut",
+   "narration": "Ruas Thamrin direncanakan di bawah tanah, jadi jalan di atasnya tetap ramai.",
+   "ground": false,
+   "sky": [
+    0.45,
+    0.7,
+    0.95
+   ],
+   "props": [
+    {
+     "kind": "build",
+     "name": "cutaway",
+     "args": {
+      "at": [
+       0,
+       0,
+       0
+      ],
+      "width": 4.0,
+      "depth": 0.8,
+      "tunnel_r": 0.28,
+      "tunnel_z": -0.5
+     }
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      0.0,
+      -0.1,
+      0.0
+     ],
+     "rot": 90
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      1.0,
+      -0.1,
+      0.0
+     ],
+     "rot": 90
+    },
+    {
+     "kind": "asset",
+     "name": "road-straight",
+     "at": [
+      -1.0,
+      -0.1,
+      0.0
+     ],
+     "rot": 90
+    },
+    {
+     "kind": "asset",
+     "name": "taxi",
+     "at": [
+      -1.2,
+      -0.1,
+      0.02
+     ],
+     "rot": 90,
+     "move": {
+      "to": [
+       1.4,
+       -0.1,
+       0.02
+      ]
+     }
+    },
+    {
+     "kind": "build",
+     "name": "bus",
+     "args": {
+      "at": [
+       1.4,
+       0.05,
+       0.02
+      ],
+      "rot": 0
+     }
+    },
+    {
+     "kind": "asset",
+     "name": "train-electric-subway-a",
+     "at": [
+      -1.0,
+      -0.05,
+      -0.74
+     ],
+     "rot": 90,
+     "size": 0.9,
+     "move": {
+      "to": [
+       1.0,
+       -0.05,
+       -0.74
+      ],
+      "smooth": true
+     }
+    },
+    {
+     "kind": "asset",
+     "name": "building-skyscraper-b",
+     "at": [
+      -2.5,
+      0.8213194343542041,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-l",
+     "at": [
+      -1.6,
+      0.8584232970442724,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-c",
+     "at": [
+      -0.7,
+      0.7360400976732823,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-a",
+     "at": [
+      0.2,
+      0.8606364057940299,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-skyscraper-c",
+     "at": [
+      1.1,
+      1.0201809405983235,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-m",
+     "at": [
+      2.0,
+      0.7235388225970512,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "build",
+     "name": "tbm",
+     "args": {
+      "at": [
+       -1.7,
+       -0.05,
+       -0.5
+      ]
+     }
+    }
+   ],
+   "camera": {
+    "from": [
+     0.4,
+     -2.4,
+     -0.25
+    ],
+    "look": [
+     0.0,
+     0.0,
+     -0.45
+    ],
+    "lens": 35,
+    "smooth": true,
+    "to": [
+     -0.2,
+     -2.2,
+     -0.2
+    ],
+    "look_to": [
+     0.0,
+     0.0,
+     -0.45
+    ]
+   }
+  },
+  {
+   "id": "t4_semanggi",
+   "narration": "Di Semanggi, jalurnya melewati bawah simpang susun dan Plaza Semanggi.",
+   "props": [
+    {
+     "kind": "build",
+     "name": "cloverleaf",
+     "args": {
+      "at": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "kind": "build",
+     "name": "mall",
+     "args": {
+      "at": [
+       1.2,
+       -1.3,
+       0.0
+      ]
+     }
+    },
+    {
+     "kind": "asset",
+     "name": "building-skyscraper-e",
+     "at": [
+      -3.5,
+      2.5021780065947383,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-f",
+     "at": [
+      -2.5,
+      2.718077426226279,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-n",
+     "at": [
+      -1.5,
+      2.6959594298959724,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-i",
+     "at": [
+      -0.5,
+      2.411602091313446,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-skyscraper-d",
+     "at": [
+      0.5,
+      2.710383426974287,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-d",
+     "at": [
+      1.5,
+      2.65958982125477,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-c",
+     "at": [
+      2.5,
+      2.445282385861258,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "asset",
+     "name": "building-h",
+     "at": [
+      3.5,
+      2.747378183146038,
+      0
+     ],
+     "rot": 180
+    },
+    {
+     "kind": "trees",
+     "at": [
+      [
+       -1.3,
+       -1.1,
+       0
+      ],
+      [
+       -1.3,
+       1.1,
+       0
+      ],
+      [
+       1.4,
+       1.2,
+       0
+      ]
+     ],
+     "name": "tree_palmTall",
+     "size": 0.5
+    },
+    {
+     "kind": "asset",
+     "name": "taxi",
+     "at": [
+      -0.3,
+      -1.5,
+      0.02
+     ],
+     "rot": 90,
+     "size": 0.2,
+     "move": {
+      "to": [
+       0.4,
+       0.0,
+       0.02
+      ]
+     }
+    }
+   ],
+   "camera": {
+    "from": [
+     0.0,
+     -3.6,
+     2.6
+    ],
+    "look": [
+     0.2,
+     0.0,
+     0.3
+    ],
+    "lens": 35,
+    "smooth": true,
+    "to": [
+     0.6,
+     -3.0,
+     2.2
+    ],
+    "look_to": [
+     0.2,
+     0.0,
+     0.3
+    ]
+   }
+  }
+ ]
+}
