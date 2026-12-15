@@ -1,5 +1,10 @@
 # Sanggar
 
+[![sanggar-core on crates.io](https://img.shields.io/crates/v/sanggar-core?label=sanggar-core)](https://crates.io/crates/sanggar-core)
+[![CI](https://github.com/kunci115/sanggar/actions/workflows/ci.yml/badge.svg)](https://github.com/kunci115/sanggar/actions/workflows/ci.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+[**Website with sample films**](https://kunci115.github.io/sanggar/)
+
 ### One sentence in, a finished vertical film out. Local by default, on a 16 GB Mac.
 
 Type an idea, or paste your own scenes. Sanggar writes it, draws it, reads it aloud, adds captions,
@@ -21,6 +26,27 @@ target/release/sanggar serve --open
 ```
 
 Open **Setup** in the page: it fetches the picture engine and shows what is missing.
+
+## Use the parts as Rust libraries
+
+The studio itself is a macOS program you build from this repository. Five of its small, I/O-light parts are
+also on [crates.io](https://crates.io) at 0.1.0, so you can use them without the rest:
+
+| Crate | What it holds |
+| --- | --- |
+| [`sanggar-core`](https://crates.io/crates/sanggar-core) | Domain logic: comics, stories, job queue, estimates. No I/O. |
+| [`sanggar-ad`](https://crates.io/crates/sanggar-ad) | Product-ad shots, compositing and music. No I/O. |
+| [`sanggar-models`](https://crates.io/crates/sanggar-models) | Model manifests and checked downloads (sha256). |
+| [`sanggar-media`](https://crates.io/crates/sanggar-media) | Reading and writing PNG, WAV and file metadata. |
+| [`sanggar-store`](https://crates.io/crates/sanggar-store) | SQLite persistence for the job queue and studio state. |
+
+```sh
+cargo add sanggar-core
+```
+
+These are **pre-1.0: the API can change between minor versions**. Needs Rust 1.88 or newer (a lower bound
+from the language features used, not yet tested on 1.88 itself). The studio, the server and the film pipeline
+are not published as crates; install the `sanggar` program from source as in Quick start.
 
 ## What it makes, and how good it is
 
