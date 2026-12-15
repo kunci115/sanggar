@@ -2,7 +2,16 @@
 name = "sanggar-ad"
 version.workspace = true
 edition.workspace = true
-publish.workspace = true
+publish = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Product-ad logic for Sanggar: shots, compositing and music, with no I/O so it is testable without a model."
+readme = "README.md"
+keywords = ["video", "advertising", "compositing", "music"]
+categories = ["multimedia", "graphics"]
 
 [lints]
 workspace = true

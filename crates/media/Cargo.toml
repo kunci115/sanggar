@@ -2,12 +2,21 @@
 name = "sanggar-media"
 version.workspace = true
 edition.workspace = true
-publish.workspace = true
+publish = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Reading and writing Sanggar output files: PNG pictures, WAV audio and file metadata."
+readme = "README.md"
+keywords = ["png", "wav", "metadata", "media"]
+categories = ["multimedia", "encoding"]
 
 [dependencies]
 crc32fast = "1"
 png = "0.18.1"
-sanggar-core = { path = "../core" }
+sanggar-core = { version = "0.1.0", path = "../core" }
 serde_json = "1"
 
 [lints]

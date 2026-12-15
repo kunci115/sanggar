@@ -2,12 +2,21 @@
 name = "sanggar-store"
 version.workspace = true
 edition.workspace = true
-publish.workspace = true
+publish = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "SQLite persistence for Sanggar: job queue and studio state."
+readme = "README.md"
+keywords = ["sqlite", "persistence", "queue", "studio"]
+categories = ["database"]
 
 [dependencies]
 serde_json = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
-sanggar-core = { path = "../core" }
+sanggar-core = { version = "0.1.0", path = "../core" }
 
 [lints]
 workspace = true

@@ -6,6 +6,11 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 publish = false
+license = "MIT"
+repository = "https://github.com/kunci115/sanggar"
+homepage = "https://kunci115.github.io/sanggar/"
+rust-version = "1.88"
+authors = ["kunci115"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
