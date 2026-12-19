@@ -225,7 +225,11 @@ line (the tool only fetches what its licences allow you to use in your own films
 | Wikimedia Commons | Reference photographs of a building or object | none |
 | Mapillary | Street photographs of a building, for its signs and front | `MAPILLARY_TOKEN` |
 | Kenney and Quaternius packs | Ready-made models, searched before anything is drawn | none (packs in your assets folder) |
-| Sketchfab | Ready-made models, searched before anything is drawn (planned) | `SKETCHFAB_TOKEN` |
+| Sketchfab | Ready-made models, looked at as thumbnails before anything is drawn | `SKETCHFAB_TOKEN` |
+
+Where each thing comes from is chosen by `film object ... --source auto|library|models|recipe`:
+`auto` (the default) tries the studio's own library, then the model packs and Sketchfab, and only
+when none fits draws it from a reference picture as a recipe.
 
 Google Photorealistic 3D Tiles are deliberately not used: their terms forbid storing the data and
 building models from it.

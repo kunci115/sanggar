@@ -80,6 +80,30 @@ def build(file=None, recipe=None, at=(0, 0, 0), rot=0.0, scale=1.0):
     return root
 
 
+def build_model(file=None, at=(0, 0, 0), rot=0.0, scale=1.0, size_m=(1.0, 1.0, 1.0)):
+    """A ready-made glTF model fitted to a size in metres, centred and standing on z = 0, as one root empty.
+    A tall thing (a lamp) is fitted by its height, anything else by its longest horizontal side."""
+    new = kit.load_file(file)
+    top = [o for o in new if o.parent is None]
+    bpy.context.view_layer.update()
+    lo, hi = kit._bounds(new)
+    size = hi - lo
+    length, height = max(size_m[0], size_m[1]), size_m[2]
+    if size.z > 0 and height >= length:
+        fit = height / size.z
+    else:
+        fit = length / max(size.x, size.y, 1e-6)
+    root = kit.empty(os.path.basename(file))
+    pivot = kit.empty("pivot")
+    pivot.parent = root
+    for o in top:
+        o.parent = pivot
+    pivot.location = (-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, -lo.z)
+    k = fit * scale
+    root.location, root.rotation_euler, root.scale = at, (0, 0, math.radians(rot)), (k, k, k)
+    return root
+
+
 def _extent(root):
     """The corners of everything under `root`, in world space: (low, high)."""
     bpy.context.view_layer.update()

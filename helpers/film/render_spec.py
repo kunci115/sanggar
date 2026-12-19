@@ -19,6 +19,7 @@ import recipe_build
 BUILD = {
     "osm": osm_city.build,
     "recipe": recipe_build.build,
+    "model": recipe_build.build_model,
     "cutaway": kit.cutaway, "tbm": kit.tbm, "mall": kit.mall, "cloverleaf": kit.cloverleaf, "viaduct": kit.viaduct,
     "bus": kit.bus, "station": kit.station_canopy, "crane": kit.tower_crane, "cutaway_deep": kit.cutaway_deep, "train": kit.indo_train, "toll": kit.toll_deck, "kendaraan": kit.kendaraan, "note": kit.note, "depo": kit.depo, "gedung": kit.gedung, "canal": kit.canal,
 }

@@ -1304,9 +1304,16 @@ pub fn without_buildings(scene: &Value, points: &Value) -> Value {
 ///
 /// # Complexity
 /// O(1).
-fn recipe_prop(file: &Value, at: [f64; 2], turn: f64, grow: f64, role: &str, radius: f64) -> Value {
-    json!({"kind": "build", "name": "recipe", "role": role, "radius_m": radius, "args": {"file": file,
-        "at": [at[0] * SCALE, at[1] * SCALE, 0.0], "rot": turn, "scale": SCALE * grow}})
+fn recipe_prop(item: &Value, at: [f64; 2], turn: f64, grow: f64, role: &str, radius: f64) -> Value {
+    // A ready-made model is fitted to its size in metres by the builder; a recipe is in metres.
+    let model = item["kind"] == "model";
+    let mut args = json!({"file": item["file"],
+        "at": [at[0] * SCALE, at[1] * SCALE, 0.0], "rot": turn, "scale": SCALE * grow});
+    if let (true, Some(fields)) = (model, args.as_object_mut()) {
+        fields.insert("size_m".to_owned(), item["size_m"].clone());
+    }
+    json!({"kind": "build", "name": if model { "model" } else { "recipe" }, "role": role,
+        "radius_m": radius, "args": args})
 }
 
 /// Where the objects of a library stand in the place. A `landmark` object stands on the map
@@ -1347,7 +1354,7 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
         })
         .collect();
     for item in library {
-        let (name, file) = (item["name"].as_str().unwrap_or(""), &item["file"]);
+        let name = item["name"].as_str().unwrap_or("");
         let mut per_shot: Vec<Vec<Value>> = vec![Vec::new(); looks.len()];
         match item["place"].as_str().unwrap_or("road") {
             "landmark" => {
@@ -1447,7 +1454,7 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                 }
                 for props in &mut per_shot {
                     props.push(recipe_prop(
-                        file,
+                        item,
                         stood,
                         toward + 90.0,
                         grow,
@@ -1500,7 +1507,7 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                             for side in [1.0, -1.0] {
                                 if let Some((at, a)) = beside(i as f64 * every, side, &mut taken) {
                                     props.push(recipe_prop(
-                                        file,
+                                        item,
                                         at,
                                         a.to_degrees(),
                                         1.0,
@@ -1523,7 +1530,7 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                                 beside(here + 8.0 + i as f64 * 4.0, side, &mut taken)
                             {
                                 props.push(recipe_prop(
-                                    file,
+                                    item,
                                     at,
                                     a.to_degrees() + 90.0,
                                     1.0,
@@ -1656,7 +1663,7 @@ fn standing(shot: &Value) -> Vec<([f64; 2], f64)> {
                 };
                 taken.extend(vehicle_track(a, to.unwrap_or(a), kind));
             }
-            (Some("build"), Some("recipe")) if prop["role"] != "landmark" => {
+            (Some("build"), Some("recipe" | "model")) if prop["role"] != "landmark" => {
                 taken.extend(
                     prop.pointer("/args/at")
                         .and_then(metres)
@@ -1718,7 +1725,7 @@ pub fn layout_faults(spec: &Value, scene: &Value) -> Vec<String> {
                             .map(|(p, r)| (kind.to_owned(), p, r, true)),
                     );
                 }
-                (Some("build"), Some("recipe")) if prop["role"] != "landmark" => {
+                (Some("build"), Some("recipe" | "model")) if prop["role"] != "landmark" => {
                     let what = format!("a {} object", prop["role"].as_str().unwrap_or("recipe"));
                     things.extend(
                         prop.pointer("/args/at")

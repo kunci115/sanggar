@@ -6,6 +6,7 @@ pub mod assemble;
 pub mod beats;
 pub mod cli;
 pub mod mapdata;
+pub mod models;
 pub mod music;
 pub mod narrate;
 pub mod objects;

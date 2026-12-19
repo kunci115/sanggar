@@ -1,7 +1,7 @@
 //! Headless generation, for end-to-end checks and benchmarks.
 
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
@@ -338,6 +338,142 @@ fn direct(args: &[String]) -> Result<String, String> {
     sanggar_film::cli::run(&place)
 }
 
+/// The studio's assets folder: the Kenney and Quaternius packs live in it.
+///
+/// # Complexity
+/// O(1).
+fn assets_folder() -> PathBuf {
+    std::env::var("SANGGAR_ASSETS").map_or_else(
+        |_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                .join("Documents/Projects_/sanggar-assets")
+        },
+        PathBuf::from,
+    )
+}
+
+/// Looks for a ready-made model of `what`: first among the model packs on this Mac by file name,
+/// then on Sketchfab by thumbnail. A model that scores well enough is copied into `out` with
+/// its card (`object.json`); `None` when nothing fits.
+///
+/// # Complexity
+/// O(n + t): one question over n file names, one search of t thumbnails and at most one download.
+fn ready_made(
+    tools: &sanggar_app::tools::SystemTools,
+    home: &Path,
+    what: &str,
+    out: &Path,
+    (called, place): (&str, &str),
+    notes: &mut Vec<Value>,
+) -> Result<Option<String>, String> {
+    use sanggar_app::tools::Tools;
+    use sanggar_film::{models, recipe};
+    let ask = |raw: Result<String, String>| -> Result<Value, String> {
+        serde_json::from_str(&raw?).map_err(|e| format!("the agent's answer: {e}"))
+    };
+    let size_of = || -> Result<Option<[f64; 3]>, String> {
+        let said = ask(tools.write(
+            models::SIZE_SKILL,
+            &format!("Thing: {what}"),
+            &models::size_schema(),
+        ))?;
+        Ok(models::clean_size(&said))
+    };
+    let enough = |pick: &Value, of: usize, least: u64| {
+        recipe::passing(pick, of)
+            .filter(|_| pick.get("score").and_then(Value::as_u64).unwrap_or(0) >= least)
+    };
+    let save = |card: &Value| {
+        std::fs::write(out.join("object.json"), card.to_string()).map_err(|e| e.to_string())
+    };
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+
+    // The packs: a text question over the file names.
+    let files = models::pack_files(&assets_folder());
+    if !files.is_empty() {
+        let names: Vec<String> = files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                format!(
+                    "{i} {}",
+                    f.file_stem().and_then(|s| s.to_str()).unwrap_or("")
+                )
+            })
+            .collect();
+        let topic = format!("Thing: {what}\nModels:\n{}", names.join("\n"));
+        let pick = ask(tools.write(models::PACK_SKILL, &topic, &recipe::pick_schema()))?;
+        if let Some(file) =
+            enough(&pick, files.len(), models::PACK_SCORE).and_then(|n| files.get(n))
+            && let Some(size) = size_of()?
+        {
+            std::fs::copy(file, out.join("model.glb")).map_err(|e| e.to_string())?;
+            save(&models::card(
+                called,
+                place,
+                "model.glb",
+                size,
+                ("model pack", "", "CC0"),
+            ))?;
+            return Ok(Some(format!(
+                "ready-made model from the packs: {}",
+                file.display()
+            )));
+        }
+        notes.push(serde_json::json!({"packs": pick}));
+    }
+
+    // Sketchfab: a look at the thumbnails.
+    let key = ["SKETCHFAB_TOKEN", "sketchfab_key"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()));
+    let Some(key) = key else {
+        notes.push(
+            serde_json::json!({"sketchfab": "no token: put one in cloud.env as SKETCHFAB_TOKEN"}),
+        );
+        return Ok(None);
+    };
+    let found = models::search_sketchfab(&key, what, out, 8)?;
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let thumbs: Vec<PathBuf> = found.iter().map(|(_, f)| f.clone()).collect();
+    let topic = format!("Thing: {what}\nCandidates: {}", thumbs.len());
+    let pick = ask(tools.look(
+        models::MODEL_PICK_SKILL,
+        &topic,
+        &thumbs,
+        &recipe::pick_schema(),
+    ))?;
+    notes.push(serde_json::json!({"sketchfab": pick}));
+    let Some((model, _)) =
+        enough(&pick, found.len(), models::MODEL_SCORE).and_then(|n| found.get(n))
+    else {
+        return Ok(None);
+    };
+    let Some(size) = size_of()? else {
+        return Ok(None);
+    };
+    let file = models::download_sketchfab(&key, &model.uid, out)?;
+    let relative = file
+        .strip_prefix(out)
+        .unwrap_or(&file)
+        .display()
+        .to_string();
+    save(&models::card(
+        called,
+        place,
+        &relative,
+        size,
+        ("sketchfab", &model.page, &model.licence),
+    ))?;
+    let _ = home;
+    Ok(Some(format!(
+        "ready-made model from Sketchfab: {} ({})",
+        model.name, model.page
+    )))
+}
+
 /// Makes one object from a reference, the way a ring is made by hand: find a picture of it
 /// (searched first; drawn by the studio when none found is good enough; or given with `--ref`),
 /// have the agent write its recipe, build and render it, then let the agent look at the renders
@@ -370,6 +506,36 @@ fn object(args: &[String]) -> Result<String, String> {
     let ask = |raw: Result<String, String>| -> Result<Value, String> {
         serde_json::from_str(&raw?).map_err(|e| format!("the agent's answer: {e}"))
     };
+
+    // 0. The ladder: a model the studio has, then a ready-made one, before anything is drawn.
+    let source = match after("--source") {
+        Some(word) => sanggar_film::models::Source::parse(word)
+            .ok_or("--source is one of: auto, library, models, recipe")?,
+        None => sanggar_film::models::Source::Auto,
+    };
+    let place_as = after("--as").map_or("kerb", String::as_str);
+    let called = after("--name")
+        .cloned()
+        .unwrap_or_else(|| recipe::search_words(what));
+    if source.library()
+        && let Some(held) = sanggar_film::models::library_find(&home.join("objects"), what)
+    {
+        return Ok(format!("already in the library: {}", held.display()));
+    }
+    if source == sanggar_film::models::Source::Library {
+        return Err("nothing like it in the library".to_owned());
+    }
+    if source.ready_made() {
+        match ready_made(&tools, &home, what, &out, (&called, place_as), &mut notes) {
+            Ok(Some(done)) => return Ok(done),
+            Ok(None) => notes.push(serde_json::json!({"ready_made": "none good enough"})),
+            Err(why) => notes.push(serde_json::json!({"ready_made": why})),
+        }
+        if !source.recipe() {
+            let text = serde_json::to_string(&notes).unwrap_or_default();
+            return Err(format!("no ready-made model fits: {text}"));
+        }
+    }
 
     // 1. The reference: given, found, or drawn.
     let mut reference: Option<PathBuf> = after("--ref").map(PathBuf::from);

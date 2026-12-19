@@ -136,11 +136,11 @@ pub fn run(args: &[String]) -> Result<String, String> {
                     let Ok(mut item) = read_json(&folder.join("object.json")) else {
                         continue;
                     };
+                    // A recipe is its folder's recipe.json; a ready-made model names its own file.
+                    let own = item.get("file").and_then(Value::as_str).map(str::to_owned);
+                    let file = own.map_or_else(|| folder.join("recipe.json"), |f| folder.join(f));
                     if let Some(fields) = item.as_object_mut() {
-                        fields.insert(
-                            "file".to_owned(),
-                            json!(folder.join("recipe.json").display().to_string()),
-                        );
+                        fields.insert("file".to_owned(), json!(file.display().to_string()));
                     }
                     items.push(item);
                 }
