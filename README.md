@@ -213,6 +213,23 @@ means it exists and has tests, but we did not re-run it that day.
 Not there: lip sync, timeline editing, accounts. Where the table says "none" for MCP, an assistant can
 still drive that feature through the HTTP API.
 
+## Optional sources for real places
+
+Films of a real place (`film direct`) use public data and, when you give a key, more. Each key goes
+in `cloud.env` of your studio folder; none is needed to run, and the film carries no per-model credit
+line (the tool only fetches what its licences allow you to use in your own films).
+
+| Source | Used for | Key in `cloud.env` |
+| --- | --- | --- |
+| OpenStreetMap | Streets, buildings, parks, water of the place | none |
+| Wikimedia Commons | Reference photographs of a building or object | none |
+| Mapillary | Street photographs of a building, for its signs and front | `MAPILLARY_TOKEN` |
+| Kenney and Quaternius packs | Ready-made models, searched before anything is drawn | none (packs in your assets folder) |
+| Sketchfab | Ready-made models, searched before anything is drawn (planned) | `SKETCHFAB_TOKEN` |
+
+Google Photorealistic 3D Tiles are deliberately not used: their terms forbid storing the data and
+building models from it.
+
 ## Status and limits
 
 Early (0.1). Real, measured, and still rough: faces and details drift between scenes, the Wan model
