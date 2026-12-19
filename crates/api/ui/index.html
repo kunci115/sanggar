@@ -258,16 +258,71 @@ progress{height:14px}
 .field label,.pubgrid label{font-weight:800}
 @media (prefers-reduced-motion:reduce){.btn,.tool,.chip,.logo,#form button,#grid button{transition:none}.btn:hover,.tool:hover,.chip:hover,.logo:hover{transform:none}}
 @media (max-width:760px){h1{font-size:34px}}
+/* Shell: a side menu that stays, and the screen beside it. */
+:root{--side:232px}
+body{padding-bottom:0}
+.shell{display:flex;min-height:100vh}
+.workarea{flex:1;min-width:0;padding-bottom:96px}
+#side{flex:0 0 var(--side);position:sticky;top:0;height:100vh;overflow-y:auto;padding:22px 14px;display:flex;flex-direction:column;gap:22px;border-right:3px solid var(--line);background:var(--bg)}
+#side .logo{align-self:flex-start}
+#side nav{display:grid;gap:4px}
+#side nav button{min-height:44px;display:flex;align-items:center;gap:12px;padding:0 14px;border:0;border-radius:12px;background:none;color:var(--ink);font:inherit;font-weight:800;text-align:left;text-decoration:none;cursor:pointer}
+#side nav button svg{width:20px;height:20px;flex:none}
+#side nav button:hover{background:var(--card)}
+#side nav button[aria-current="page"]{background:var(--ink);color:var(--bg)}
+#side nav button b{margin-left:auto}
+#running{margin-top:auto;background:var(--card);border:2.5px solid var(--line);border-radius:16px;box-shadow:var(--hard);padding:12px 14px;display:grid;gap:4px;font-size:13px}
+#running b{font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+#running[hidden]+#rolesLine{margin-top:auto}
+#rolesLine{text-align:left;font-size:13px;line-height:1.5;text-decoration:none;color:var(--dim);min-height:44px}
+#rolesLine:hover{color:var(--ink)}
+#agentChip{display:none}
+header{min-height:0;padding:10px 32px}
+header:not(:has(>:not([hidden]):not(#agentChip))){display:none}
+footer{left:var(--side)}
+.hl{font-style:normal;background:var(--pink);color:#111014;border:3px solid var(--line);border-radius:14px;padding:0 .14em;display:inline-block;transform:rotate(-1.5deg);box-shadow:var(--hard)}
+.create{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:24px;align-items:start;margin-bottom:40px}
+.composer,.plan{background:var(--card);border:3px solid var(--line);border-radius:22px;box-shadow:var(--hard-lg);padding:20px;display:grid;gap:14px}
+.plan{box-shadow:6px 6px 0 var(--violet)}
+.cap{font-size:12px;letter-spacing:.06em;text-transform:uppercase;font-weight:800}
+#idea{border:0;box-shadow:none;padding:0;font-size:22px;line-height:1.35;min-height:96px;background:transparent}
+.composer .chips,.plan p,.plan h2{margin:0}
+.plan ol{margin:0;padding-left:22px;display:grid;gap:6px}
+.roles{display:grid;gap:10px}
+.role{display:grid;grid-template-columns:minmax(120px,1fr) auto;gap:4px 12px;align-items:center}
+.role>div:first-child{display:grid}
+.role .who{grid-column:1/-1;margin-top:-2px}
+.seg{display:inline-flex;border:2.5px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.seg button{min-height:40px;min-width:74px;padding:0 12px;border:0;border-left:2.5px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:13px;font-weight:800;cursor:pointer}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed="true"]{background:var(--lime);color:#111014}
+.seg button[data-where="cloud"][aria-pressed="true"]{background:var(--sun)}
+.seg button[data-where="off"][aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.seg button:disabled{color:var(--dim);cursor:not-allowed;text-decoration:line-through}
+.seg button[aria-pressed="true"]:disabled{text-decoration:none;color:#111014}
+.presets{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.leaves{margin:0;padding:10px 12px;border:2px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)}
+@media (max-width:760px){.shell{display:block}#side{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-right:0;border-bottom:3px solid var(--line)}#side nav{display:flex;flex-wrap:wrap}#side nav button span{display:none}#running,#rolesLine{display:none}footer{left:0}.role{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header>
+<div class="shell">
+<aside id="side">
   <button type="button" class="logo" id="home"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c2410c"/><path d="M22 10.5c-2-2.4-9-3-11 .4-2.2 3.800 2.600 5 5.400 5.600 3.400.800 6 2.200 4.200 5.200-2 3.200-8.400 2.800-10.800.2" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><circle cx="24.500" cy="22.500" r="2.200" fill="#ffd9a8"/></svg>Sanggar</button>
+  <nav aria-label="Studio">
+    <button type="button" id="navCreate" data-nav="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Create</span></button>
+    <button type="button" id="navProjects" data-nav="projects"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg><span>Projects</span></button>
+    <button type="button" id="openPublish"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Channel</span></button>
+    <button type="button" id="openSetup" aria-label="Engine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>Engine</span></button>
+  </nav>
+  <div id="running" hidden><b>Now running</b><span id="runningSay"></span></div>
+  <button type="button" class="link" id="rolesLine" title="Who does each job of a film. Change it under Engine.">Who does what</button>
+</aside>
+<div class="workarea">
+<header>
   <nav id="steps" aria-label="Steps" hidden></nav>
   <button type="button" class="link" id="agentChip" title="Who writes your films. Change it under Settings.">Agent: ...</button>
-  <button type="button" class="link" id="openPublish">Publish</button>
-  <button type="button" class="link" id="openSetup">Settings</button>
-  <button type="button" class="link" id="close" hidden title="Your progress is kept under Your work on the start page">Save and exit</button>
+  <button type="button" class="link" id="close" hidden title="Your progress is kept under Projects">Save and exit</button>
 </header>
 <p id="activity" role="status"></p>
 
@@ -277,9 +332,43 @@ progress{height:14px}
 
 <section data-screen="home">
   <h1>What do you want to make?</h1>
-  <p class="lead">One sentence can become a short vertical film with pictures, voice and captions. It runs on this Mac; an online writer or voice is used only if you switch it on in Settings.</p>
+  <p class="lead">One sentence can become a short vertical film with pictures, voice and captions. Sanggar guesses what kind of film it is, shows you the plan and what leaves this Mac, and only then starts.</p>
   <p class="note" id="setupHint" hidden></p>
 
+  <div class="create">
+    <div class="composer">
+      <label class="cap" for="idea">Your idea</label>
+      <textarea id="idea" maxlength="500" dir="auto" placeholder="Seorang nelayan menunggu ikan terakhir di desa yang kehabisan air"></textarea>
+      <span class="cap" id="kindsLabel">Kind of film</span>
+      <div class="chips" id="kinds" role="group" aria-labelledby="kindsLabel">
+        <button type="button" class="chip" data-kind="auto" aria-pressed="true">Guess for me</button>
+        <button type="button" class="chip" data-kind="comic" aria-pressed="false">Comic</button>
+        <button type="button" class="chip" data-kind="painted" aria-pressed="false">Painted story</button>
+        <button type="button" class="chip" data-kind="3d" aria-pressed="false">3D explainer</button>
+        <button type="button" class="chip" data-kind="ad" aria-pressed="false">Product ad</button>
+        <button type="button" class="chip" data-kind="piece" aria-pressed="false">One picture or clip</button>
+      </div>
+      <span class="cap">Who does what</span>
+      <div class="roles" data-roles></div>
+      <p><button type="button" class="btn primary" id="ideaGo">Show me the plan</button> <span class="meta" id="ideaSay" role="status"></span></p>
+    </div>
+    <div class="plan" id="plan" hidden aria-live="polite">
+      <span class="cap">The plan</span>
+      <h2 id="planKind"></h2>
+      <p class="meta" id="planWhy"></p>
+      <ol id="planSteps"></ol>
+      <p class="leaves" id="planLeaves"></p>
+      <p><button type="button" class="btn primary" id="planGo">Start</button> <span class="meta" id="planTime"></span></p>
+    </div>
+  </div>
+
+  <div class="work" id="recent" hidden>
+    <h2>Pick up where you left off</h2>
+    <div class="cards" id="recentList"></div>
+    <p><button type="button" class="link" data-nav="projects">All projects</button></p>
+  </div>
+
+  <h2 class="group">Or start from a format</h2>
   <div class="tools" id="mainTools">
     <button type="button" class="tool" data-open="video">
       <img src="/art/story.jpg" alt="An anime city road seen from a motorcycle" width="640" height="368">
@@ -298,11 +387,6 @@ progress{height:14px}
   </div>
   <p class="why quick">Just one piece? <button type="button" class="link" data-open="studio">Make one picture or clip</button> or <button type="button" class="link" data-open="anime">restyle a picture as anime</button>.</p>
 
-  <div class="work" id="work" hidden>
-    <h2>Your work</h2>
-    <p class="why">Pick up where you left off. Everything you started is saved here.</p>
-    <div class="cards" id="workList"></div>
-  </div>
 
   <section class="about" aria-labelledby="how">
     <h2 id="how">How it works</h2>
@@ -349,8 +433,22 @@ progress{height:14px}
   </section>
 </section>
 
+<section data-screen="projects" hidden>
+  <h1>Projects</h1>
+  <p class="lead">Every film, ad and story you started. Open one to watch it or carry on.</p>
+  <div class="work" id="work" hidden>
+    <h2>Your work</h2>
+    <p class="why">Pick up where you left off. Everything you started is saved here.</p>
+    <div class="cards" id="workList"></div>
+  </div>
+  <p class="meta" id="noWork" hidden>Nothing yet. Start on Create.</p>
+</section>
+
 <section data-screen="setup" hidden>
   <h2>Settings</h2>
+  <h3>Who does what <span class="meta">for every film you make</span></h3>
+  <p class="meta">Each job can run on this Mac, online, or be switched off. Mix them as you like. An online choice needs its key in an environment variable; nothing is ever sent to a service you did not switch on.</p>
+  <div class="roles" data-roles></div>
   <p class="lead">Everything runs on this Mac. Nothing is downloaded until you press a button, and a download that breaks off continues where it stopped.</p>
   <div id="partList"></div>
   <p><button type="button" class="btn" id="checkAgain">Check again</button></p>
@@ -810,6 +908,8 @@ progress{height:14px}
 
 <div id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="undo">Undo</button></div>
 <footer id="foot" hidden><button type="button" class="btn" id="back">Back</button><span id="say" role="status"></span><button type="button" class="btn primary" id="next">Next</button></footer>
+</div>
+</div>
 
 <script>
 "use strict";
@@ -1073,6 +1173,8 @@ async function status() {
   $("activity").className = said.length ? "busy" : "";
   if (free !== null && free < 15) said.push(`Memory is nearly full (${free}% free). Close other apps so the Mac does not slow down.`);
   $("activity").textContent = said.join(" · ");
+  $("running").hidden = !said.length;
+  $("runningSay").textContent = said.join(" · ");
   $("banner").textContent = "";
 }
 
@@ -1257,9 +1359,9 @@ const named = (list) => list.map((p) => (p.size ? `${p.name} (${gigabytes(p.size
 function tellMissing() {
   const missing = parts.filter((p) => !p.ready);
   const lacking = (ids) => missing.filter((p) => ids.includes(p.id));
-  $("openSetup").replaceChildren("Settings");
+  $("openSetup").querySelector("b")?.remove();
   if (missing.length) $("openSetup").append(element("b", String(missing.length)));
-  $("openSetup").setAttribute("aria-label", missing.length ? `Settings, ${missing.length} not installed` : "Settings");
+  $("openSetup").setAttribute("aria-label", missing.length ? `Engine, ${missing.length} not installed` : "Engine");
   $("setupHint").hidden = !missing.length;
   if (missing.length) {
     $("setupHint").replaceChildren(`Not installed yet: ${named(missing)}. `, button("Open Setup", "link", openSetup));
@@ -1351,9 +1453,12 @@ function show(name, stay) {
   const flow = FLOWS[flowOf(name)];
   $("steps").hidden = !flow;
   $("close").hidden = name === "home";
-  $("openSetup").hidden = name === "setup" || !!flow;
-  $("openPublish").hidden = name === "publish" || !!flow;
-  $("close").textContent = backTo ? "Back to Publish" : flow ? "Save and exit" : "Back to start";
+  const at = { projects: "navProjects", publish: "openPublish", setup: "openSetup" }[name] || "navCreate";
+  for (const id of ["navCreate", "navProjects", "openPublish", "openSetup"]) {
+    if (id === at) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
+  $("close").textContent = backTo ? "Back to Publish" : flow ? "Save and exit" : "Back to Create";
   if (flow) {
     $("steps").replaceChildren(...flow.map((label, index) => {
       const step = index + 1;
@@ -1549,6 +1654,7 @@ async function go(name) {
   if (name === "home" || name === "publish") backTo = null;
   try {
     if (name === "home") await home();
+    else if (name === "projects") await home("projects");
     else if (name === "video") await comicer.open();
     else if (name === "studio" || name === "scan") show(name);
     else if (name === "publish") await publish.open();
@@ -1624,11 +1730,11 @@ document.querySelectorAll("[data-step]").forEach((node) => (node.onclick = () =>
 
 // ---------- home ----------
 
-async function home() {
-  show("home");
+async function home(target = "home") {
+  show(target);
   const [{ ads }, { stories }, { explainers }] = await Promise.all(
     [api("GET", "/api/ads"), api("GET", "/api/stories"), api("GET", "/api/explainers")]);
-  if (screen !== "home") return;
+  if (screen !== target) return;
   const cards = [...explainers.slice(0, 12).map(explain.card), ...stories.slice(0, 12).map(story.card)];
   for (const { id, name, step, photo, working, video } of ads.slice(0, 24)) {
     const card = element("div", undefined, "work-card");
@@ -1667,8 +1773,14 @@ async function home() {
       $("work").append(more);
     }
   };
+  if (target === "home") {
+    $("recentList").replaceChildren(...cards.slice(0, 5));
+    $("recent").hidden = !cards.length;
+    return;
+  }
   draw(false);
   $("work").hidden = !cards.length;
+  $("noWork").hidden = !!cards.length;
 }
 
 // ---------- product ad ----------
@@ -3309,6 +3421,151 @@ const explain = {
   },
 };
 explain.reset();
+
+// ---------- who does what: every job on this Mac, online, or off ----------
+
+const PLACE = { local: "This Mac", cloud: "Online", off: "Off" };
+let rolesNow = null;
+const roleOn = (id) => {
+  const role = rolesNow?.roles.find((r) => r.id === id);
+  return role?.choices.find((c) => c.where === role.now);
+};
+async function drawRoles(shown) {
+  try {
+    rolesNow = shown || await api("GET", "/api/roles");
+  } catch (error) {
+    tell(error);
+    return;
+  }
+  const leaves = rolesNow.leaves_your_mac;
+  for (const box of document.querySelectorAll("[data-roles]")) {
+    const presets = element("div", undefined, "presets");
+    for (const [id, label] of [["local", "All on this Mac"], ["cloud", "All online"]]) {
+      const chip = button(label, "chip", () => setRoles({ preset: id }));
+      chip.setAttribute("aria-pressed", String(rolesNow.preset === id));
+      presets.append(chip);
+    }
+    if (rolesNow.preset === "mix") presets.append(element("span", "Now: a mix", "badge"));
+    const rows = rolesNow.roles.map((role) => {
+      const row = element("div", undefined, "role");
+      const text = element("div");
+      text.append(element("b", role.label), element("span", role.does, "meta"));
+      const seg = element("div", undefined, "seg");
+      seg.setAttribute("role", "group");
+      seg.setAttribute("aria-label", role.label);
+      for (const choice of role.choices) {
+        const one = button(PLACE[choice.where], "", () => setRoles({ [role.id]: choice.where }));
+        one.dataset.where = choice.where;
+        one.setAttribute("aria-pressed", String(choice.where === role.now));
+        one.disabled = !choice.ready;
+        one.title = choice.ready ? choice.name : `${choice.name}: ${choice.why}`;
+        seg.append(one);
+      }
+      const on = role.choices.find((c) => c.where === role.now);
+      const lacking = role.choices.find((c) => !c.ready);
+      row.append(text, seg, element("span", (on ? on.name : "") + (lacking ? ` · ${PLACE[lacking.where]} is not possible: ${lacking.why}` : "") + (role.note ? ` · ${role.note}` : ""), "meta who"));
+      return row;
+    });
+    box.replaceChildren(presets, ...rows,
+      element("p", leaves.length ? `Leaves this Mac: ${leaves.join("; ")}.` : "Nothing leaves this Mac.", "meta leaves"));
+  }
+  $("rolesLine").textContent = rolesNow.roles.map((r) => `${r.label.split(" ")[0]}: ${PLACE[r.now].toLowerCase()}`).join(" · ");
+}
+async function setRoles(change) {
+  try {
+    await drawRoles(await api("PUT", "/api/roles", change));
+    tell();
+    if (!$("plan").hidden) planIt();
+    if (screen === "setup") {
+      showAgent();
+      showVoice();
+    }
+  } catch (error) {
+    tell(error);
+  }
+}
+$("rolesLine").onclick = () => openSetup();
+
+// ---------- create: an idea, a plan, then the making ----------
+
+const KINDS = {
+  comic: { name: "Comic film", time: "About 1 minute", steps: () => [
+    `The writer (${roleOn("writer")?.name}) turns your idea into scenes.`,
+    "Code draws every scene on this Mac.",
+    `The voice (${roleOn("voice")?.name}) reads it, with captions timed to the words.`,
+    "The finished film is checked, then you watch it." ] },
+  painted: { name: "Painted story", time: "About 3 minutes a scene", steps: () => [
+    `The writer (${roleOn("writer")?.name}) lists the world, then writes the scenes.`,
+    "You check the pictures before the slow part starts.",
+    `Motion: ${roleOn("motion")?.name}.`,
+    `The voice (${roleOn("voice")?.name}) reads it; then the film is checked.` ] },
+  "3d": { name: "3D explainer", time: "A few minutes", steps: () => [
+    `The writer (${roleOn("writer")?.name}) writes 2 to 8 lines from your topic.`,
+    "Blender and code draw every frame on this Mac.",
+    `The voice (${roleOn("voice")?.name}) reads it, with captions.` ] },
+  ad: { name: "Product ad", time: "About 10 minutes", steps: () => [
+    "You add about 3 photos; the product is cut out and never redrawn.",
+    "A model draws an empty scene; you choose where the product stands.",
+    `Motion: ${roleOn("motion")?.name}.`,
+    "You write what the ad says, then it is made as a 15-second film." ] },
+  piece: { name: "One picture or clip", time: "", steps: () => [
+    "Your sentence becomes one picture on this Mac.",
+    `To make it move: ${roleOn("motion")?.name}.` ] },
+};
+// A first guess from the words; the person can always pick another kind.
+function guessKind(text) {
+  const said = text.toLowerCase();
+  if (/\b(iklan|ads?|product|produk|jualan|promo)\b/.test(said)) return "ad";
+  if (/\b(explain|how|why|what is|jelaskan|bagaimana|kenapa|mengapa|apa itu|cara)\b/.test(said)) return "3d";
+  if (/\b(picture|image|photo|poster|clip|gambar|foto|klip)\b/.test(said)) return "piece";
+  return "comic";
+}
+let kindPicked = "auto";
+let kindPlanned = "comic";
+document.querySelectorAll("[data-kind]").forEach((chip) => {
+  chip.onclick = () => {
+    kindPicked = chip.dataset.kind;
+    document.querySelectorAll("[data-kind]").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+    if (!$("plan").hidden) planIt();
+  };
+});
+function planIt() {
+  const idea = $("idea").value.trim();
+  const guessed = kindPicked === "auto";
+  kindPlanned = guessed ? guessKind(idea) : kindPicked;
+  if (!idea && kindPlanned !== "ad") {
+    $("ideaSay").textContent = "Write your idea first.";
+    $("plan").hidden = true;
+    return;
+  }
+  $("ideaSay").textContent = "";
+  const kind = KINDS[kindPlanned];
+  $("planKind").textContent = kind.name;
+  $("planWhy").textContent = guessed ? "A guess from your words. Pick another kind on the left if it is wrong." : "";
+  $("planSteps").replaceChildren(...kind.steps().map((line) => element("li", line)));
+  const leaves = rolesNow?.leaves_your_mac || [];
+  $("planLeaves").textContent = leaves.length ? `Leaves this Mac: ${leaves.join("; ")}.` : "Nothing leaves this Mac.";
+  $("planTime").textContent = kind.time;
+  $("plan").hidden = false;
+}
+$("ideaGo").onclick = planIt;
+$("planGo").onclick = async () => {
+  const idea = $("idea").value.trim();
+  if (kindPlanned === "ad") {
+    document.querySelector('.tool[data-open="ad"]').click();
+  } else if (kindPlanned === "piece") {
+    await go("studio");
+    $("prompt").value = idea;
+  } else {
+    await go("video");
+    document.querySelector(`[data-gaya="${kindPlanned}"]`).click();
+    $("comicTopic").value = idea;
+    $("comicTopic").dispatchEvent(new Event("input", { bubbles: true }));
+    if (!$("comicGo").disabled) $("comicGo").click();
+  }
+};
+document.querySelectorAll("[data-nav]").forEach((node) => (node.onclick = () => go(node.dataset.nav)));
+drawRoles();
 
 $("openSetup").onclick = openSetup;
 $("openPublish").onclick = () => go("publish");

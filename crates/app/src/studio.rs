@@ -308,6 +308,15 @@ impl Studio {
         self.layout.root().join("agent.json")
     }
 
+    /// Where the choices that have no file of their own are kept (who makes clips move).
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn roles_file(&self) -> PathBuf {
+        self.layout.root().join("roles.json")
+    }
+
     /// Where the choice of narrator is kept.
     ///
     /// # Complexity

@@ -118,6 +118,8 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
         ("GET", ["api", "agent"]) => agent_state(studio),
         ("PUT", ["api", "agent"]) => agent_set(studio, &request.body),
         ("GET", ["api", "pipeline"]) => pipeline_state(studio),
+        ("GET", ["api", "roles"]) => roles_state(studio),
+        ("PUT", ["api", "roles"]) => roles_set(studio, &request.body),
         ("GET", ["api", "speech"]) => speech_state(studio),
         ("GET", ["api", "speech", "voices"]) => speech_voices(studio),
         ("PUT", ["api", "speech"]) => speech_set(studio, &request.body),
@@ -450,6 +452,41 @@ fn pipeline_state(studio: &Studio) -> Outgoing {
     let agent = sanggar_app::cloud::Agent::load(&studio.agent_file());
     let speech = sanggar_app::speech::Speech::load(&studio.speech_file());
     reply(200, &sanggar_app::pipeline::summary(&agent, &speech))
+}
+
+/// Who does each job of a film (writer, pictures, motion, voice), where, and what leaves the Mac.
+///
+/// # Complexity
+/// O(1).
+fn roles_state(studio: &Studio) -> Outgoing {
+    let agent = sanggar_app::cloud::Agent::load(&studio.agent_file());
+    let speech = sanggar_app::speech::Speech::load(&studio.speech_file());
+    let kept = sanggar_app::roles::Kept::load(&studio.roles_file());
+    reply(200, &sanggar_app::roles::summary(&agent, &speech, &kept))
+}
+
+/// Switches roles between this Mac, online and off, one by one or all at once.
+///
+/// # Complexity
+/// O(1).
+fn roles_set(studio: &Studio, body: &[u8]) -> Outgoing {
+    let Ok(asked) = serde_json::from_slice::<Value>(body) else {
+        return refusal(400, "the settings are not valid JSON");
+    };
+    let (agent, speech, kept) = (
+        studio.agent_file(),
+        studio.speech_file(),
+        studio.roles_file(),
+    );
+    let files = sanggar_app::roles::Files {
+        agent: &agent,
+        speech: &speech,
+        kept: &kept,
+    };
+    match sanggar_app::roles::set(files, &asked) {
+        Ok(shown) => reply(200, &shown),
+        Err(why) => refusal(400, &why),
+    }
 }
 
 /// Who reads the narration, and whether ElevenLabs has its key (never the key).
@@ -955,6 +992,22 @@ mod tests {
     }
 
     #[test]
+    fn roles_switch_between_this_mac_and_off_and_a_wrong_place_is_refused() {
+        let server = Server::new("roles");
+        let (status, shown) = server.call("GET", "/api/roles", "");
+        assert_eq!((status, shown["preset"].clone()), (200, json!("local")));
+        let (status, after) = server.call("PUT", "/api/roles", r#"{"voice":"off","motion":"off"}"#);
+        assert_eq!((status, after["preset"].clone()), (200, json!("mix")));
+        let (_, pipeline) = server.call("GET", "/api/pipeline", "");
+        assert_eq!(
+            pipeline["voice"]["now"], "no voice",
+            "the same choice, seen the old way"
+        );
+        let (status, _) = server.call("PUT", "/api/roles", r#"{"writer":"off"}"#);
+        assert_eq!(status, 400);
+    }
+
+    #[test]
     fn the_pipeline_lists_nine_ways_and_a_voice_can_be_switched_off() {
         let server = Server::new("pipeline");
         let (status, shown) = server.call("GET", "/api/pipeline", "");
@@ -1020,6 +1073,21 @@ mod tests {
         ]);
         assert!(!PAGE.contains("<span>You write the scenes, one line each."));
         assert!(!PAGE.contains("finderSay"), "the finder is gone");
+    }
+
+    #[test]
+    fn the_studio_has_a_side_menu_a_plan_before_making_and_a_switch_for_every_role() {
+        has(&[
+            "id=\"side\"",
+            "id=\"navProjects\"",
+            "data-screen=\"projects\"",
+            "Show me the plan",
+            "id=\"planLeaves\"",
+            "data-roles",
+            "/api/roles",
+            "All on this Mac",
+            "Nothing leaves this Mac.",
+        ]);
     }
 
     #[test]

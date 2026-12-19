@@ -21,6 +21,7 @@ pub mod publisher;
 pub mod recipes;
 pub mod reference;
 pub mod review;
+pub mod roles;
 pub mod room;
 pub mod setup;
 pub mod speech;
