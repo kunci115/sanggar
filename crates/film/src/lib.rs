@@ -9,5 +9,6 @@ pub mod mapdata;
 pub mod music;
 pub mod narrate;
 pub mod objects;
+pub mod osm;
 pub mod overlay;
 mod sha1;

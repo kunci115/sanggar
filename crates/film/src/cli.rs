@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! film check    <spec.json> [--seen visibility.json] [--hard] [--fail]   every named thing is in its shot (and in view)?
+//! film area     <spec.json> <out> [--osm <dir>]   only the real places (OpenStreetMap), no voice
 //! film resolve  <spec.json> <out> [--osm <dir>]     narrate, real maps -> <out>/resolved.json
 //! film render   <out> [shot ids...]                 Blender draws the frames
 //! film assemble <out> [shot ids...]                 titles, subtitles, voice, final cut
@@ -13,7 +14,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::{assemble, beats, mapdata, narrate, objects};
+use crate::{assemble, beats, mapdata, narrate, objects, osm};
 
 /// Reads a JSON file.
 ///
@@ -109,6 +110,19 @@ pub fn run(args: &[String]) -> Result<String, String> {
             }
             Ok(report)
         }
+        "area" => {
+            let (spec_path, out) = (word(1)?, PathBuf::from(word(2)?));
+            let mut spec = read_json(Path::new(spec_path))?;
+            let cache = after(args, "--osm")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_osm);
+            osm::resolve_areas(&mut spec, &cache.join("data"), &out, &mut osm::http)?;
+            fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+            let resolved = out.join("resolved.json");
+            fs::write(&resolved, spec.to_string())
+                .map_err(|e| format!("{}: {e}", resolved.display()))?;
+            Ok(format!("{}/osm", out.display()))
+        }
         "resolve" => {
             let (spec_path, out) = (word(1)?, PathBuf::from(word(2)?));
             let mut spec = read_json(Path::new(spec_path))?;
@@ -116,6 +130,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 .map(PathBuf::from)
                 .unwrap_or_else(default_osm);
             mapdata::resolve_routes(&mut spec, &cache, &mut mapdata::fetch_osm)?;
+            osm::resolve_areas(&mut spec, &cache.join("data"), &out, &mut osm::http)?;
             let key = narrate::api_key()?;
             narrate::narrate(
                 &mut spec,
