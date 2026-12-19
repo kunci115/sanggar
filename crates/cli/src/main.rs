@@ -263,12 +263,52 @@ fn direct(args: &[String]) -> Result<String, String> {
         direction = clean_direction(&second)?;
     }
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    // Every object the director asked for is built once and kept in the studio's library.
+    let library = home.join("objects");
+    for wanted in direction
+        .get("objects")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let text = |key: &str| wanted.get(key).and_then(Value::as_str).unwrap_or("");
+        let slug: String = text("name")
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let folder = library.join(slug.trim_matches('-'));
+        if folder.join("object.json").is_file() {
+            continue;
+        }
+        let what = format!("{} ({})", text("name"), text("looks"));
+        let asked = [
+            "object",
+            &what,
+            &folder.display().to_string(),
+            "--as",
+            text("place"),
+            "--name",
+            text("name"),
+        ]
+        .map(str::to_owned);
+        if let Err(why) = object(&asked) {
+            writeln!(
+                io::stderr(),
+                "object '{}' was not built: {why}",
+                text("name")
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
     let file = out.join("direction.json");
     std::fs::write(&file, direction.to_string()).map_err(|e| e.to_string())?;
     let mut place = vec![
         "place".to_owned(),
         file.display().to_string(),
         out.display().to_string(),
+        "--objects".to_owned(),
+        library.display().to_string(),
     ];
     place.extend(args.iter().skip(3).cloned());
     sanggar_film::cli::run(&place)
@@ -423,6 +463,27 @@ fn object(args: &[String]) -> Result<String, String> {
             current = better;
         }
     }
+    // What the library needs to know to place it: its name, where it stands, its size.
+    let place = after("--as").map_or("kerb", String::as_str);
+    let name = after("--name")
+        .cloned()
+        .unwrap_or_else(|| recipe::search_words(what));
+    let mut rounds_made: Vec<PathBuf> = std::fs::read_dir(&out)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join("measured.json"))
+        .filter(|p| p.is_file())
+        .collect();
+    rounds_made.sort();
+    let size = rounds_made
+        .last()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|m| m.get("size_m").cloned())
+        .unwrap_or(Value::Null);
+    let card = serde_json::json!({"name": name, "place": place, "size_m": size, "every_m": 22, "count": 2});
+    std::fs::write(out.join("object.json"), card.to_string()).map_err(|e| e.to_string())?;
     let report = serde_json::json!({"object": what, "good": good, "notes": notes});
     std::fs::write(out.join("notes.json"), report.to_string()).map_err(|e| e.to_string())?;
     Ok(format!("{}\n{report}", file.display()))

@@ -146,6 +146,11 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 }
                 placed = osm_plan::place_objects(&mut spec, &scene, &items);
             }
+            // The guard rail: nothing is rendered with a person on the road or a bus through a becak.
+            let faults = osm_plan::layout_faults(&spec, &scene);
+            if let Some(fields) = spec.as_object_mut() {
+                fields.insert("faults".to_owned(), json!(faults));
+            }
             fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
             let file = out.join("spec.json");
             let text = serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?;
@@ -158,6 +163,13 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 .filter_map(|n| n.as_str().map(|s| format!("\nnote: {s}")))
                 .collect();
             let placed: String = placed.iter().map(|n| format!("\nplaced: {n}")).collect();
+            if !faults.is_empty() && !args.iter().any(|a| a == "--force") {
+                let listed: String = faults.iter().map(|f| format!("\nfault: {f}")).collect();
+                return Err(format!(
+                    "the layout has {} faults; nothing should be rendered{listed}",
+                    faults.len()
+                ));
+            }
             Ok(format!("{}{}{placed}", file.display(), notes.concat()))
         }
         "area" => {

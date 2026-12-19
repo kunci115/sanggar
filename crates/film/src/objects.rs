@@ -229,7 +229,6 @@ pub const REGISTRY: &[Entry] = &[
         "peta",
         &[
             "kilometer",
-            "membentang",
             "=rute",
             "jalur raksasa",
             "sampai cikampek",
@@ -255,6 +254,7 @@ pub const REGISTRY: &[Entry] = &[
         "warga",
         &[
             "=warga",
+            "=orang",
             "penumpang",
             "pejalan",
             "wisatawan",

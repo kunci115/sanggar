@@ -25,7 +25,10 @@ are its diameter. `at` is the centre of the part. `rot` is degrees about x, y, z
 for rows of equal parts (count and the step between them) and `mirror` to copy a part to the \
 other side of the x or y axis. Text is written exactly as given, upright, facing -Y; its size z \
 is the letter height. Name every visible part of the reference; 8 to 40 parts is usual. Colours \
-are red, green, blue from 0 to 1. If you are given a reference picture, follow its shapes, \
+are red, green, blue from 0 to 1. Build only the object itself: no people, vehicles, trees, \
+street furniture, ground or neighbouring buildings, even when the picture shows them. For a \
+building, model its street front (walls, roof shape, entrance, awnings, windows) and its signs, \
+each with the exact words that can be read. If you are given a reference picture, follow its shapes, \
 proportions, colours and any writing on it; do not copy logos you cannot read.";
 
 /// What the model is told when it compares renders with the reference.
@@ -33,8 +36,10 @@ pub const REVIEW_SKILL: &str = "You are checking a 3D object built from a recipe
 picture is the reference (when there is one); the others are renders of the object as built, \
 from the front-left, the side and above. List the visible differences that matter to someone \
 recognising the object: missing parts, wrong proportions, wrong colours, parts floating or \
-intersecting, text unreadable. If it is recognisable and nothing important is wrong, set `good` \
-to true. Otherwise return the whole corrected recipe: change the recipe, keep what was right.";
+intersecting, text unreadable, and anything that is not part of the object itself (people, \
+vehicles, trees, neighbouring buildings), which must be removed. Set `good` to true only when \
+you list no missing part, no wrong proportion and nothing to remove. Otherwise set it to false \
+and return the whole corrected recipe: change the recipe, keep what was right.";
 
 /// The JSON schema of a recipe.
 ///
