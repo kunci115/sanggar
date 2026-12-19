@@ -231,6 +231,18 @@ Where each thing comes from is chosen by `film object ... --source auto|library|
 `auto` (the default) tries the studio's own library, then the model packs and Sketchfab, and only
 when none fits draws it from a reference picture as a recipe.
 
+A place film is one command, one page, one API call or one MCP tool, all the same pipeline:
+
+| Where | How |
+| --- | --- |
+| CLI | `sanggar film make "Malioboro Yogyakarta at dusk, batik shops and a becak" <folder>` writes `<folder>/film.mp4` and `progress.json` |
+| Web | The card "Film of a place" on the start page: type the sentence, watch the six stages, watch and download the film, read what the scene still lacks |
+| HTTP | `POST /api/places {"request": "..."}` returns an id; `GET /api/places/<id>` shows the stage, `/video` and `/sheet` serve the results |
+| MCP | `make_place_film` starts it and returns an id; `get_place_film` reports the stage and, when done, where the video is |
+
+The six stages are: directing and finding objects, fetching the map and recording the voice, checking
+each shot, rendering, reviewing the colour, cutting. Only one place film is made at a time.
+
 Quality gates for a place film, each an agent that looks at pictures and answers as data:
 
 - `film shoot <out>`: one still per shot, one question per still (does it show what the narration

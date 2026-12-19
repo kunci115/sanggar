@@ -11,7 +11,7 @@ use sanggar_store::queue::Job;
 use sanggar_store::state::encode;
 use serde_json::{Value, json};
 
-use crate::{ads, cloudclips, comics, explainers, publish, stories};
+use crate::{ads, cloudclips, comics, explainers, places, publish, stories};
 
 /// What the socket layer read.
 #[derive(Debug, Default)]
@@ -144,6 +144,9 @@ pub fn handle(studio: &Studio, guard: &Guard, request: &Incoming) -> Outgoing {
         }
         (method, ["api", "cloudclips", rest @ ..]) => {
             cloudclips::route(studio, method, rest, &request.body)
+        }
+        (method, ["api", "places", rest @ ..]) => {
+            places::route(studio, method, rest, &request.body)
         }
         (method, ["api", "comics", rest @ ..]) => {
             comics::route(studio, method, rest, &request.body)
@@ -1286,6 +1289,23 @@ mod tests {
         // An older video must not stop a new build from resuming after a reload.
         assert!(!PAGE.contains("ad.animation && !found.video && !found.render"));
         has(&["if (job && !over(job))", "Already being rendered"]);
+    }
+
+    #[test]
+    fn the_page_offers_a_film_of_a_real_place_and_the_api_answers_for_it() {
+        has(&[
+            "data-open=\"place\"",
+            "data-screen=\"place\"",
+            "id=\"placeAsk\"",
+            "/api/places",
+            "id=\"placeLacks\"",
+        ]);
+        let server = Server::new("places");
+        // A request too short to name a place is refused, an unknown film is not found.
+        let (status, _) = server.call("POST", "/api/places", r#"{"request":"hi"}"#);
+        assert_eq!(status, 409);
+        assert_eq!(server.call("GET", "/api/places/41", "").0, 404);
+        assert_eq!(server.call("GET", "/api/places/41/video", "").0, 404);
     }
 
     #[test]

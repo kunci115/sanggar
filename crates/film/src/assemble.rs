@@ -52,7 +52,9 @@ pub fn filter_graph(beats: &[String], secs: f64, has_audio: bool, grade: &str) -
     } else {
         format!("{grade},")
     };
-    let mut graph = format!("[0:v]{graded}format=yuv420p[a0];[a0][1:v]overlay[v1]");
+    let mut graph = format!(
+        "[0:v]{graded}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[a0];[a0][1:v]overlay[v1]"
+    );
     let mut last = "v1".to_owned();
     for (k, (from, to)) in beat_times(beats, secs).into_iter().enumerate() {
         let idx = k + 2;
@@ -109,7 +111,24 @@ pub fn shot_args(
     args.extend(["-t".into(), secs.to_string(), "-r".into(), "30".into()]);
     args.extend(
         [
-            "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-movflags",
+            "+faststart",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
         ]
         .map(String::from),
     );
@@ -217,7 +236,19 @@ pub fn join_args(list: &Path, music: Option<&Path>, pass: &Pass, out: &Path) -> 
     if *pass == Pass::Measure {
         args.extend(["-f", "null", "-"].map(String::from));
     } else {
-        args.extend(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"].map(String::from));
+        args.extend(
+            [
+                "-c:v",
+                "copy",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+            ]
+            .map(String::from),
+        );
         args.push(out.display().to_string());
     }
     args
@@ -371,13 +402,13 @@ mod tests {
     fn a_grade_is_on_the_picture_before_the_title_is_laid_over_it() {
         let (graph, _) = filter_graph(&[], 3.0, false, "eq=contrast=1.100");
         assert!(
-            graph.starts_with("[0:v]eq=contrast=1.100,format=yuv420p[a0];[a0][1:v]overlay"),
+            graph.starts_with("[0:v]eq=contrast=1.100,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[a0];[a0][1:v]overlay"),
             "{graph}"
         );
         assert!(
             filter_graph(&[], 3.0, false, "")
                 .0
-                .starts_with("[0:v]format=yuv420p")
+                .starts_with("[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p")
         );
     }
 

@@ -103,6 +103,22 @@ fn tools() -> Value {
             "inputSchema": job,
         },
         {
+            "name": "make_place_film",
+            "description": "Start a vertical film of a real place from one sentence (for example: Malioboro Yogyakarta at dusk, batik shops and a becak). The place is built from OpenStreetMap, each shot is checked for composition and colour, and the voice is the one of this Mac. It takes ten to thirty minutes, so this returns an id at once: ask get_place_film until it is done. Only one is made at a time.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "request": { "type": "string", "description": "Which place, and what the film should show, 5 to 400 characters" },
+                },
+                "required": ["request"],
+            },
+        },
+        {
+            "name": "get_place_film",
+            "description": "How a place film stands: the stage it is at, or where to fetch the finished video and the contact sheet of its colour review, with what the quality gates found that the scene still lacks.",
+            "inputSchema": job,
+        },
+        {
             "name": "get_pipeline",
             "description": "Which ways of making a video are open now: the writer (agent on the internet, agent on this Mac, or you) and the voice (ElevenLabs, this Mac, or none), which of the nine combinations work, and what leaves this Mac.",
             "inputSchema": { "type": "object", "properties": {} },
@@ -158,6 +174,25 @@ fn call(name: &str, arguments: &Value, remote: &mut impl Remote) -> Result<Strin
                 json!({ "state": state, "check": check, "video": format!("{path}/video") })
                     .to_string(),
             )
+        }
+        "make_place_film" => {
+            let made = ask(remote, "POST", "/api/places", arguments)?;
+            let id = made
+                .get("id")
+                .and_then(Value::as_u64)
+                .ok_or("the studio gave no film id")?;
+            Ok(json!({ "id": id, "next": "ask get_place_film with this id until its state is done" }).to_string())
+        }
+        "get_place_film" => {
+            let path = format!("/api/places/{}", id()?);
+            let state = ask(remote, "GET", &path, &Value::Null)?;
+            let ready = state.get("state").and_then(Value::as_str) == Some("done");
+            Ok(json!({
+                "state": state,
+                "video": ready.then(|| format!("{path}/video")),
+                "sheet": ready.then(|| format!("{path}/sheet")),
+            })
+            .to_string())
         }
         "get_pipeline" => Ok(ask(remote, "GET", "/api/pipeline", &Value::Null)?.to_string()),
         "get_speech" => Ok(ask(remote, "GET", "/api/speech", &Value::Null)?.to_string()),
@@ -288,6 +323,8 @@ mod tests {
                 "generate_image",
                 "make_comic",
                 "get_comic",
+                "make_place_film",
+                "get_place_film",
                 "get_pipeline",
                 "get_speech",
                 "set_speech",
@@ -381,6 +418,54 @@ mod tests {
         let text = answer["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("/api/comics/4/video"), "{text}");
         assert_eq!(remote.calls[0].2["topic"], "hujan");
+    }
+
+    #[test]
+    fn a_place_film_starts_at_once_and_its_video_is_named_only_when_it_is_done() {
+        let mut remote = Fake {
+            answers: [
+                (202, json!({"id": 3})),
+                (200, json!({"state":"working","stage":2})),
+                (200, json!({"state":"done"})),
+            ]
+            .into(),
+            ..Fake::default()
+        };
+        let started = ask(
+            &mut remote,
+            "tools/call",
+            json!({"name":"make_place_film","arguments":{"request":"Malioboro at dusk"}}),
+        );
+        assert_eq!(started["result"]["isError"], false, "{started}");
+        assert!(
+            started["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"id\":3")
+        );
+        let early = ask(
+            &mut remote,
+            "tools/call",
+            json!({"name":"get_place_film","arguments":{"id":3}}),
+        );
+        assert!(
+            early["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"video\":null")
+        );
+        let done = ask(
+            &mut remote,
+            "tools/call",
+            json!({"name":"get_place_film","arguments":{"id":3}}),
+        );
+        assert!(
+            done["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("/api/places/3/video")
+        );
+        assert_eq!(remote.calls[0].1, "/api/places");
     }
 
     #[test]

@@ -404,6 +404,10 @@ footer{left:var(--side)}
       <span class="txt"><em>Sell</em><b>Product ad</b><span>Photos of your product become a 15-second ad. The product is never redrawn.</span>
         <span class="meta">About 10 minutes</span></span>
     </button>
+    <button type="button" class="tool" data-open="place">
+      <span class="txt"><em>Real places</em><b>Film of a place</b><span>Name a street, a market or a landmark. Sanggar builds it from the real map and films it with a voice and captions.</span>
+        <span class="meta">About 10 to 30 minutes</span></span>
+    </button>
     <button type="button" class="tool" data-open="scan">
       <span class="txt"><em>Scan</em><b>Scan a product</b><span>Film one slow turn around a product and get a real 3D model for your films. Needs Blender.</span>
         <span class="meta">About 2 to 10 minutes</span></span>
@@ -892,6 +896,20 @@ footer{left:var(--side)}
   <p><button type="button" class="btn primary" id="comicGo" disabled>Write a topic first</button> <span class="meta" id="comicSay" role="status"></span></p>
   <div class="phone" id="comicPhone" hidden><video id="comicFilm" controls playsinline></video></div>
   <p><a class="btn" id="comicDownload" download="comic.mp4" hidden>Download MP4</a></p>
+</section>
+
+<section data-screen="place" hidden>
+  <h2>Film of a real place</h2>
+  <p class="lead">Say which place and what the film should show. The streets and buildings come from OpenStreetMap, landmarks and objects are found or built once and kept, and every shot is checked for what it shows and for its colour before the film is cut.</p>
+  <label for="placeAsk">Which place, and what to show</label>
+  <textarea id="placeAsk" maxlength="400" dir="auto" placeholder="Malioboro, Yogyakarta, at dusk: batik shops, an ornate street lamp and a becak"></textarea>
+  <p><button type="button" class="btn primary" id="placeGo" disabled>Describe the place first</button> <span class="meta" id="placeSay" role="status"></span></p>
+  <progress id="placeBar" max="6" value="0" hidden></progress>
+  <div class="phone" id="placePhone" hidden><video id="placeFilm" controls playsinline></video></div>
+  <p><a class="btn" id="placeDownload" download="place.mp4" hidden>Download MP4</a></p>
+  <img id="placeSheet" alt="One frame of every shot after the colour review" hidden style="max-width:100%">
+  <details id="placeNotes" hidden><summary>What the film still lacks</summary><ul id="placeLacks"></ul><p class="meta">The checks found these in the scene itself, which no camera move or colour grade can mend.</p></details>
+  <p class="meta">Free: the narrator is the voice of this Mac. Needs Blender and ffmpeg. Only the place name goes to OpenStreetMap; the sentence you type goes to the agent chosen under Who does what, which is on this Mac unless you switched on an online one. Only one film of a place is made at a time.</p>
 </section>
 
 <section data-screen="scan" hidden>
@@ -1583,6 +1601,74 @@ const scanner = (() => {
   return { sync };
 })();
 
+// A film of a real place, from one sentence, made by the studio's own program.
+const placer = (() => {
+  const KEY = "sanggar.place";
+  let watching = false;
+  const sync = () => {
+    const ready = $("placeAsk").value.trim().length >= 5;
+    $("placeGo").disabled = watching || !ready;
+    $("placeGo").textContent = watching ? "Making the film" : ready ? "Make the film" : "Describe the place first";
+  };
+  const show = async (id) => {
+    const get = async (path) => {
+      const response = await fetch(path, { headers: { Authorization: "Bearer " + token } });
+      return URL.createObjectURL(await response.blob());
+    };
+    $("placeFilm").src = $("placeDownload").href = await get(`/api/places/${id}/video`);
+    $("placePhone").hidden = $("placeDownload").hidden = false;
+    try { $("placeSheet").src = await get(`/api/places/${id}/sheet`); $("placeSheet").hidden = false; } catch { /* no sheet */ }
+  };
+  const follow = async (id) => {
+    watching = true;
+    sync();
+    $("placeBar").hidden = false;
+    $("placePhone").hidden = $("placeDownload").hidden = $("placeSheet").hidden = $("placeNotes").hidden = true;
+    try {
+      for (;;) {
+        const now = await api("GET", "/api/places/" + id);
+        if (now.state === "failed") throw new Error(now.error);
+        if (now.state === "done") {
+          const lacks = now.notes || [];
+          $("placeLacks").replaceChildren(...lacks.map((line) => Object.assign(document.createElement("li"), { textContent: line })));
+          $("placeNotes").hidden = !lacks.length;
+          await show(id);
+          $("placeSay").textContent = "Done.";
+          break;
+        }
+        $("placeBar").value = now.stage;
+        $("placeSay").textContent = `Step ${now.stage} of ${now.of}: ${now.what}.`;
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+      }
+    } catch (error) {
+      $("placeSay").textContent = "";
+      tell(error);
+    } finally {
+      watching = false;
+      localStorage.removeItem(KEY);
+      $("placeBar").hidden = true;
+      sync();
+    }
+  };
+  $("placeAsk").oninput = sync;
+  $("placeGo").onclick = async () => {
+    try {
+      const made = await api("POST", "/api/places", { request: $("placeAsk").value.trim() });
+      localStorage.setItem(KEY, String(made.id));
+      follow(made.id);
+    } catch (error) {
+      tell(error);
+    }
+  };
+  // A page opened while a film is being made takes the work up again.
+  const resume = () => {
+    const id = Number(localStorage.getItem(KEY));
+    if (id && !watching) follow(id);
+    sync();
+  };
+  return { resume, sync };
+})();
+
 // A motion comic written, drawn and narrated from a topic.
 const comicer = (() => {
   const state = { voices: null };
@@ -1729,6 +1815,7 @@ async function go(name) {
     else if (name === "projects") await home("projects");
     else if (name === "project") await workspace.open();
     else if (name === "video") await comicer.open();
+    else if (name === "place") { show(name); placer.resume(); }
     else if (name === "studio" || name === "scan") show(name);
     else if (name === "publish") await publish.open();
     else if (name.startsWith("anime")) await anime.go(name);
@@ -1751,7 +1838,7 @@ function footer() {
     next.disabled = !!why;
     say(why || "");
   };
-  bar.hidden = ["home", "project", "projects", "setup", "publish", "studio", "scan", "ad4", "anime1", "anime3", "story4", "explain2", "video"].includes(screen);
+  bar.hidden = ["home", "project", "projects", "setup", "publish", "studio", "scan", "place", "ad4", "anime1", "anime3", "story4", "explain2", "video"].includes(screen);
   if (bar.hidden) return;
   $("back").onclick = () => go(stepOf(screen) > 1 ? flowOf(screen) + (stepOf(screen) - 1) : "home");
   if (screen === "ad1") {
@@ -1794,6 +1881,8 @@ document.querySelectorAll("[data-open]").forEach((node) => {
       go("video");
     } else if (node.dataset.open === "scan") {
       go("scan");
+    } else if (node.dataset.open === "place") {
+      go("place");
     } else {
       go("studio");
     }

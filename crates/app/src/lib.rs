@@ -17,6 +17,7 @@ pub mod machine;
 pub mod motionbrief;
 pub mod paint;
 pub mod pipeline;
+pub mod places;
 pub mod publisher;
 pub mod recipes;
 pub mod reference;

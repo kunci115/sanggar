@@ -1035,6 +1035,70 @@ fn shoot(args: &[String]) -> Result<String, String> {
     })
 }
 
+/// The stages of `film make`, in order, as shown to whoever waits.
+const STAGES: [&str; 6] = [
+    "Directing the film and finding what it needs",
+    "Fetching the map and recording the voice",
+    "Checking every shot's composition",
+    "Rendering the pictures",
+    "Reviewing the colour",
+    "Cutting the film",
+];
+
+/// Says how far `film make` has come, in `<out>/progress.json`, for a page or a tool to read.
+///
+/// # Complexity
+/// O(1).
+fn progress(out: &Path, state: &str, stage: usize, note: &str) {
+    let _ = std::fs::create_dir_all(out);
+    let line = serde_json::json!({
+        "state": state, "stage": stage, "of": STAGES.len(),
+        "what": STAGES.get(stage.saturating_sub(1)).copied().unwrap_or(""), "note": note,
+    });
+    let _ = std::fs::write(out.join("progress.json"), line.to_string());
+}
+
+/// `film make "<request>" <out>`: the whole place film in one go: direct, place, resolve (the
+/// voice of this Mac), shoot, render, grade and assemble. `<out>/progress.json` tells how far
+/// it has come and `<out>/film.mp4` is the result.
+///
+/// # Complexity
+/// O(s) shots; rendering dominates.
+fn make(args: &[String]) -> Result<String, String> {
+    let (request, out) = match (args.get(1), args.get(2)) {
+        (Some(r), Some(o)) => (r.clone(), PathBuf::from(o)),
+        _ => return Err("usage: film make \"<request>\" <out>".to_owned()),
+    };
+    let text = |s: &str| s.to_owned();
+    let spec = out.join("spec.json").display().to_string();
+    let folder = out.display().to_string();
+    let go = |stage: usize| -> Result<String, String> {
+        progress(&out, "working", stage, "");
+        match stage {
+            1 => direct(&["direct".into(), request.clone(), folder.clone()]),
+            2 => sanggar_film::cli::run(&[text("resolve"), spec.clone(), folder.clone()]),
+            3 => shoot(&[text("shoot"), folder.clone(), text("--rounds"), text("2")]),
+            4 => sanggar_film::cli::run(&[text("render"), folder.clone()]),
+            5 => grade(&[text("grade"), folder.clone(), text("--rounds"), text("2")]),
+            _ => sanggar_film::cli::run(&[text("assemble"), folder.clone()]),
+        }
+    };
+    let mut said = String::new();
+    for stage in 1..=STAGES.len() {
+        match go(stage) {
+            // The gate and the colourist only advise: a film that is not perfect is still a film.
+            Err(why) if stage == 3 || stage == 5 => said = format!("{said}\n{why}"),
+            Err(why) => {
+                progress(&out, "failed", stage, &why);
+                return Err(why);
+            }
+            Ok(note) => said = format!("{said}\n{note}"),
+        }
+    }
+    progress(&out, "done", STAGES.len(), "");
+    Ok(format!("{}{said}", out.join("film.mp4").display()))
+}
+
 /// Runs a film command and prints what it made.
 ///
 /// # Complexity
@@ -1045,6 +1109,7 @@ fn film(args: Vec<String>) -> Result<(), String> {
         Some("object") => object(&args)?,
         Some("grade") => grade(&args)?,
         Some("shoot") => shoot(&args)?,
+        Some("make") => make(&args)?,
         _ => sanggar_film::cli::run(&args)?,
     };
     writeln!(io::stdout(), "{said}").map_err(|e| e.to_string())
@@ -1068,5 +1133,27 @@ fn main() -> ExitCode {
             let _ = writeln!(io::stderr(), "{message}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_names_the_stage_and_what_it_is_for_whoever_waits() {
+        let out = std::env::temp_dir().join(format!("sanggar_make_{}", std::process::id()));
+        progress(&out, "working", 3, "");
+        let said: Value = std::fs::read_to_string(out.join("progress.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null);
+        assert_eq!(said.get("stage"), Some(&serde_json::json!(3)));
+        assert_eq!(said.get("of"), Some(&serde_json::json!(STAGES.len())));
+        assert_eq!(said.get("what"), Some(&serde_json::json!(STAGES[2])));
+        progress(&out, "failed", 99, "no map");
+        let end = std::fs::read_to_string(out.join("progress.json")).unwrap_or_default();
+        assert!(end.contains("\"failed\"") && end.contains("no map"));
+        let _ = std::fs::remove_dir_all(&out);
     }
 }

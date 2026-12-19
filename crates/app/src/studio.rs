@@ -23,6 +23,7 @@ use crate::comics::Comics;
 use crate::explainers::{Drawer, Explainers};
 use crate::layout::Layout;
 use crate::machine::{Machine, unpack};
+use crate::places::Places;
 use crate::publisher::{Account, Publisher};
 use crate::room::Room;
 use crate::setup::Setup;
@@ -84,6 +85,7 @@ pub struct Studio {
     ads: Ads,
     stories: Stories,
     comics: Comics,
+    places: Places,
     clips: CloudClips,
     explainers: Explainers,
     publisher: Arc<Publisher>,
@@ -267,6 +269,11 @@ impl Studio {
             Arc::new(tools.clone()),
             &layout.root().join("speech.json"),
         );
+        let places = Places::new(
+            &layout.root().join("places"),
+            layout.root(),
+            &std::env::current_exe().unwrap_or_default(),
+        );
         let clips = CloudClips::new(&layout.root().join("cloudclips"));
         let explainers = Explainers::new(
             &layout.root().join("explainers"),
@@ -286,6 +293,7 @@ impl Studio {
             ads,
             stories,
             comics,
+            places,
             clips,
             explainers,
             tools,
@@ -378,6 +386,14 @@ impl Studio {
     /// O(1).
     pub fn comics(&self) -> &Comics {
         &self.comics
+    }
+
+    /// Films of a real place made from one sentence.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn places(&self) -> &Places {
+        &self.places
     }
 
     /// Clips made at ElevenLabs, to set beside the ones made on this Mac.

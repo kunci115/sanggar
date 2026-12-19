@@ -5,6 +5,7 @@ mod cloudclips;
 mod comics;
 mod explainers;
 pub mod mcp;
+mod places;
 mod publish;
 pub mod routes;
 pub mod server;
