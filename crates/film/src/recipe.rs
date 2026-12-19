@@ -374,7 +374,7 @@ pub fn find_references(
 /// # Complexity
 /// O(r log r) for r photographs.
 pub fn street_found(answer: &Value, lat: f64, lon: f64) -> Vec<Found> {
-    let mut facing: Vec<(f64, Found)> = answer
+    let mut facing: Vec<(f64, [f64; 3], Found)> = answer
         .get("data")
         .and_then(Value::as_array)
         .into_iter()
@@ -395,6 +395,7 @@ pub fn street_found(answer: &Value, lat: f64, lon: f64) -> Vec<Found> {
             usable.then(|| {
                 (
                     off + (far - 22.0).abs() * 0.5,
+                    [east, north, turned],
                     Found {
                         picture: shot
                             .get("thumb_1024_url")
@@ -407,10 +408,23 @@ pub fn street_found(answer: &Value, lat: f64, lon: f64) -> Vec<Found> {
                 )
             })
         })
-        .filter(|(_, found)| !found.picture.is_empty())
+        .filter(|(_, _, found)| !found.picture.is_empty())
         .collect();
     facing.sort_by(|a, b| a.0.total_cmp(&b.0));
-    facing.into_iter().map(|(_, found)| found).collect()
+    // One camera at one place is one view: photographs of the same stretch of the same drive
+    // (within 6 m, or turned alike within 15 degrees) are all but one dropped, so the
+    // choice is between different views.
+    let mut kept: Vec<([f64; 3], Found)> = Vec::new();
+    for (_, spot, found) in facing {
+        let twin = kept.iter().any(|(k, _)| {
+            (k[0] - spot[0]).hypot(k[1] - spot[1]) < 6.0
+                && ((k[2] - spot[2] + 180.0).rem_euclid(360.0) - 180.0).abs() < 15.0
+        });
+        if !twin {
+            kept.push((spot, found));
+        }
+    }
+    kept.into_iter().map(|(_, found)| found).collect()
 }
 
 /// Street photographs of the building at `(lat, lon)` from Mapillary, saved into `folder`:
@@ -440,7 +454,7 @@ pub fn find_street_photos(
             "bbox",
             format!("{},{},{},{}", lon - dx, lat - dy, lon + dx, lat + dy),
         )
-        .query("limit", "200")
+        .query("limit", "2000")
         .call()
         .map_err(|e| format!("the street photographs could not be reached: {e}"))?;
     let text = got.body_mut().read_to_string().map_err(|e| e.to_string())?;
@@ -660,6 +674,32 @@ mod tests {
             got.as_ref().is_ok_and(|g| !g.is_empty()),
             "no street photographs: {:?}",
             got.map(|g| g.len())
+        );
+    }
+
+    #[test]
+    fn photographs_of_one_stretch_of_one_drive_count_as_one_view() {
+        let m = 1.0 / 111_320.0;
+        let shot = |id: &str, east: f64, north: f64, turned: f64| {
+            json!({"id": id, "compass_angle": turned, "is_pano": false,
+                "geometry": {"coordinates": [east * m, north * m]}, "thumb_1024_url": format!("https://x/{id}.jpg")})
+        };
+        let answer = json!({"data": [
+            shot("a", 0.0, -40.0, 0.0),
+            shot("a2", 2.0, -41.0, 3.0),   // the next frame of the same drive
+            shot("a3", 1.0, -43.0, 5.0),
+            shot("b", 30.0, -40.0, 335.0), // another place, another view
+            shot("c", 0.0, -41.0, 40.0),   // the same place turned another way
+        ]});
+        let pages: Vec<String> = street_found(&answer, 0.0, 0.0)
+            .iter()
+            .map(|f| f.page.rsplit('=').next().unwrap_or("").to_owned())
+            .collect();
+        assert_eq!(pages.len(), 3, "{pages:?}");
+        assert!(
+            pages.contains(&"a".to_owned())
+                && pages.contains(&"b".to_owned())
+                && pages.contains(&"c".to_owned())
         );
     }
 

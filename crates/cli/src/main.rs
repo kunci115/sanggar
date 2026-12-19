@@ -389,7 +389,7 @@ fn object(args: &[String]) -> Result<String, String> {
             .iter()
             .find_map(|name| std::env::var(name).ok());
         let mut found = match (spot, key) {
-            (Some(spot), Some(key)) => recipe::find_street_photos(&key, spot, &out, 4)
+            (Some(spot), Some(key)) => recipe::find_street_photos(&key, spot, &out, 6)
                 .unwrap_or_else(|why| {
                     notes.push(serde_json::json!({"street": why}));
                     Vec::new()
