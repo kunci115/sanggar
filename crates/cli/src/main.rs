@@ -282,6 +282,28 @@ fn direct(args: &[String]) -> Result<String, String> {
             continue;
         }
         let what = format!("{} ({})", text("name"), text("looks"));
+        // Where a named building stands, so its street photographs can be found.
+        let at = scene
+            .get("landmarks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|l| {
+                text("place") == "landmark"
+                    && l.get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|n| n.to_lowercase().contains(&text("name").to_lowercase()))
+            })
+            .and_then(|l| {
+                let part = |i: usize| l.get("at")?.get(i)?.as_f64();
+                let origin = |k: &str| scene.get("origin")?.get(k)?.as_f64();
+                let (lat0, lon0) = (origin("lat")?, origin("lon")?);
+                Some(format!(
+                    "{},{}",
+                    lat0 + part(1)? / 111_320.0,
+                    lon0 + part(0)? / (111_320.0 * lat0.to_radians().cos())
+                ))
+            });
         let asked = [
             "object",
             &what,
@@ -290,6 +312,8 @@ fn direct(args: &[String]) -> Result<String, String> {
             text("place"),
             "--name",
             text("name"),
+            if at.is_some() { "--at" } else { "--no-place" },
+            at.as_deref().unwrap_or(""),
         ]
         .map(str::to_owned);
         if let Err(why) = object(&asked) {
@@ -352,10 +376,33 @@ fn object(args: &[String]) -> Result<String, String> {
     if reference.is_some() {
         notes.push(serde_json::json!({"reference": "given"}));
     } else {
-        let found = recipe::find_references(what, &out, 5).unwrap_or_else(|why| {
-            notes.push(serde_json::json!({"search": why}));
-            Vec::new()
+        // A building with a known place is first looked for in street photographs of that
+        // very spot, then in the picture search.
+        let spot = after("--at").and_then(|at| {
+            let (lat, lon) = at.split_once(',')?;
+            Some((
+                lat.trim().parse::<f64>().ok()?,
+                lon.trim().parse::<f64>().ok()?,
+            ))
         });
+        let key = ["MAPILLARY_TOKEN", "mappiliary_key"]
+            .iter()
+            .find_map(|name| std::env::var(name).ok());
+        let mut found = match (spot, key) {
+            (Some(spot), Some(key)) => recipe::find_street_photos(&key, spot, &out, 4)
+                .unwrap_or_else(|why| {
+                    notes.push(serde_json::json!({"street": why}));
+                    Vec::new()
+                }),
+            _ => Vec::new(),
+        };
+        notes.push(serde_json::json!({"street_photographs": found.len()}));
+        found.extend(
+            recipe::find_references(what, &out, 4).unwrap_or_else(|why| {
+                notes.push(serde_json::json!({"search": why}));
+                Vec::new()
+            }),
+        );
         if found.is_empty() {
             notes.push(serde_json::json!({"search": "no photograph found"}));
         }

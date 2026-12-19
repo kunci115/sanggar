@@ -368,6 +368,129 @@ pub fn find_references(
     Ok(saved)
 }
 
+/// The street photographs in a Mapillary answer that look at the place `(lat, lon)`: taken
+/// 10 to 110 m from it (a shop is often seen across a wide street) by a camera turned towards it, the most squarely facing first.
+///
+/// # Complexity
+/// O(r log r) for r photographs.
+pub fn street_found(answer: &Value, lat: f64, lon: f64) -> Vec<Found> {
+    let mut facing: Vec<(f64, Found)> = answer
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|shot| {
+            let at = |i: usize| shot.pointer("/geometry/coordinates")?.get(i)?.as_f64();
+            let east = (lon - at(0)?) * 111_320.0 * lat.to_radians().cos();
+            let north = (lat - at(1)?) * 111_320.0;
+            let far = east.hypot(north);
+            // Compass bearings run clockwise from north.
+            let bearing = east.atan2(north).to_degrees().rem_euclid(360.0);
+            let turned = shot.get("compass_angle")?.as_f64()?;
+            let off = ((turned - bearing + 180.0).rem_euclid(360.0) - 180.0).abs();
+            let usable = (10.0..=110.0).contains(&far)
+                && off <= 50.0
+                && shot.get("is_pano") != Some(&Value::Bool(true));
+            let id = shot.get("id")?.as_str()?;
+            usable.then(|| {
+                (
+                    off + (far - 22.0).abs() * 0.5,
+                    Found {
+                        picture: shot
+                            .get("thumb_1024_url")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned(),
+                        page: format!("https://www.mapillary.com/app/?pKey={id}"),
+                        licence: "CC BY-SA 4.0, Mapillary contributors".to_owned(),
+                    },
+                )
+            })
+        })
+        .filter(|(_, found)| !found.picture.is_empty())
+        .collect();
+    facing.sort_by(|a, b| a.0.total_cmp(&b.0));
+    facing.into_iter().map(|(_, found)| found).collect()
+}
+
+/// Street photographs of the building at `(lat, lon)` from Mapillary, saved into `folder`:
+/// what stands there as people on the street see it, with its real signs. `key` is the
+/// person's Mapillary token.
+///
+/// # Complexity
+/// O(r log r + most): one search of r photographs and up to `most` downloads.
+pub fn find_street_photos(
+    key: &str,
+    (lat, lon): (f64, f64),
+    folder: &Path,
+    most: usize,
+) -> Result<Vec<(std::path::PathBuf, Found)>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    // About 120 m to every side.
+    let (dy, dx) = (0.0011, 0.0011 / lat.to_radians().cos().max(0.2));
+    let mut got = agent
+        .get("https://graph.mapillary.com/images")
+        .header("Authorization", format!("OAuth {key}"))
+        .query("fields", "id,compass_angle,is_pano,geometry,thumb_1024_url")
+        .query(
+            "bbox",
+            format!("{},{},{},{}", lon - dx, lat - dy, lon + dx, lat + dy),
+        )
+        .query("limit", "200")
+        .call()
+        .map_err(|e| format!("the street photographs could not be reached: {e}"))?;
+    let text = got.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let answer: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("the street photographs answered oddly: {e}"))?;
+    if let Some(why) = answer.pointer("/error/message").and_then(Value::as_str) {
+        return Err(format!("the street photographs refused: {why}"));
+    }
+    let mut saved = Vec::new();
+    if std::env::var("SANGGAR_DEBUG").is_ok() {
+        eprintln!(
+            "street: {} photographs asked, {} usable",
+            answer
+                .get("data")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len),
+            street_found(&answer, lat, lon).len()
+        );
+    }
+    for found in street_found(&answer, lat, lon).into_iter().take(most) {
+        let got = agent
+            .get(&found.picture)
+            .header("User-Agent", "SanggarStudio/0.1 (local film tool)")
+            .call();
+        if std::env::var("SANGGAR_DEBUG").is_ok() {
+            eprintln!(
+                "street photo {}: {:?}",
+                found.page,
+                got.as_ref()
+                    .map(|g| g.status().as_u16())
+                    .map_err(ToString::to_string)
+            );
+        }
+        let Ok(mut picture) = got else { continue };
+        let Ok(bytes) = picture
+            .body_mut()
+            .with_config()
+            .limit(8_000_000)
+            .read_to_vec()
+        else {
+            continue;
+        };
+        let file = folder.join(format!("street_{}.jpg", saved.len()));
+        if picture.status().as_u16() == 200 && std::fs::write(&file, bytes).is_ok() {
+            saved.push((file, found));
+        }
+    }
+    Ok(saved)
+}
+
 /// The words given to the local picture model to draw a reference of `what`.
 ///
 /// # Complexity
@@ -523,6 +646,51 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let got = find_references("Plaza Malioboro", &dir, 2);
         eprintln!("{got:?}");
+    }
+
+    /// Asks the real service; run by hand with `MAPILLARY_TOKEN` set.
+    #[test]
+    #[ignore = "needs the network and a Mapillary token"]
+    fn live_street_photos() {
+        let key = std::env::var("MAPILLARY_TOKEN").unwrap_or_default();
+        let folder = std::env::temp_dir().join("sanggar_street_live");
+        let _ = std::fs::create_dir_all(&folder);
+        let got = find_street_photos(&key, (-7.790594, 110.365867), &folder, 4);
+        assert!(
+            got.as_ref().is_ok_and(|g| !g.is_empty()),
+            "no street photographs: {:?}",
+            got.map(|g| g.len())
+        );
+    }
+
+    #[test]
+    fn street_photographs_are_kept_when_they_face_the_building_from_nearby() {
+        // The building is at (0, 0) of this little world; one degree is about 111 km.
+        let m = 1.0 / 111_320.0;
+        let shot = |id: &str, east: f64, north: f64, turned: f64, pano: bool| {
+            json!({"id": id, "compass_angle": turned, "is_pano": pano,
+                "geometry": {"coordinates": [east * m, north * m]}, "thumb_1024_url": format!("https://x/{id}.jpg")})
+        };
+        let answer = json!({"data": [
+            shot("side", -30.0, 20.0, 110.0, false),   // looks roughly at it, from the side
+            shot("front", 0.0, -20.0, 0.0, false),     // south of it, looking north: square on
+            shot("away", 0.0, -20.0, 180.0, false),    // same place, looking away
+            shot("far", 0.0, -300.0, 0.0, false),      // too far
+            shot("under", 0.0, -2.0, 0.0, false),      // too near to see it
+            shot("round", 0.0, -20.0, 0.0, true),      // a panorama is not a front view
+        ]});
+        let found = street_found(&answer, 0.0, 0.0);
+        let pages: Vec<&str> = found
+            .iter()
+            .map(|f| f.page.rsplit('=').next().unwrap_or(""))
+            .collect();
+        assert_eq!(
+            pages,
+            ["front", "side"],
+            "the squarest first, the rest left out"
+        );
+        assert!(found.iter().all(|f| f.licence.contains("CC BY-SA")));
+        assert!(street_found(&json!({}), 0.0, 0.0).is_empty());
     }
 
     #[test]
