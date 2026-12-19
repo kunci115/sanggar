@@ -19,7 +19,7 @@ pub const SCALE: f64 = 0.132;
 pub struct Group {
     /// File and material name.
     pub name: String,
-    /// Base colour, 0 to 1.
+    /// Base colour in linear light, 0 to 1 (groups are made from sRGB display colours).
     pub colour: [f64; 3],
     /// Surface roughness, 0 to 1.
     pub rough: f64,
@@ -37,7 +37,7 @@ impl Group {
     fn new(name: &str, colour: [f64; 3], rough: f64) -> Self {
         Self {
             name: name.to_owned(),
-            colour,
+            colour: colour.map(|c| c.powf(2.2)),
             rough,
             ..Self::default()
         }
@@ -110,11 +110,11 @@ pub fn triangulate(poly: &[P2]) -> Vec<[usize; 3]> {
     out
 }
 
-/// Adds a prism: the outline `poly` (metres) from `z0` up by `h`, walls and a flat roof.
+/// Adds a prism: the outline `poly` (metres) from `z0` up by `h`: walls into `g`, the flat roof into `roof`.
 ///
 /// # Complexity
 /// O(n^2) for n corners.
-fn prism(g: &mut Group, poly: &[P2], z0: f64, h: f64, s: f64) {
+fn prism(g: &mut Group, roof: &mut Group, poly: &[P2], z0: f64, h: f64, s: f64) {
     let mut pts = poly.to_vec();
     if area2(&pts) < 0.0 {
         pts.reverse();
@@ -133,9 +133,13 @@ fn prism(g: &mut Group, poly: &[P2], z0: f64, h: f64, s: f64) {
         g.tris.push([a0, b0, b1]);
         g.tris.push([a0, b1, a1]);
     }
+    let cap: Vec<usize> = pts
+        .iter()
+        .map(|p| roof.vert(p[0] * s, p[1] * s, z0 + h))
+        .collect();
     for [a, b, c] in triangulate(&pts) {
-        let up = |i: usize| top.get(i).copied().unwrap_or(0);
-        g.tris.push([up(a), up(b), up(c)]);
+        let up = |i: usize| cap.get(i).copied().unwrap_or(0);
+        roof.tris.push([up(a), up(b), up(c)]);
     }
 }
 
@@ -190,17 +194,179 @@ fn pts_of(v: &Value) -> Vec<P2> {
         .unwrap_or_default()
 }
 
+/// Adds an upright box centred on (`cx`, `cy`) with footprint `w` by `d` (metres, turned by
+/// `ang` radians), from `z0` up by `h`. Walls and top in one group.
+///
+/// # Complexity
+/// O(1).
+fn boxm(g: &mut Group, at: P2, ang: f64, size: [f64; 3], z0: f64, s: f64) {
+    let (c, sn) = (ang.cos(), ang.sin());
+    let [w, d, h] = size;
+    let corner = |x: f64, y: f64| [at[0] + x * c - y * sn, at[1] + x * sn + y * c];
+    let ring = [
+        corner(-w / 2.0, -d / 2.0),
+        corner(w / 2.0, -d / 2.0),
+        corner(w / 2.0, d / 2.0),
+        corner(-w / 2.0, d / 2.0),
+    ];
+    let mut roof = Group::default();
+    prism(g, &mut roof, &ring, z0 * s, h * s, s);
+    let base = g.verts.len();
+    for v in roof.verts {
+        g.verts.push(v);
+    }
+    for [a, b, c] in roof.tris {
+        g.tris.push([a + base, b + base, c + base]);
+    }
+}
+
+/// Adds a cone (a low-poly tree crown) with `sides` sides.
+///
+/// # Complexity
+/// O(sides).
+fn cone(g: &mut Group, at: P2, radius: f64, z0: f64, h: f64, sides: usize, s: f64) {
+    let apex = g.vert(at[0] * s, at[1] * s, (z0 + h) * s);
+    let ring: Vec<usize> = (0..sides)
+        .map(|i| {
+            let a = std::f64::consts::TAU * i as f64 / sides as f64;
+            g.vert(
+                (at[0] + radius * a.cos()) * s,
+                (at[1] + radius * a.sin()) * s,
+                z0 * s,
+            )
+        })
+        .collect();
+    for (i, &a) in ring.iter().enumerate() {
+        let b = ring.get((i + 1) % sides).copied().unwrap_or(a);
+        g.tris.push([a, b, apex]);
+    }
+}
+
+/// Splits a polyline into dashes of `on` metres with `off` metres between them.
+///
+/// # Complexity
+/// O(p) for p points.
+fn dashes(pts: &[P2], on: f64, off: f64) -> Vec<Vec<P2>> {
+    let mut out: Vec<Vec<P2>> = Vec::new();
+    let (mut cur, mut drawing, mut left) = (Vec::new(), true, on);
+    for seg in pts.windows(2) {
+        let (Some(a), Some(b)) = (seg.first(), seg.get(1)) else {
+            continue;
+        };
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let mut at = 0.0;
+        if drawing && cur.is_empty() {
+            cur.push(*a);
+        }
+        while len - at > left {
+            at += left;
+            let u = at / len;
+            let p = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+            if drawing {
+                cur.push(p);
+                out.push(std::mem::take(&mut cur));
+            } else {
+                cur.push(p);
+            }
+            drawing = !drawing;
+            left = if drawing { on } else { off };
+        }
+        left -= len - at;
+        if drawing {
+            cur.push(*b);
+        }
+    }
+    if drawing && cur.len() > 1 {
+        out.push(cur);
+    }
+    out
+}
+
+/// The polyline moved sideways by `d` metres (left is positive).
+///
+/// # Complexity
+/// O(p).
+fn offset_line(pts: &[P2], d: f64) -> Vec<P2> {
+    let at = |i: usize| pts.get(i).copied().unwrap_or([0.0, 0.0]);
+    (0..pts.len())
+        .map(|i| {
+            let (a, b) = (at(i.saturating_sub(1)), at((i + 1).min(pts.len() - 1)));
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let l = dx.hypot(dy).max(1e-9);
+            let p = at(i);
+            [p[0] - dy / l * d, p[1] + dx / l * d]
+        })
+        .collect()
+}
+
+/// A polygon shrunk towards its centre by `factor` (0.6 keeps 60 % of the size).
+///
+/// # Complexity
+/// O(n).
+fn shrink(poly: &[P2], factor: f64) -> Vec<P2> {
+    let n = poly.len().max(1) as f64;
+    let (cx, cy) = (
+        poly.iter().map(|p| p[0]).sum::<f64>() / n,
+        poly.iter().map(|p| p[1]).sum::<f64>() / n,
+    );
+    poly.iter()
+        .map(|p| [cx + (p[0] - cx) * factor, cy + (p[1] - cy) * factor])
+        .collect()
+}
+
+/// Window bands on every long wall: one dark strip per floor, a little in front of the wall.
+///
+/// # Complexity
+/// O(edges * floors).
+fn windows(g: &mut Group, poly: &[P2], h: f64, glass: bool, s: f64) {
+    let mut ring = poly.to_vec();
+    if area2(&ring) < 0.0 {
+        ring.reverse();
+    }
+    let floors = (((h - 1.0) / 3.3).floor() as i64).clamp(0, 60);
+    let tall = if glass { 2.4 } else { 1.4 };
+    for (i, a) in ring.iter().enumerate() {
+        let Some(b) = ring.get((i + 1) % ring.len()) else {
+            continue;
+        };
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if len < 5.0 {
+            continue;
+        }
+        let (ux, uy, nx, ny) = (dx / len, dy / len, dy / len * 0.05, -dx / len * 0.05);
+        let inset = 0.8;
+        for f in 0..floors {
+            let z = 1.2 + f as f64 * 3.3;
+            if z + tall > h {
+                break;
+            }
+            let mut p = |t: f64, zz: f64| {
+                g.vert((a[0] + ux * t + nx) * s, (a[1] + uy * t + ny) * s, zz * s)
+            };
+            let (v0, v1, v2, v3) = (
+                p(inset, z),
+                p(len - inset, z),
+                p(len - inset, z + tall),
+                p(inset, z + tall),
+            );
+            g.tris.push([v0, v1, v2]);
+            g.tris.push([v0, v2, v3]);
+        }
+    }
+}
+
 /// The wall colours (steady per building) and the glass tints of towers.
 const WALLS: [[f64; 3]; 6] = [
-    [0.93, 0.86, 0.74],
-    [0.88, 0.78, 0.66],
-    [0.80, 0.84, 0.88],
-    [0.92, 0.80, 0.72],
-    [0.84, 0.88, 0.78],
-    [0.95, 0.93, 0.88],
+    [0.93, 0.84, 0.70],
+    [0.85, 0.56, 0.43],
+    [0.82, 0.72, 0.58],
+    [0.62, 0.70, 0.78],
+    [0.70, 0.80, 0.66],
+    [0.90, 0.90, 0.87],
 ];
 /// Tints of tall glass towers.
-const GLASS: [[f64; 3]; 3] = [[0.52, 0.74, 0.88], [0.45, 0.68, 0.82], [0.60, 0.80, 0.86]];
+const GLASS: [[f64; 3]; 3] = [[0.30, 0.55, 0.75], [0.25, 0.50, 0.66], [0.40, 0.65, 0.76]];
 
 /// The meshes of a scene file: buildings by colour, roads, toll roads, footways, rails, water
 /// and the ground. A tunnel is left out unless `tunnels` is set.
@@ -225,21 +391,32 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
         .enumerate()
         .map(|(i, c)| Group::new(&format!("glass{i}"), *c, 0.35))
         .collect();
+    let mut roofs = Group::new("roof", [0.56, 0.50, 0.47], 0.85);
+    let mut panes = Group::new("window", [0.16, 0.20, 0.27], 0.2);
     for (i, b) in list("buildings").iter().enumerate() {
         let h = b.get("h").and_then(Value::as_f64).unwrap_or(10.0);
         let poly = pts_of(b.get("pts").unwrap_or(&Value::Null));
         if poly.len() < 3 || area2(&poly).abs() < 8.0 {
             continue;
         }
-        let pool = if h >= 45.0 { &mut glass } else { &mut walls };
+        let tall = h >= 45.0;
+        let pool = if tall { &mut glass } else { &mut walls };
         let n = pool.len();
         if let Some(g) = pool.get_mut(i % n) {
-            prism(g, &poly, 0.0, h * s, s);
+            prism(g, &mut roofs, &poly, 0.0, h * s, s);
+            if tall {
+                prism(g, &mut roofs, &shrink(&poly, 0.6), h * s, h * 0.07 * s, s);
+            }
+        }
+        windows(&mut panes, &poly, h, tall, s);
+        if area2(&poly) > 300.0 {
+            let c = shrink(&poly, 0.0).first().copied().unwrap_or([0.0, 0.0]);
+            boxm(&mut roofs, c, 0.0, [3.0, 3.0, 1.8], h * s / s, s);
         }
     }
-    let mut road = Group::new("road", [0.20, 0.21, 0.24], 0.9);
-    let mut toll = Group::new("toll", [0.15, 0.17, 0.24], 0.9);
-    let mut foot = Group::new("foot", [0.78, 0.76, 0.72], 0.9);
+    let mut road = Group::new("road", [0.33, 0.34, 0.37], 0.9);
+    let mut toll = Group::new("toll", [0.20, 0.24, 0.33], 0.9);
+    let mut foot = Group::new("foot", [0.80, 0.76, 0.68], 0.9);
     for r in list("roads") {
         let hidden = field(&r, "tunnel") == true && !tunnels;
         let layer = field(&r, "layer").as_i64().unwrap_or(0).max(0) as f64;
@@ -258,7 +435,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             ribbon(group, &pts, w, 0.004 + lift + layer * 5.0 * s, s);
         }
     }
-    let mut rail = Group::new("rail", [0.38, 0.34, 0.30], 0.9);
+    let mut rail = Group::new("rail", [0.45, 0.40, 0.35], 0.9);
     for r in list("rails") {
         if field(&r, "tunnel") != true || tunnels {
             let layer = field(&r, "layer").as_i64().unwrap_or(0).max(0) as f64;
@@ -271,7 +448,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             );
         }
     }
-    let mut water = Group::new("water", [0.30, 0.58, 0.82], 0.3);
+    let mut water = Group::new("water", [0.25, 0.55, 0.80], 0.3);
     for w in list("water") {
         let pts = pts_of(w.get("pts").unwrap_or(&Value::Null));
         if field(&w, "area") == true && pts.len() > 3 {
@@ -294,7 +471,112 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             );
         }
     }
-    let mut ground = Group::new("ground", [0.62, 0.70, 0.52], 0.95);
+    let mut park = Group::new("park", [0.40, 0.66, 0.34], 0.95);
+    for p in list("parks") {
+        let pts = pts_of(field(&p, "pts"));
+        if pts.len() >= 3 {
+            let base: Vec<usize> = pts
+                .iter()
+                .map(|q| park.vert(q[0] * s, q[1] * s, 0.002))
+                .collect();
+            for [a, b, c] in triangulate(&pts) {
+                let i = |k: usize| base.get(k).copied().unwrap_or(0);
+                park.tris.push([i(a), i(b), i(c)]);
+            }
+        }
+    }
+    let mut paint = Group::new("marking", [0.92, 0.92, 0.90], 0.8);
+    for r in list("roads") {
+        let lanes = field(&r, "lanes").as_f64().unwrap_or(0.0) as usize;
+        if lanes < 2 || field(&r, "tunnel") == true {
+            continue;
+        }
+        let pts = pts_of(field(&r, "pts"));
+        let w = field(&r, "w").as_f64().unwrap_or(6.0);
+        let z = 0.008 + field(&r, "layer").as_i64().unwrap_or(0).max(0) as f64 * 5.0 * s;
+        for k in 1..lanes {
+            let d = -w / 2.0 + w * k as f64 / lanes as f64;
+            for dash in dashes(&offset_line(&pts, d), 3.0, 6.0) {
+                ribbon(&mut paint, &dash, 0.15, z, s);
+            }
+        }
+    }
+    for c in list("crossings") {
+        let at = pts_of(&json!([field(&c, "at")]))
+            .first()
+            .copied()
+            .unwrap_or([0.0, 0.0]);
+        let (ang, w) = (
+            field(&c, "ang").as_f64().unwrap_or(0.0),
+            field(&c, "w").as_f64().unwrap_or(6.0),
+        );
+        let (ux, uy) = (ang.cos(), ang.sin());
+        let stripes = ((w / 0.9) as i64).clamp(3, 14);
+        for k in 0..stripes {
+            let off = (k as f64 - (stripes - 1) as f64 / 2.0) * 0.9;
+            let centre = [at[0] - uy * off, at[1] + ux * off];
+            ribbon(
+                &mut paint,
+                &[
+                    [centre[0] - ux * 1.5, centre[1] - uy * 1.5],
+                    [centre[0] + ux * 1.5, centre[1] + uy * 1.5],
+                ],
+                0.5,
+                0.009,
+                s,
+            );
+        }
+    }
+    let mut poles = Group::new("pole", [0.30, 0.32, 0.35], 0.6);
+    let mut shelter = Group::new("shelter", [0.18, 0.45, 0.80], 0.6);
+    let mut metro = Group::new("metro", [0.85, 0.25, 0.20], 0.6);
+    let mut trunks = Group::new("trunk", [0.42, 0.30, 0.20], 0.9);
+    let mut crowns = Group::new("crown", [0.28, 0.58, 0.28], 0.9);
+    for l in list("signals") {
+        let at = pts_of(&json!([field(&l, "at")]))
+            .first()
+            .copied()
+            .unwrap_or([0.0, 0.0]);
+        boxm(&mut poles, at, 0.0, [0.25, 0.25, 5.5], 0.0, s);
+        boxm(&mut poles, [at[0], at[1]], 0.0, [0.5, 0.5, 1.1], 5.0, s);
+    }
+    for l in list("lamps") {
+        let at = pts_of(&json!([field(&l, "at")]))
+            .first()
+            .copied()
+            .unwrap_or([0.0, 0.0]);
+        boxm(&mut poles, at, 0.0, [0.2, 0.2, 7.0], 0.0, s);
+    }
+    for b in list("stops") {
+        let at = pts_of(&json!([field(&b, "at")]))
+            .first()
+            .copied()
+            .unwrap_or([0.0, 0.0]);
+        boxm(
+            &mut shelter,
+            at,
+            field(&b, "ang").as_f64().unwrap_or(0.0),
+            [3.5, 1.4, 2.6],
+            0.0,
+            s,
+        );
+    }
+    for e in list("entrances") {
+        let at = pts_of(&json!([field(&e, "at")]))
+            .first()
+            .copied()
+            .unwrap_or([0.0, 0.0]);
+        boxm(&mut metro, at, 0.0, [4.0, 3.0, 3.2], 0.0, s);
+    }
+    for t in list("trees") {
+        let at = pts_of(&json!([field(&t, "at")]))
+            .first()
+            .copied()
+            .unwrap_or([0.0, 0.0]);
+        boxm(&mut trunks, at, 0.0, [0.4, 0.4, 2.4], 0.0, s);
+        cone(&mut crowns, at, 2.2, 2.0, 5.0, 6, s);
+    }
+    let mut ground = Group::new("ground", [0.58, 0.64, 0.50], 0.95);
     let e = 2000.0 * s;
     let [c0, c1, c2, c3] =
         [(-e, -e), (e, -e), (e, e), (-e, e)].map(|(x, y)| ground.vert(x, y, -0.005));
@@ -302,7 +584,11 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
     ground.tris.push([c0, c2, c3]);
     let mut all = walls;
     all.extend(glass);
-    all.extend([road, toll, foot, rail, water, ground]);
+    all.push(roofs);
+    all.push(panes);
+    all.extend([
+        road, toll, foot, rail, water, park, paint, poles, shelter, metro, trunks, crowns, ground,
+    ]);
     all.retain(|g| !g.tris.is_empty());
     all
 }
@@ -386,19 +672,17 @@ mod tests {
     #[test]
     fn a_prism_has_walls_and_a_roof() {
         let mut g = Group::new("t", [1.0; 3], 0.5);
-        prism(
-            &mut g,
-            &[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]],
-            0.0,
-            3.0,
-            1.0,
-        );
+        let mut roof = Group::new("r", [1.0; 3], 0.5);
+        let square = [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
+        prism(&mut g, &mut roof, &square, 0.0, 3.0, 1.0);
         assert_eq!(g.verts.len(), 8);
+        assert_eq!(g.tris.len(), 8, "four walls of two triangles each");
         assert_eq!(
-            g.tris.len(),
-            8 + 2,
-            "four walls of two triangles, and a roof of two"
+            roof.tris.len(),
+            2,
+            "a roof of two triangles, in its own group"
         );
+        assert!(roof.verts.iter().all(|v| v[2] == 3.0));
         assert!(g.verts.iter().all(|v| v[2] == 0.0 || v[2] == 3.0));
     }
 
@@ -441,5 +725,82 @@ mod tests {
             "the tunnel is not drawn on the surface"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dashes_alternate_paint_and_gap_along_the_line() {
+        let ds = dashes(&[[0.0, 0.0], [27.0, 0.0]], 3.0, 6.0);
+        assert_eq!(
+            ds.len(),
+            3,
+            "27 m is three periods of 3 m paint and 6 m gap"
+        );
+        let first = ds.first().and_then(|d| d.first()).copied();
+        assert_eq!(first, Some([0.0, 0.0]));
+        let end = ds.first().and_then(|d| d.last()).map(|p| p[0]);
+        assert!(end.is_some_and(|x| (x - 3.0).abs() < 1e-9), "{end:?}");
+    }
+
+    #[test]
+    fn a_line_moves_to_its_left_by_the_offset() {
+        let moved = offset_line(&[[0.0, 0.0], [10.0, 0.0]], 2.0);
+        assert!(moved.iter().all(|p| (p[1] - 2.0).abs() < 1e-9), "{moved:?}");
+    }
+
+    #[test]
+    fn shrinking_keeps_the_centre_and_scales_the_size() {
+        let sq = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let small = shrink(&sq, 0.5);
+        assert!((area2(&small).abs() / 2.0 - 25.0).abs() < 1e-9);
+        assert_eq!(small.first().copied(), Some([2.5, 2.5]));
+    }
+
+    #[test]
+    fn windows_are_one_band_per_floor_on_each_long_wall() {
+        let mut g = Group::new("w", [0.2; 3], 0.2);
+        // 20 x 4 m footprint, 10 m tall: floor(9 / 3.3) = two floors, at 1.2 m and 4.5 m.
+        windows(
+            &mut g,
+            &[[0.0, 0.0], [20.0, 0.0], [20.0, 4.0], [0.0, 4.0]],
+            10.0,
+            false,
+            1.0,
+        );
+        assert_eq!(
+            g.tris.len(),
+            2 * 2 * 2,
+            "two long walls, two floors, two triangles"
+        );
+        assert!(g.verts.iter().all(|v| (1.2..=5.9).contains(&v[2])));
+    }
+
+    #[test]
+    fn a_crossing_paints_stripes_across_the_road() {
+        let scene = json!({"buildings": [], "roads": [], "rails": [], "water": [],
+            "crossings": [{"at": [0.0, 0.0], "ang": 0.0, "w": 9.0}]});
+        let meshes = build_meshes(&scene, 1.0, false);
+        let paint = meshes.iter().find(|g| g.name == "marking");
+        assert_eq!(
+            paint.map(|g| g.tris.len()),
+            Some(10 * 2),
+            "9 m of road gets ten stripes"
+        );
+    }
+
+    #[test]
+    fn street_things_and_trees_become_objects() {
+        let scene = json!({"buildings": [], "roads": [], "rails": [], "water": [],
+            "signals": [{"at": [0.0, 0.0]}], "stops": [{"at": [5.0, 0.0], "ang": 0.0}],
+            "entrances": [{"at": [9.0, 0.0]}], "trees": [{"at": [12.0, 0.0]}]});
+        let names: Vec<String> = build_meshes(&scene, 1.0, false)
+            .into_iter()
+            .map(|g| g.name)
+            .collect();
+        for want in ["pole", "shelter", "metro", "trunk", "crown"] {
+            assert!(
+                names.contains(&want.to_owned()),
+                "{want} missing in {names:?}"
+            );
+        }
     }
 }

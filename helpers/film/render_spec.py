@@ -100,7 +100,10 @@ def build_shot(shot, fps, size):
     g = shot.get("ground", True)
     if g:
         kit.ground(tup(g.get("color", (0.42, 0.58, 0.38))) if isinstance(g, dict) else (0.42, 0.58, 0.38))
-    kit.sun_and_sky(shot.get("sun", 3.0), tup(shot.get("sky", (0.45, 0.7, 0.95))))
+    if shot.get("light"):
+        kit.city_light(shot["light"], shot.get("sun", 1.0))
+    else:
+        kit.sun_and_sky(shot.get("sun", 3.0), tup(shot.get("sky", (0.45, 0.7, 0.95))))
     tracked, label_objs = [], []
     for p in shot.get("props", []):
         kind, root = p["kind"], None

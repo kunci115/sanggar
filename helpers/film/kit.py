@@ -1252,6 +1252,50 @@ def sun_and_sky(strength=3.0, sky=(0.45, 0.7, 0.95), horizon=1.0):
     bg.inputs[1].default_value = horizon * 0.8
 
 
+# Light presets for real places: sun colour, strength, elevation and compass angle (degrees), sky at the top and at the horizon
+# (display colours, converted below). A gradient sky and a tone curve that holds highlights keep the city from washing out.
+CITY_LIGHT = {
+    "golden": dict(sun=(1.0, 0.78, 0.55), power=5.0, elev=24, turn=-35, top=(0.28, 0.46, 0.80), low=(0.99, 0.80, 0.62)),
+    "noon": dict(sun=(1.0, 0.96, 0.90), power=4.0, elev=62, turn=-35, top=(0.30, 0.55, 0.88), low=(0.80, 0.88, 0.96)),
+    "overcast": dict(sun=(0.90, 0.93, 1.0), power=1.2, elev=55, turn=-35, top=(0.62, 0.66, 0.72), low=(0.78, 0.80, 0.83)),
+    "dusk": dict(sun=(1.0, 0.55, 0.40), power=3.0, elev=8, turn=-35, top=(0.12, 0.17, 0.38), low=(0.96, 0.52, 0.40)),
+}
+
+
+def city_light(name="golden", sun_scale=1.0):
+    """Low warm sun, gradient sky, soft shadows and filmic tone mapping, for scenes built from real map data."""
+    p = CITY_LIGHT[name]
+    lin = lambda c: tuple(v ** 2.2 for v in c)
+    bpy.ops.object.light_add(type="SUN", location=(0, 0, 50))
+    s = bpy.context.object
+    s.data.energy, s.data.angle, s.data.color = p["power"] * sun_scale, math.radians(1.6), p["sun"]
+    s.rotation_euler = (math.radians(90 - p["elev"]), 0.0, math.radians(p["turn"]))
+    w = bpy.data.worlds.new("sky")
+    bpy.context.scene.world = w
+    w.use_nodes = True
+    nt = w.node_tree
+    bg = nt.nodes["Background"]
+    coord, sep = nt.nodes.new("ShaderNodeTexCoord"), nt.nodes.new("ShaderNodeSeparateXYZ")
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[1].position = 0.50, 0.95
+    ramp.color_ramp.elements[0].color = (*lin(p["low"]), 1)
+    ramp.color_ramp.elements[1].color = (*lin(p["top"]), 1)
+    nt.links.new(coord.outputs["Generated"], sep.inputs[0])
+    nt.links.new(sep.outputs["Z"], ramp.inputs[0])
+    nt.links.new(ramp.outputs["Color"], bg.inputs[0])
+    bg.inputs[1].default_value = 1.0
+    sc = bpy.context.scene
+    for transform in ("AgX", "Filmic", "Standard"):
+        try:
+            sc.view_settings.view_transform = transform
+            break
+        except TypeError:
+            continue
+    sc.eevee.use_raytracing = True
+    sc.eevee.use_fast_gi = True
+    return s
+
+
 def toon(bands=(0.52, 0.80, 1.0), edges=(0.34, 0.68), rim=0.10, rim_at=0.72):
     """Cel shading (the anime look): every opaque material becomes flat colour times three hard light bands taken from the real
     lighting (Shader to RGB -> constant colour ramp), plus a thin rim light. Glass, maps and emissive things are left alone.

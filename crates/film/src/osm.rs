@@ -137,7 +137,24 @@ pub fn overpass_ql(lat: f64, lon: f64, radius_m: f64) -> String {
         .iter()
         .map(|k| format!("way[\"{k}\"]({bbox});"))
         .collect();
-    format!("[out:json][timeout:90];({ways}way[\"natural\"=\"water\"]({bbox}););out geom tags;")
+    let nodes = [
+        ("highway", "crossing"),
+        ("highway", "bus_stop"),
+        ("highway", "traffic_signals"),
+        ("highway", "street_lamp"),
+        ("railway", "subway_entrance"),
+        ("natural", "tree"),
+    ];
+    let points: String = nodes
+        .iter()
+        .map(|(k, v)| format!("node[\"{k}\"=\"{v}\"]({bbox});"))
+        .collect();
+    let green = format!(
+        "way[\"leisure\"]({bbox});way[\"landuse\"]({bbox});way[\"natural\"~\"^(wood|scrub|grassland)$\"]({bbox});"
+    );
+    format!(
+        "[out:json][timeout:120];({ways}{points}{green}way[\"natural\"=\"water\"]({bbox}););out geom tags;"
+    )
 }
 
 /// Local metres east and north of the origin (a flat approximation, fine for a few km).
@@ -263,6 +280,121 @@ fn layer(way: &Value) -> i64 {
     tag(way, "layer").and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
+/// True for a way that is a park, a lawn, a wood or similar open green land.
+///
+/// # Complexity
+/// O(1).
+fn is_green(way: &Value) -> bool {
+    matches!(
+        tag(way, "leisure"),
+        Some("park" | "garden" | "playground" | "pitch" | "recreation_ground" | "common")
+    ) || matches!(
+        tag(way, "landuse"),
+        Some(
+            "grass"
+                | "forest"
+                | "meadow"
+                | "recreation_ground"
+                | "village_green"
+                | "orchard"
+                | "cemetery"
+        )
+    ) || matches!(tag(way, "natural"), Some("wood" | "scrub" | "grassland"))
+}
+
+/// The point of a node element in local metres.
+///
+/// # Complexity
+/// O(1).
+fn node_xy(node: &Value, lat0: f64, lon0: f64) -> Option<[f64; 2]> {
+    let (lat, lon) = (node.get("lat")?.as_f64()?, node.get("lon")?.as_f64()?);
+    let (x, y) = project(lat0, lon0, lat, lon);
+    Some([x, y])
+}
+
+/// Direction (radians) and width of the road segment nearest to `p`, if there is a road.
+///
+/// # Complexity
+/// O(P) for P road points.
+fn nearest_road(p: [f64; 2], roads: &[Value]) -> Option<(f64, f64)> {
+    let xy = |v: &Value| Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?]);
+    let mut best: Option<(f64, f64, f64)> = None;
+    for road in roads {
+        if matches!(
+            road["kind"].as_str(),
+            Some("footway" | "path" | "steps" | "cycleway" | "pedestrian")
+        ) {
+            continue;
+        }
+        let pts: Vec<[f64; 2]> = road["pts"]
+            .as_array()
+            .map(|a| a.iter().filter_map(xy).collect())
+            .unwrap_or_default();
+        for seg in pts.windows(2) {
+            let (Some(a), Some(b)) = (seg.first(), seg.get(1)) else {
+                continue;
+            };
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = (dx * dx + dy * dy).max(1e-9);
+            let u = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0);
+            let d = (p[0] - a[0] - u * dx).hypot(p[1] - a[1] - u * dy);
+            if best.is_none_or(|(bd, _, _)| d < bd) {
+                best = Some((d, dy.atan2(dx), road["w"].as_f64().unwrap_or(6.0)));
+            }
+        }
+    }
+    best.map(|(_, ang, w)| (ang, w))
+}
+
+/// Crossings (with the road direction and width), bus stops, signals, lamps, metro entrances
+/// and trees from the node elements.
+///
+/// # Complexity
+/// O(N * P) for N nodes and P road points.
+#[allow(clippy::type_complexity)]
+fn street_furniture(
+    elements: &[Value],
+    lat0: f64,
+    lon0: f64,
+    roads: &[Value],
+) -> (
+    Vec<Value>,
+    Vec<Value>,
+    Vec<Value>,
+    Vec<Value>,
+    Vec<Value>,
+    Vec<Value>,
+) {
+    let mut out = (vec![], vec![], vec![], vec![], vec![], vec![]);
+    for node in elements.iter().filter(|e| e["type"] == "node") {
+        let Some(p) = node_xy(node, lat0, lon0) else {
+            continue;
+        };
+        let road = nearest_road(p, roads);
+        match (
+            tag(node, "highway"),
+            tag(node, "railway"),
+            tag(node, "natural"),
+        ) {
+            (Some("crossing"), _, _) => {
+                let (ang, w) = road.unwrap_or((0.0, 6.0));
+                out.0.push(json!({"at": p, "ang": ang, "w": w}));
+            }
+            (Some("bus_stop"), _, _) => out
+                .1
+                .push(json!({"at": p, "ang": road.map_or(0.0, |r| r.0)})),
+            (Some("traffic_signals"), _, _) => out.2.push(json!({"at": p})),
+            (Some("street_lamp"), _, _) => out.3.push(json!({"at": p})),
+            (_, Some("subway_entrance"), _) => {
+                out.4.push(json!({"at": p, "name": tag(node, "name")}))
+            }
+            (_, _, Some("tree")) => out.5.push(json!({"at": p})),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The scene file for Blender from the Overpass elements around (`lat0`, `lon0`).
 ///
 /// # Complexity
@@ -270,7 +402,11 @@ fn layer(way: &Value) -> i64 {
 pub fn build_scene(elements: &[Value], lat0: f64, lon0: f64) -> Value {
     let (mut buildings, mut roads, mut rails, mut water, mut landmarks) =
         (vec![], vec![], vec![], vec![], vec![]);
+    let mut parks = vec![];
     for way in elements {
+        if way["type"] == "node" {
+            continue;
+        }
         let mut pts = points(way, lat0, lon0);
         if tag(way, "building").is_some() {
             if pts.len() > 3 {
@@ -303,14 +439,20 @@ pub fn build_scene(elements: &[Value], lat0: f64, lon0: f64) -> Value {
                     "layer": layer(way),
                 }));
             }
+        } else if is_green(way) && pts.len() > 3 {
+            pts.pop();
+            parks.push(json!({"pts": pts, "kind": tag(way, "leisure").or(tag(way, "landuse")).or(tag(way, "natural"))}));
         } else if tag(way, "natural") == Some("water") || tag(way, "waterway").is_some() {
             let area = tag(way, "natural") == Some("water");
             water.push(json!({"pts": pts, "area": area, "w": 6.0}));
         }
     }
+    let furniture = street_furniture(elements, lat0, lon0, &roads);
     json!({
         "origin": {"lat": lat0, "lon": lon0}, "buildings": buildings, "roads": roads,
-        "rails": rails, "water": water, "landmarks": landmarks,
+        "rails": rails, "water": water, "landmarks": landmarks, "parks": parks,
+        "crossings": furniture.0, "stops": furniture.1, "signals": furniture.2, "lamps": furniture.3,
+        "entrances": furniture.4, "trees": furniture.5,
         "credit": "(c) OpenStreetMap contributors, ODbL",
     })
 }
@@ -548,5 +690,40 @@ mod tests {
             "{mesh}"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_crossing_takes_the_direction_and_width_of_the_road_it_is_on() {
+        let road = json!({"kind": "primary", "w": 11.0, "pts": [[0.0, 0.0], [100.0, 0.0]]});
+        let foot = json!({"kind": "footway", "w": 1.8, "pts": [[50.0, -2.0], [50.0, 40.0]]});
+        let (ang, w) = nearest_road([50.0, 1.0], &[foot, road]).unwrap_or_default();
+        assert_eq!(
+            (ang, w),
+            (0.0, 11.0),
+            "footways do not count as the road to cross"
+        );
+    }
+
+    #[test]
+    fn nodes_become_street_furniture_and_greens_become_parks() {
+        let node = |tags: Value| json!({"type": "node", "lat": -6.2, "lon": 106.82, "tags": tags});
+        let els = [
+            node(json!({"highway": "crossing"})),
+            node(json!({"highway": "traffic_signals"})),
+            node(json!({"railway": "subway_entrance"})),
+            node(json!({"natural": "tree"})),
+            way(json!({"leisure": "park"})),
+            way(json!({"landuse": "residential"})),
+        ];
+        let scene = build_scene(&els, -6.2, 106.82);
+        for (key, n) in [
+            ("crossings", 1),
+            ("signals", 1),
+            ("entrances", 1),
+            ("trees", 1),
+            ("parks", 1),
+        ] {
+            assert_eq!(scene[key].as_array().map(Vec::len), Some(n), "{key}");
+        }
     }
 }
