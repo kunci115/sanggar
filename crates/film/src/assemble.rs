@@ -45,8 +45,14 @@ pub fn beat_times(beats: &[String], secs: f64) -> Vec<(f64, f64)> {
 ///
 /// # Complexity
 /// O(b) for b beats.
-pub fn filter_graph(beats: &[String], secs: f64, has_audio: bool) -> (String, String) {
-    let mut graph = String::from("[0:v]format=yuv420p[a0];[a0][1:v]overlay[v1]");
+pub fn filter_graph(beats: &[String], secs: f64, has_audio: bool, grade: &str) -> (String, String) {
+    // The grade is on the 3D picture only, so the title and the subtitles keep their colours.
+    let graded = if grade.is_empty() {
+        String::new()
+    } else {
+        format!("{grade},")
+    };
+    let mut graph = format!("[0:v]{graded}format=yuv420p[a0];[a0][1:v]overlay[v1]");
     let mut last = "v1".to_owned();
     for (k, (from, to)) in beat_times(beats, secs).into_iter().enumerate() {
         let idx = k + 2;
@@ -77,7 +83,7 @@ pub fn shot_args(
     audio: Option<&str>,
     beats: &[String],
     secs: f64,
-    fps: u32,
+    (fps, grade): (u32, &str),
     out: &Path,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["-v", "error", "-y", "-framerate"]
@@ -91,7 +97,7 @@ pub fn shot_args(
     if let Some(a) = audio {
         args.extend(["-i".into(), a.to_owned()]);
     }
-    let (graph, last) = filter_graph(beats, secs, audio.is_some());
+    let (graph, last) = filter_graph(beats, secs, audio.is_some(), grade);
     args.extend([
         "-filter_complex".into(),
         graph,
@@ -253,6 +259,13 @@ pub fn assemble(
 ) -> Result<String, String> {
     let parts = out.join("parts");
     fs::create_dir_all(&parts).map_err(|e| e.to_string())?;
+    // A grade kept by `film grade` is applied to every shot.
+    let grade = fs::read_to_string(out.join("grade.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .map_or_else(String::new, |v| {
+            crate::grade::filter(&crate::grade::clean_grade(&v))
+        });
     let fps = spec["fps"].as_u64().unwrap_or(20) as u32;
     let usual_title: Vec<String> = text_lines(&spec["title"]);
     let mut list = String::new();
@@ -294,7 +307,7 @@ pub fn assemble(
             shot["_audio"].as_str(),
             &bt,
             secs,
-            fps,
+            (fps, &grade),
             &clip,
         ))?;
         total += secs;
@@ -355,13 +368,27 @@ mod tests {
     }
 
     #[test]
+    fn a_grade_is_on_the_picture_before_the_title_is_laid_over_it() {
+        let (graph, _) = filter_graph(&[], 3.0, false, "eq=contrast=1.100");
+        assert!(
+            graph.starts_with("[0:v]eq=contrast=1.100,format=yuv420p[a0];[a0][1:v]overlay"),
+            "{graph}"
+        );
+        assert!(
+            filter_graph(&[], 3.0, false, "")
+                .0
+                .starts_with("[0:v]format=yuv420p")
+        );
+    }
+
+    #[test]
     fn the_graph_shows_each_subtitle_only_in_its_slot_and_the_voice_last() {
         let bt = vec!["satu".to_owned(), "dua".to_owned()];
-        let (graph, last) = filter_graph(&bt, 5.0, true);
+        let (graph, last) = filter_graph(&bt, 5.0, true, "");
         assert_eq!(last, "v3");
         assert!(graph.contains("[v1][2:v]overlay=enable='between(t,0.00,"));
         assert!(graph.contains("[4:a]apad,atrim=duration=5[aud]"));
-        assert!(filter_graph(&bt, 5.0, false).0.contains("anullsrc"));
+        assert!(filter_graph(&bt, 5.0, false, "").0.contains("anullsrc"));
     }
 
     #[test]

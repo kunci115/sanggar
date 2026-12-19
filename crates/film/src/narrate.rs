@@ -83,6 +83,68 @@ pub fn speak(key: &str, voice: &str, text: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// The mark of a voice that is spoken by this Mac and costs nothing: `mac:` and the name of a
+/// system voice (Damayanti speaks Indonesian).
+pub const MAC_PREFIX: &str = "mac:";
+
+/// The voice of this Mac that speaks Indonesian.
+pub const MAC_USUAL: &str = "mac:Damayanti";
+
+/// Whether a voice is one of this Mac's.
+///
+/// # Complexity
+/// O(1).
+pub fn is_local(voice: &str) -> bool {
+    voice.starts_with(MAC_PREFIX)
+}
+
+/// Reads `text` aloud with the voice of this Mac named by `voice` (`mac:<name>`) and returns the
+/// recording (AIFF; ffmpeg reads it whatever its file name says). The words go in on standard
+/// input, so none of them can pass for an option.
+///
+/// # Complexity
+/// O(n) in the text and the audio.
+pub fn speak_local(voice: &str, text: &str) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let name = voice
+        .strip_prefix(MAC_PREFIX)
+        .filter(|n| {
+            !n.is_empty()
+                && n.chars()
+                    .all(|c| c.is_alphanumeric() || " ()-_.".contains(c))
+        })
+        .ok_or_else(|| format!("'{voice}' is not a voice of this Mac"))?;
+    let file = std::env::temp_dir().join(format!(
+        "sanggar_say_{}_{}.aiff",
+        std::process::id(),
+        cache_name(voice, text)
+    ));
+    let mut child = Command::new("say")
+        .args(["-v", name, "-r", "165", "-o"])
+        .arg(&file)
+        .args(["-f", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("the voice of this Mac did not start: {e}"))?;
+    child
+        .stdin
+        .take()
+        .ok_or("the voice of this Mac takes no input")?
+        .write_all(text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let done = child.wait_with_output().map_err(|e| e.to_string())?;
+    let bytes = fs::read(&file);
+    let _ = fs::remove_file(&file);
+    if !done.status.success() {
+        return Err(format!(
+            "the voice of this Mac refused: {}",
+            String::from_utf8_lossy(&done.stderr).trim()
+        ));
+    }
+    bytes.map_err(|e| e.to_string())
+}
+
 /// The length of an audio file in seconds, through `ffprobe`.
 ///
 /// # Complexity
@@ -178,6 +240,24 @@ pub fn narrate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_of_this_mac_is_told_apart_and_a_foreign_name_is_refused() {
+        assert!(is_local(MAC_USUAL) && !is_local("21m00Tcm4TlvDq8ikWAM"));
+        assert!(speak_local("21m00Tcm4TlvDq8ikWAM", "Halo").is_err());
+        assert!(
+            speak_local("mac:; rm -rf", "Halo").is_err(),
+            "a name is never a command"
+        );
+        assert!(speak_local("mac:", "Halo").is_err());
+    }
+
+    #[test]
+    #[ignore = "needs the voice program of macOS"]
+    fn the_mac_speaks_indonesian_into_a_recording() {
+        let bytes = speak_local(MAC_USUAL, "Halo dunia").unwrap_or_default();
+        assert!(bytes.len() > 10_000, "{}", bytes.len());
+    }
 
     #[test]
     fn the_cache_name_is_the_one_the_python_tool_used() {

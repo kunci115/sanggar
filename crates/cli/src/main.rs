@@ -702,6 +702,106 @@ fn object(args: &[String]) -> Result<String, String> {
     Ok(format!("{}\n{report}", file.display()))
 }
 
+/// Reviews and mends the colour of a rendered film: one frame of every shot is put in a contact
+/// sheet, an agent that can see names what is wrong with the colour and gives a new grade, the
+/// grade is tried on the same frames, and so on until it finds nothing wrong or the rounds are
+/// spent. The grade is kept in `grade.json`, which `film assemble` applies, so no frame is
+/// rendered again.
+///
+/// # Complexity
+/// O(r) rounds of one look and one ffmpeg run each.
+fn grade(args: &[String]) -> Result<String, String> {
+    use sanggar_app::tools::{SystemTools, Tools};
+    use sanggar_film::grade as colour;
+    let out = PathBuf::from(args.get(1).ok_or("usage: film grade <out> [--rounds n]")?);
+    let rounds = args
+        .iter()
+        .position(|a| a == "--rounds")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(3)
+        .clamp(1, 5);
+    let spec: Value = std::fs::read_to_string(out.join("resolved.json"))
+        .map_err(|e| format!("{}: {e}", out.join("resolved.json").display()))
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))?;
+    let ids: Vec<String> = spec
+        .get("shots")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.get("id")?.as_str().map(str::to_owned))
+        .collect();
+    let light = spec
+        .pointer("/shots/0/light")
+        .and_then(Value::as_str)
+        .unwrap_or("golden");
+    let frames = colour::middle_frames(&out, &ids);
+    if frames.is_empty() {
+        return Err("no rendered frames to grade: run film render first".to_owned());
+    }
+    let home = default_home().ok_or("no studio folder: set SANGGAR_HOME")?;
+    let tools = SystemTools::find(&home);
+    let folder = out.join("grade");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    colour::sheet(
+        &frames,
+        &colour::Grade::default(),
+        &folder.join("before.png"),
+    )?;
+    let measured = colour::measured(&frames);
+    let mut current = std::fs::read_to_string(out.join("grade.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .map_or_else(colour::Grade::default, |v| colour::clean_grade(&v));
+    let mut notes: Vec<Value> = Vec::new();
+    let mut settled = false;
+    for round in 1..=rounds {
+        let sheet = folder.join(format!("round{round}.png"));
+        colour::sheet(&frames, &current, &sheet)?;
+        let topic = format!(
+            "Light of the film: {light}\nThe grade applied in this picture: {}\nWhat the \
+             frames measure before any grade (0 to 1):\n{measured}",
+            colour::to_json(&current)
+        );
+        let raw = tools.look(
+            colour::GRADE_SKILL,
+            &topic,
+            std::slice::from_ref(&sheet),
+            &colour::review_schema(),
+        )?;
+        let answer: Value =
+            serde_json::from_str(&raw).map_err(|e| format!("the colourist: {e}"))?;
+        notes.push(serde_json::json!({"round": round, "shown": colour::to_json(&current), "answer": answer}));
+        if answer.get("good") == Some(&Value::Bool(true)) {
+            settled = true;
+            break;
+        }
+        current = colour::clean_grade(answer.get("grade").unwrap_or(&Value::Null));
+    }
+    std::fs::write(
+        out.join("grade.json"),
+        colour::to_json(&current).to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    colour::sheet(&frames, &current, &folder.join("after.png"))?;
+    std::fs::write(
+        folder.join("notes.json"),
+        serde_json::to_string_pretty(&notes).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(format!(
+        "{} after {} round(s); grade kept in {}, before and after in {}",
+        if settled {
+            "the colour is good"
+        } else {
+            "the rounds are spent"
+        },
+        notes.len(),
+        out.join("grade.json").display(),
+        folder.display()
+    ))
+}
+
 /// Runs a film command and prints what it made.
 ///
 /// # Complexity
@@ -710,6 +810,7 @@ fn film(args: Vec<String>) -> Result<(), String> {
     let said = match args.first().map(String::as_str) {
         Some("direct") => direct(&args)?,
         Some("object") => object(&args)?,
+        Some("grade") => grade(&args)?,
         _ => sanggar_film::cli::run(&args)?,
     };
     writeln!(io::stdout(), "{said}").map_err(|e| e.to_string())

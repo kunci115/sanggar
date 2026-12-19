@@ -193,11 +193,31 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 .unwrap_or_else(default_osm);
             mapdata::resolve_routes(&mut spec, &cache, &mut mapdata::fetch_osm)?;
             osm::resolve_areas(&mut spec, &cache.join("data"), &out, &mut osm::http)?;
-            let key = narrate::api_key()?;
+            // The voice of this Mac unless ElevenLabs is asked for (`--voice cloud`): its key
+            // is only needed then, and nothing is paid for.
+            let cloud = after(args, "--voice") == Some("cloud");
+            let own = spec
+                .get("voice")
+                .and_then(Value::as_str)
+                .is_some_and(narrate::is_local);
+            if let (false, false, Some(fields)) = (cloud, own, spec.as_object_mut()) {
+                fields.insert("voice".to_owned(), json!(narrate::MAC_USUAL));
+            }
+            let key = if cloud {
+                narrate::api_key()?
+            } else {
+                String::new()
+            };
             narrate::narrate(
                 &mut spec,
                 &out,
-                &mut |voice, text| narrate::speak(&key, voice, text),
+                &mut |voice, text| {
+                    if narrate::is_local(voice) {
+                        narrate::speak_local(voice, text)
+                    } else {
+                        narrate::speak(&key, voice, text)
+                    }
+                },
                 &narrate::trim_silence,
                 &narrate::probe_seconds,
             )?;

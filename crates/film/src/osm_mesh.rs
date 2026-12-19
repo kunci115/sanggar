@@ -576,7 +576,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
         boxm(&mut trunks, at, 0.0, [0.4, 0.4, 2.4], 0.0, s);
         cone(&mut crowns, at, 2.2, 2.0, 5.0, 6, s);
     }
-    let mut ground = Group::new("ground", [0.66, 0.72, 0.58], 0.95);
+    let mut ground = Group::new("ground", [0.70, 0.71, 0.60], 0.95);
     let e = 2000.0 * s;
     let [c0, c1, c2, c3] =
         [(-e, -e), (e, -e), (e, e), (-e, e)].map(|(x, y)| ground.vert(x, y, -0.005));
