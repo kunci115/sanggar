@@ -52,11 +52,14 @@ pub fn title_svg(lines: &[String]) -> String {
         (50.0, 42.0, "#ffffff"),
         (108.0, 22.0, "#9fd3ff"),
     ];
-    for (line, (top, size, colour)) in lines.iter().zip(rows) {
+    for (line, (top, full, colour)) in lines.iter().zip(rows) {
+        // A long line is set smaller so it is never cut at the edges.
+        let fits = (f64::from(WIDTH) - 28.0) / (line.chars().count().max(1) as f64 * 0.7);
+        let size = f64::min(full, fits);
         svg.push_str(&format!(
             "<text x='{}' y='{}' font-family='Arial Black, Arial' font-weight='900' font-size='{size}' fill='{colour}' text-anchor='middle'>{}</text>",
             WIDTH / 2,
-            top + size * 0.905,
+            top + full * 0.905,
             esc(line)
         ));
     }
@@ -160,6 +163,23 @@ mod tests {
         let credited = with_credit(&plain, "(c) OpenStreetMap contributors");
         assert!(credited.contains("OpenStreetMap contributors") && credited.ends_with("</svg>"));
         assert_eq!(with_credit(&plain, " "), plain);
+    }
+
+    #[test]
+    fn a_long_title_line_is_set_smaller_instead_of_being_cut() {
+        let short = title_svg(&["A".to_owned(), "Malioboro".to_owned()]);
+        assert!(short.contains("font-size='42'"));
+        let long = title_svg(&["A".to_owned(), "Sore di Jantung Yogyakarta".to_owned()]);
+        let sizes: Vec<f64> = long
+            .split("font-size='")
+            .skip(1)
+            .filter_map(|s| s.split('\'').next()?.parse().ok())
+            .collect();
+        let second = sizes.get(1).copied().unwrap_or(99.0);
+        assert!(
+            second < 42.0 && second * 0.7 * 26.0 <= f64::from(WIDTH),
+            "{sizes:?}"
+        );
     }
 
     #[test]

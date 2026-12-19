@@ -1344,6 +1344,8 @@ let parts = [], partsTimer, partsDrawn = "";
 
 // What each tool cannot work without, and what only makes it better.
 const VOICE_PARTS = ["python", "speech", "voice", "timing"];
+// Who does what, as the server keeps it; null until it has been asked.
+let rolesNow = null;
 const NEEDS = {
   ad: [["engine", "pictures", "ffmpeg", "cutter"], ["video", ...VOICE_PARTS]],
   anime: [["engine", "pictures"], ["video"]],
@@ -1373,7 +1375,10 @@ function tellMissing() {
     if (gone.length) card.querySelector(".txt").append(element("span", `Needs setup: ${gone.map((p) => p.name).join(", ")}`, "lacks"));
   }
   const here = flowOf(screen);
-  const [must, may] = NEEDS[here] || [[], []];
+  const [needed, may] = NEEDS[here] || [[], []];
+  // The video model is only needed when this Mac is the one that makes pictures move.
+  const elsewhere = here === "story" && ["cloud", "off"].includes(rolesNow?.roles.find((r) => r.id === "motion")?.now);
+  const must = elsewhere ? needed.filter((id) => id !== "video") : needed;
   const gone = lacking(must), weaker = lacking(may);
   $("needs").hidden = !gone.length && !weaker.length;
   if ($("needs").hidden) return;
@@ -3453,7 +3458,6 @@ explain.reset();
 // ---------- who does what: every job on this Mac, online, or off ----------
 
 const PLACE = { local: "This Mac", cloud: "Online", off: "Off" };
-let rolesNow = null;
 const roleOn = (id) => {
   const role = rolesNow?.roles.find((r) => r.id === id);
   return role?.choices.find((c) => c.where === role.now);
