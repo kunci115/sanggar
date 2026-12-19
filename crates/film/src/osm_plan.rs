@@ -43,7 +43,9 @@ accidents. \
 of them: every building you put in focus (place 'landmark', name exactly as in the map list), \
 things that stand beside the road such as its typical street lamp (place 'roadside'), and \
 typical vehicles or carts that wait at the kerb such as a becak or andong (place 'kerb'). Give \
-each a short English description of how it looks. Give the place as a name a map search finds, \
+each a short description of how it looks, in English because the model sites are English, \
+except a thing that has a local name (becak, andong, angkringan): start its description with \
+that Indonesian name, as sellers and photographers call it. Give the place as a name a map search finds, \
 and the light that fits: golden, noon, overcast or dusk.";
 
 /// The JSON schema of the model's answer.

@@ -250,6 +250,30 @@ fn agent() -> ureq::Agent {
 /// The identity sent to the sources that ask for one.
 const CLIENT: &str = "SanggarStudio/0.1 (local film tool)";
 
+/// The searches to try for `what`, longest first: Sketchfab wants every word to match, so a long
+/// description finds nothing while its last two or three words find what is meant. The last words
+/// are the thing itself ("street lamp"); the first are its looks.
+///
+/// # Complexity
+/// O(w) for w words.
+pub fn search_phrases(what: &str) -> Vec<String> {
+    let described = crate::recipe::search_words(what);
+    let head = described.split(" with ").next().unwrap_or_default();
+    let words: Vec<&str> = head
+        .split_whitespace()
+        .filter(|w| !matches!(*w, "a" | "an" | "the" | "old"))
+        .collect();
+    let mut phrases: Vec<String> = Vec::new();
+    for keep in [words.len().min(3), words.len().min(2)] {
+        let from = words.len().saturating_sub(keep);
+        let phrase = words.get(from..).unwrap_or_default().join(" ");
+        if !phrase.is_empty() && !phrases.contains(&phrase) {
+            phrases.push(phrase);
+        }
+    }
+    phrases
+}
+
 /// Searches Sketchfab for downloadable models of `what` and saves the thumbnail of each as
 /// `model_<n>.jpg` in `folder`, returning the models with their thumbnail files, in order.
 ///
@@ -262,24 +286,31 @@ pub fn search_sketchfab(
     most: usize,
 ) -> Result<Vec<(Model, PathBuf)>, String> {
     let agent = agent();
-    let mut got = agent
-        .get("https://api.sketchfab.com/v3/search")
-        .header("Authorization", format!("Token {key}"))
-        .header("User-Agent", CLIENT)
-        .query("type", "models")
-        .query("q", crate::recipe::search_words(what))
-        .query("downloadable", "true")
-        .query("count", "12")
-        .call()
-        .map_err(|e| format!("Sketchfab could not be reached: {e}"))?;
-    let text = got.body_mut().read_to_string().map_err(|e| e.to_string())?;
-    let answer: Value =
-        serde_json::from_str(&text).map_err(|e| format!("Sketchfab answered oddly: {e}"))?;
-    if let Some(why) = answer.get("detail").and_then(Value::as_str) {
-        return Err(format!("Sketchfab refused: {why}"));
+    let mut found = Vec::new();
+    for phrase in search_phrases(what) {
+        let mut got = agent
+            .get("https://api.sketchfab.com/v3/search")
+            .header("Authorization", format!("Token {key}"))
+            .header("User-Agent", CLIENT)
+            .query("type", "models")
+            .query("q", phrase)
+            .query("downloadable", "true")
+            .query("count", "12")
+            .call()
+            .map_err(|e| format!("Sketchfab could not be reached: {e}"))?;
+        let text = got.body_mut().read_to_string().map_err(|e| e.to_string())?;
+        let answer: Value =
+            serde_json::from_str(&text).map_err(|e| format!("Sketchfab answered oddly: {e}"))?;
+        if let Some(why) = answer.get("detail").and_then(Value::as_str) {
+            return Err(format!("Sketchfab refused: {why}"));
+        }
+        found = models_found(&answer);
+        if !found.is_empty() {
+            break;
+        }
     }
     let mut saved = Vec::new();
-    for model in models_found(&answer) {
+    for model in found {
         if saved.len() >= most {
             break;
         }
@@ -428,6 +459,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_long_description_is_tried_shorter_ending_on_the_thing_itself() {
+        assert_eq!(
+            search_phrases("old cast-iron street lamp post with lanterns"),
+            ["street lamp post", "lamp post"]
+        );
+        assert_eq!(search_phrases("street lamp"), ["street lamp"]);
+        assert!(search_phrases("").is_empty());
     }
 
     #[test]
