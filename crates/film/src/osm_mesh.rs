@@ -314,17 +314,30 @@ fn shrink(poly: &[P2], factor: f64) -> Vec<P2> {
         .collect()
 }
 
-/// Window bands on every long wall: one dark strip per floor, a little in front of the wall.
+/// Windows on every long wall. A glass tower gets one strip per floor; any other building gets a
+/// shopfront on the ground floor and, above it, one window per bay of 3 m with a pier between
+/// the windows, a little in front of the wall.
 ///
 /// # Complexity
-/// O(edges * floors).
+/// O(edges * floors * bays).
 fn windows(g: &mut Group, poly: &[P2], h: f64, glass: bool, s: f64) {
     let mut ring = poly.to_vec();
     if area2(&ring) < 0.0 {
         ring.reverse();
     }
-    let floors = (((h - 1.0) / 3.3).floor() as i64).clamp(0, 60);
-    let tall = if glass { 2.4 } else { 1.4 };
+    // (height of the sill, height of the window) of every storey, the ground floor first.
+    let mut levels: Vec<(f64, f64)> = Vec::new();
+    if glass {
+        let floors = (((h - 1.0) / 3.3).floor() as i64).clamp(0, 60);
+        levels.extend((0..floors).map(|f| (1.2 + f as f64 * 3.3, 2.4)));
+    } else {
+        if h >= 4.0 {
+            levels.push((0.4, 2.6));
+        }
+        let upper = (((h - 4.3) / 3.3).floor() as i64).clamp(0, 60);
+        levels.extend((0..upper).map(|f| (4.3 + f as f64 * 3.3, 1.4)));
+    }
+    let bay = if glass { f64::INFINITY } else { 3.0 };
     for (i, a) in ring.iter().enumerate() {
         let Some(b) = ring.get((i + 1) % ring.len()) else {
             continue;
@@ -336,22 +349,32 @@ fn windows(g: &mut Group, poly: &[P2], h: f64, glass: bool, s: f64) {
         }
         let (ux, uy, nx, ny) = (dx / len, dy / len, dy / len * 0.05, -dx / len * 0.05);
         let inset = 0.8;
-        for f in 0..floors {
-            let z = 1.2 + f as f64 * 3.3;
+        let room = len - 2.0 * inset;
+        let bays = if glass {
+            1
+        } else {
+            (room / bay).floor().max(1.0) as usize
+        };
+        let each = room / bays as f64;
+        let pane = if glass { each } else { each * 0.6 };
+        for &(z, tall) in &levels {
             if z + tall > h {
                 break;
             }
-            let mut p = |t: f64, zz: f64| {
-                g.vert((a[0] + ux * t + nx) * s, (a[1] + uy * t + ny) * s, zz * s)
-            };
-            let (v0, v1, v2, v3) = (
-                p(inset, z),
-                p(len - inset, z),
-                p(len - inset, z + tall),
-                p(inset, z + tall),
-            );
-            g.tris.push([v0, v1, v2]);
-            g.tris.push([v0, v2, v3]);
+            for k in 0..bays {
+                let from = inset + k as f64 * each + (each - pane) / 2.0;
+                let mut p = |t: f64, zz: f64| {
+                    g.vert((a[0] + ux * t + nx) * s, (a[1] + uy * t + ny) * s, zz * s)
+                };
+                let (v0, v1, v2, v3) = (
+                    p(from, z),
+                    p(from + pane, z),
+                    p(from + pane, z + tall),
+                    p(from, z + tall),
+                );
+                g.tris.push([v0, v1, v2]);
+                g.tris.push([v0, v2, v3]);
+            }
         }
     }
 }
@@ -756,22 +779,24 @@ mod tests {
     }
 
     #[test]
-    fn windows_are_one_band_per_floor_on_each_long_wall() {
+    fn a_wall_gets_a_shopfront_and_a_window_per_bay_on_each_floor_above() {
         let mut g = Group::new("w", [0.2; 3], 0.2);
-        // 20 x 4 m footprint, 10 m tall: floor(9 / 3.3) = two floors, at 1.2 m and 4.5 m.
-        windows(
-            &mut g,
-            &[[0.0, 0.0], [20.0, 0.0], [20.0, 4.0], [0.0, 4.0]],
-            10.0,
-            false,
-            1.0,
-        );
+        // 20 x 4 m footprint, 10 m tall: a shopfront and floor((10 - 4.3) / 3.3) = one upper
+        // floor, on two long walls of floor(18.4 / 3) = six bays each.
+        let plan = [[0.0, 0.0], [20.0, 0.0], [20.0, 4.0], [0.0, 4.0]];
+        windows(&mut g, &plan, 10.0, false, 1.0);
         assert_eq!(
             g.tris.len(),
-            2 * 2 * 2,
-            "two long walls, two floors, two triangles"
+            2 * 2 * 6 * 2,
+            "two walls, two storeys, six bays, two triangles"
         );
-        assert!(g.verts.iter().all(|v| (1.2..=5.9).contains(&v[2])));
+        let mut tower = Group::new("t", [0.2; 3], 0.2);
+        windows(&mut tower, &plan, 10.0, true, 1.0);
+        assert_eq!(
+            tower.tris.len(),
+            2 * 2 * 2,
+            "a glass tower keeps one strip per floor"
+        );
     }
 
     #[test]

@@ -245,6 +245,19 @@ pub const REGISTRY: &[Entry] = &[
         false,
     ),
     e(
+        "ramai",
+        &[
+            "ramai",
+            "padat",
+            "keramaian",
+            "lalu lalang",
+            "hilir mudik",
+            "ramai pengunjung",
+        ],
+        Req::People(8),
+        false,
+    ),
+    e(
         "pohon",
         &["pohon", "rindang", "ruang hijau", "=taman"],
         Req::Trees(5),
@@ -525,6 +538,24 @@ mod tests {
             extract("Tahap pertamanya direncanakan")
                 .iter()
                 .all(|e| e.id != "pohon")
+        );
+    }
+
+    #[test]
+    fn a_busy_place_asks_for_eight_people_not_three() {
+        let beat = "Plaza Malioboro ramai pengunjung yang keluar masuk";
+        assert!(extract(beat).iter().any(|e| e.id == "ramai"));
+        let few = json!({"props": (0..3).map(|_| json!({"kind": "person"})).collect::<Vec<_>>()});
+        assert!(
+            check_shot(&few, &[beat.to_owned()])
+                .iter()
+                .any(|m| m.id == "ramai")
+        );
+        let many = json!({"props": (0..8).map(|_| json!({"kind": "person"})).collect::<Vec<_>>()});
+        assert!(
+            check_shot(&many, &[beat.to_owned()])
+                .iter()
+                .all(|m| m.id != "ramai")
         );
     }
 

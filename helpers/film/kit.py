@@ -1255,7 +1255,7 @@ def sun_and_sky(strength=3.0, sky=(0.45, 0.7, 0.95), horizon=1.0):
 # Light presets for real places: sun colour, strength, elevation and compass angle (degrees), sky at the top and at the horizon
 # (display colours, converted below). A gradient sky and a tone curve that holds highlights keep the city from washing out.
 CITY_LIGHT = {
-    "golden": dict(sun=(1.0, 0.88, 0.70), power=4.6, elev=28, turn=-35, top=(0.20, 0.44, 0.86), mid=(0.58, 0.72, 0.92), low=(1.0, 0.84, 0.66)),
+    "golden": dict(sun=(1.0, 0.88, 0.70), power=4.6, elev=28, turn=-35, sky=0.6, top=(0.34, 0.54, 0.86), mid=(0.66, 0.77, 0.92), low=(0.98, 0.90, 0.80)),
     "noon": dict(sun=(1.0, 0.96, 0.90), power=4.0, elev=62, turn=-35, top=(0.30, 0.55, 0.88), low=(0.80, 0.88, 0.96)),
     "overcast": dict(sun=(0.90, 0.93, 1.0), power=1.2, elev=55, turn=-35, top=(0.62, 0.66, 0.72), low=(0.78, 0.80, 0.83)),
     "dusk": dict(sun=(1.0, 0.55, 0.40), power=3.0, elev=8, turn=-35, top=(0.12, 0.17, 0.38), low=(0.96, 0.52, 0.40)),
@@ -1277,17 +1277,19 @@ def city_light(name="golden", sun_scale=1.0):
     bg = nt.nodes["Background"]
     coord, sep = nt.nodes.new("ShaderNodeTexCoord"), nt.nodes.new("ShaderNodeSeparateXYZ")
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    # The sky turns from the horizon colour to blue within a few degrees above it, because a street
-    # shot sees little else than the band of sky just over the roofs.
-    ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[1].position = 0.49, 0.80
+    # The ramp reads the z of the view direction (sin of the elevation): the sky is the horizon
+    # colour at 0, the middle blue at 8 degrees and full blue at 25, because a street shot sees
+    # little else than the band of sky just over the roofs.
+    ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[1].position = 0.0, 0.42
     ramp.color_ramp.elements[0].color = (*lin(p["low"]), 1)
     ramp.color_ramp.elements[1].color = (*lin(p["top"]), 1)
-    middle = ramp.color_ramp.elements.new(0.60)
+    middle = ramp.color_ramp.elements.new(0.14)
     middle.color = (*lin(p.get("mid", p["top"])), 1)
     nt.links.new(coord.outputs["Generated"], sep.inputs[0])
     nt.links.new(sep.outputs["Z"], ramp.inputs[0])
     nt.links.new(ramp.outputs["Color"], bg.inputs[0])
-    bg.inputs[1].default_value = 1.0
+    # The sky lights the scene too: kept below the sun, or its blue floods every shadow.
+    bg.inputs[1].default_value = p.get("sky", 1.0)
     sc = bpy.context.scene
     for transform in ("AgX", "Filmic", "Standard"):
         try:
