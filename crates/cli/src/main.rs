@@ -246,7 +246,22 @@ fn direct(args: &[String]) -> Result<String, String> {
     if let Some(fields) = value.as_object_mut() {
         fields.insert("place".to_owned(), serde_json::json!(place));
     }
-    let direction = clean_direction(&value)?;
+    let mut direction = clean_direction(&value)?;
+    // The same loop as for stories: what a sentence names must be in its picture. Sentences
+    // that name what this film cannot show go back to the model once, with the reason.
+    let unshown = sanggar_film::osm_plan::unshown_notes(&direction, &scene);
+    if !unshown.is_empty() {
+        let again = format!(
+            "{topic}\nYour earlier answer: {direction}\nRewrite it. These sentences name things \
+             the picture cannot show; say something the view does show instead:\n{}",
+            unshown.join("\n")
+        );
+        let mut second = ask(DIRECTOR_SKILL, &again, &direction_schema())?;
+        if let Some(fields) = second.as_object_mut() {
+            fields.insert("place".to_owned(), serde_json::json!(place));
+        }
+        direction = clean_direction(&second)?;
+    }
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let file = out.join("direction.json");
     std::fs::write(&file, direction.to_string()).map_err(|e| e.to_string())?;

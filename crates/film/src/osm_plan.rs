@@ -8,6 +8,8 @@
 
 use serde_json::{Value, json};
 
+use crate::beats::{MAX_WORDS, split_beats};
+use crate::objects::{Req, extract, satisfied};
 use crate::osm_mesh::SCALE;
 
 /// The kinds of view a sentence may ask for.
@@ -28,7 +30,10 @@ choose the light that fits the story: golden, noon, overcast or dusk. Use 5 to 9
 You are given what the map really holds around the place. A landmark view may only focus on a \
 building from that list, and its sentence must be about that building; ask for a park or transit \
 view only if the map has parks or metro entrances. Anything else you want to say, say in an \
-aerial or street shot without claiming that the viewer sees it.";
+aerial or street shot without claiming that the viewer sees it. Whatever a sentence names must \
+be in its picture: cars, motorbikes, buses, taxis and people you name are put on the street, and \
+a shop, mall, office or station you name must be the landmark in focus. Never name trains, \
+tunnels, toll roads, construction or accidents: this film cannot show them.";
 
 /// The JSON schema of the model's answer.
 ///
@@ -593,6 +598,203 @@ fn spoken_landmark(scene: &Value, focus: &str, sentence: &str) -> String {
         .map_or_else(|| focus.trim().to_owned(), str::to_owned)
 }
 
+/// Things of the registry that a real building of the map can stand for.
+const REAL: [&str; 3] = ["mall", "gedung", "station"];
+
+/// The drivable road nearest to `near` (metres): its points, its width and how far along it
+/// the nearest corner is.
+///
+/// # Complexity
+/// O(P) for P road points.
+fn road_near(scene: &Value, near: [f64; 2]) -> Option<(Vec<[f64; 2]>, f64, f64)> {
+    let mut best: Option<(f64, Vec<[f64; 2]>, f64, f64)> = None;
+    for r in scene["roads"].as_array()? {
+        let w = r["w"].as_f64().unwrap_or(0.0);
+        if w < 5.0 || r["tunnel"] == true {
+            continue;
+        }
+        let pts = line(&r["pts"]);
+        let (mut run, mut prev): (f64, Option<[f64; 2]>) = (0.0, None);
+        for p in &pts {
+            run += prev.map_or(0.0, |q| (p[0] - q[0]).hypot(p[1] - q[1]));
+            prev = Some(*p);
+            let d = (p[0] - near[0]).hypot(p[1] - near[1]);
+            if best.as_ref().is_none_or(|b| d < b.0) {
+                best = Some((d, pts.clone(), w, run));
+            }
+        }
+    }
+    best.map(|(_, pts, w, run)| (pts, w, run))
+}
+
+/// Vehicles of `kinds` driving along the road nearest to where the camera looks.
+///
+/// # Complexity
+/// O(P + n) for P road points and n vehicles.
+fn traffic(scene: &Value, look: [f64; 2], kinds: &[&str], n: usize, lane: f64) -> Vec<Value> {
+    let Some((road, w, here)) = road_near(scene, look) else {
+        return Vec::new();
+    };
+    let gap = |k: &str| match k {
+        "motor" | "bajaj" => 5.0,
+        "bus_tj" | "kopaja" | "metromini" | "truk" => 17.0,
+        _ => 9.0,
+    };
+    let mut at = (here - 12.0).max(0.0);
+    (0..n)
+        .filter_map(|i| {
+            let kind = kinds.get(i % kinds.len().max(1)).copied()?;
+            let side = if i % 2 == 0 { lane } else { -lane } * w / 4.0;
+            let place = |d: f64| {
+                let (p, a) = along(&road, d)?;
+                Some(([p[0] + a.sin() * side, p[1] - a.cos() * side], a))
+            };
+            let ((p, a), (to, _)) = (place(at)?, place(at + 22.0)?);
+            at += gap(kind);
+            let u = |q: [f64; 2]| json!([q[0] * SCALE, q[1] * SCALE, 0.02]);
+            Some(json!({"kind": "build", "name": "kendaraan",
+                "args": {"kind": kind, "at": u(p), "rot": a.to_degrees()},
+                "move": {"to": u(to)}}))
+        })
+        .collect()
+}
+
+/// People where the camera sees them: at the sides of the road when one runs through the
+/// middle of the picture, else standing together in front of the camera.
+///
+/// # Complexity
+/// O(P + n).
+fn crowd(scene: &Value, front: [f64; 2], n: usize) -> Vec<Value> {
+    let person = |i: usize, at: [f64; 2], face: [f64; 2]| {
+        json!({"kind": "person", "at": [at[0] * SCALE, at[1] * SCALE, 0.0],
+            "face": [face[0] * SCALE, face[1] * SCALE],
+            "sex": if i.is_multiple_of(2) { "Male" } else { "Female" }, "style": "casual"})
+    };
+    let road = road_near(scene, front).filter(|(road, _, here)| {
+        along(road, *here).is_some_and(|(p, _)| (p[0] - front[0]).hypot(p[1] - front[1]) < 15.0)
+    });
+    (0..n)
+        .filter_map(|i| match &road {
+            Some((road, w, here)) => {
+                let (p, a) = along(road, (here - 6.0).max(0.0) + i as f64 * 1.7)?;
+                let side =
+                    if i % 2 == 0 { 1.0 } else { -1.0 } * (w / 2.0 + 1.6 + (i % 3) as f64 * 0.5);
+                Some(person(i, [p[0] + a.sin() * side, p[1] - a.cos() * side], p))
+            }
+            None => {
+                let turn = i as f64 * 2.4;
+                let away = 1.2 + i as f64 * 0.45;
+                let at = [front[0] + away * turn.cos(), front[1] + away * turn.sin()];
+                Some(person(i, at, front))
+            }
+        })
+        .collect()
+}
+
+/// What one requirement puts in the shot, or `None` when a map film cannot show it.
+///
+/// # Complexity
+/// O(P + n) (times the alternatives of an `Any`).
+fn staged(
+    req: &Req,
+    scene: &Value,
+    (look, front): ([f64; 2], [f64; 2]),
+    real: bool,
+    lane: f64,
+) -> Option<Vec<Value>> {
+    match req {
+        Req::Any(options) => options
+            .iter()
+            .find_map(|r| staged(r, scene, (look, front), real, lane)),
+        Req::Vehicle { kinds, min } => {
+            Some(traffic(scene, look, kinds, *min, lane)).filter(|v| v.len() >= *min)
+        }
+        Req::People(n) => Some(crowd(scene, front, *n)).filter(|v| v.len() >= *n),
+        Req::Builder(name) if real && REAL.contains(name) => {
+            Some(vec![json!({"kind": "real", "name": name})])
+        }
+        _ => None,
+    }
+}
+
+/// The props that show what a sentence names, in the way the story pipeline does it: every
+/// thing the registry finds in the sentence is put in the shot (vehicles on the nearest road,
+/// people beside it, a real building named on screen), and what cannot be shown is returned by
+/// name so the sentence can be rewritten instead of talking about something unseen.
+///
+/// # Complexity
+/// O(b * (R + P + n)) for b beats.
+pub fn show_what_is_said(
+    scene: &Value,
+    sentence: &str,
+    cam: &Value,
+    real: bool,
+    on_ground: bool,
+) -> (Vec<Value>, Vec<&'static str>) {
+    let look = [
+        cam.pointer("/look/0")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            / SCALE,
+        cam.pointer("/look/1")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            / SCALE,
+    ];
+    let eye = |i: usize| {
+        cam.get("from")
+            .and_then(|f| f.get(i))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            / SCALE
+    };
+    // Where things on the ground are in the picture: partway to what the camera looks at (a
+    // park is looked at on the ground itself), and never inside a building.
+    let mut walls = solids(scene);
+    walls.extend(
+        scene["water"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|w| w["area"] == true)
+            .map(|w| (line(&w["pts"]), 0.0)),
+    );
+    let spots = if on_ground {
+        [1.0, 0.8, 0.55, 0.4]
+    } else {
+        [0.55, 0.4, 0.7, 0.25]
+    };
+    let spot = |k: f64| {
+        [
+            eye(0) + (look[0] - eye(0)) * k,
+            eye(1) + (look[1] - eye(1)) * k,
+        ]
+    };
+    let front = spots
+        .iter()
+        .map(|k| spot(*k))
+        .find(|p| !walls.iter().any(|(outline, _)| inside_outline(*p, outline)))
+        .unwrap_or_else(|| spot(0.55));
+    let (mut props, mut unshown): (Vec<Value>, Vec<&'static str>) = (Vec::new(), Vec::new());
+    let mut lane = 1.0;
+    for beat in split_beats(sentence, MAX_WORDS) {
+        for entry in extract(&beat) {
+            if satisfied(&entry.req, &props) {
+                continue;
+            }
+            match staged(&entry.req, scene, (look, front), real, lane) {
+                Some(more) => {
+                    props.extend(more);
+                    lane += 0.6;
+                }
+                None if entry.hard => unshown.push(entry.id),
+                None => {}
+            }
+        }
+    }
+    (props, unshown)
+}
+
 /// The film spec for a cleaned direction and the scene of its place. Every shot builds the
 /// same area; the cameras come from [`camera_for`]. Each shot also records which view it
 /// really got (`view_used`), so a missing park shows as an aerial shot, not as a lie.
@@ -632,10 +834,27 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
                             i + 1
                         ));
                     }
+                    let shown = (used == "landmark" && matched).then_some(name.as_str());
+                    let (things, unshown) = show_what_is_said(
+                        scene,
+                        told,
+                        &cam,
+                        shown.is_some() || used == "transit",
+                        used == "park",
+                    );
+                    for id in &unshown {
+                        notes.push(format!(
+                            "shot {}: the sentence names '{id}' but a map film cannot show it; rewrite the sentence",
+                            i + 1
+                        ));
+                    }
+                    let mut props =
+                        vec![json!({"kind": "build", "name": "osm", "args": {"area": key}})];
+                    props.extend(things);
                     json!({
                         "id": format!("s{:02}_{}", i + 1, used),
                         "narration": s["narration"], "light": light, "ground": false,
-                        "props": [{"kind": "build", "name": "osm", "args": {"area": key}}],
+                        "props": props, "unshown": unshown, "tag": shown.unwrap_or(""),
                         "camera": cam, "view_used": used, "view_asked": s["view"], "landmark": name,
                     })
                 })
@@ -648,6 +867,22 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
         "areas": {key: {"query": direction["place"], "radius": radius}},
         "shots": shots, "notes": notes,
     })
+}
+
+/// The notes of a direction that say a sentence names something its picture cannot show.
+///
+/// # Complexity
+/// O(s) shots, each as [`plan_spec`].
+pub fn unshown_notes(direction: &Value, scene: &Value) -> Vec<String> {
+    plan_spec(direction, scene, 350.0)
+        .get("notes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|n| n.contains("cannot show"))
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]
@@ -667,6 +902,61 @@ mod tests {
             "parks": [{"pts": [[100, 100], [140, 100], [140, 140], [100, 140]]}],
             "entrances": [{"at": [20, -10]}],
         })
+    }
+
+    #[test]
+    fn what_a_sentence_names_is_put_in_its_shot_and_the_rest_is_reported() {
+        let s = scene();
+        let cam = street(&s).unwrap_or_default();
+        let said = "Bus dan sepeda motor melintas.";
+        let (props, unshown) = show_what_is_said(&s, said, &cam, false, false);
+        let kinds: Vec<&str> = props
+            .iter()
+            .filter_map(|p| p["args"]["kind"].as_str())
+            .collect();
+        let motors = kinds.iter().filter(|k| **k == "motor").count();
+        assert!(kinds.contains(&"bus_tj") && motors >= 2, "{kinds:?}");
+        assert!(unshown.is_empty(), "{unshown:?}");
+        let beats = split_beats(said, MAX_WORDS);
+        assert!(crate::objects::check_shot(&json!({"props": props}), &beats).is_empty());
+
+        let (people, _) = show_what_is_said(&s, "Pejalan kaki beristirahat.", &cam, false, false);
+        let standing = people.iter().filter(|p| p["kind"] == "person").count();
+        assert!(
+            standing >= 3,
+            "people are named, so they stand there: {people:?}"
+        );
+
+        let dug = "Terowongan digali dengan mesin bor.";
+        let (_, unshown) = show_what_is_said(&s, dug, &cam, false, false);
+        assert!(unshown.contains(&"terowongan"), "{unshown:?}");
+
+        let told = json!({"place": "X", "light": "noon", "title": [], "shots": [
+            {"narration": dug, "view": "street", "focus": ""},
+            {"narration": said, "view": "street", "focus": ""}]});
+        let back = unshown_notes(&told, &s);
+        assert_eq!(
+            back.len(),
+            2,
+            "the tunnel and the drill of shot 1 go back: {back:?}"
+        );
+        assert!(back.iter().all(|n| n.starts_with("shot 1:")), "{back:?}");
+
+        let (cam, _, _) = landmark(&s, "Menara Contoh").unwrap_or_default();
+        let tall = "Menara Contoh adalah gedung tertinggi.";
+        let (props, unshown) = show_what_is_said(&s, tall, &cam, true, false);
+        assert!(unshown.is_empty());
+        let has = |kind: &str, key: &str, value: &str| {
+            props.iter().any(|p| p["kind"] == kind && p[key] == value)
+        };
+        assert!(
+            has("real", "name", "gedung"),
+            "the real building stands for it"
+        );
+        // Without the building in focus, a mall that is only talked about is not shown.
+        let cam = street(&s).unwrap_or_default();
+        let (_, unshown) = show_what_is_said(&s, "Ada plaza besar di sini.", &cam, false, false);
+        assert_eq!(unshown, vec!["mal"]);
     }
 
     #[test]
@@ -778,7 +1068,11 @@ mod tests {
         let bare = json!({"buildings": [], "roads": [], "landmarks": [{"name": "Hotel A", "at": [0, 80], "h": 40.0}], "parks": [], "entrances": []});
         let spec = plan_spec(&d, &bare, 350.0);
         let notes = spec["notes"].as_array().cloned().unwrap_or_default();
-        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert_eq!(
+            notes.len(),
+            3,
+            "the station it names is not shown either: {notes:?}"
+        );
         assert!(
             notes
                 .first()

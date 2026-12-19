@@ -245,7 +245,14 @@ pub const REGISTRY: &[Entry] = &[
     ),
     e(
         "warga",
-        &["=warga", "penumpang", "pejalan"],
+        &[
+            "=warga",
+            "penumpang",
+            "pejalan",
+            "wisatawan",
+            "pengunjung",
+            "pelancong",
+        ],
         Req::Any(&[
             Req::People(3),
             Req::Vehicle {
@@ -381,7 +388,10 @@ pub fn satisfied(req: &Req, props: &[Value]) -> bool {
                 .count();
             n >= *min
         }
-        Req::Builder(name) => props.iter().any(|p| builds(p, name)),
+        // A real building of the map, named on screen, shows the thing as well as a built one.
+        Req::Builder(name) => props
+            .iter()
+            .any(|p| builds(p, name) || (p["kind"] == "real" && p["name"] == *name)),
         Req::Asset(prefix) => props.iter().any(|p| {
             p["kind"] == "asset" && p["name"].as_str().is_some_and(|n| n.starts_with(prefix))
         }),

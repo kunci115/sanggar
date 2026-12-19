@@ -82,6 +82,34 @@ pub fn with_credit(svg: &str, credit: &str) -> String {
     svg.replacen("</svg>", &text, 1)
 }
 
+/// The same picture with a name tag under the title bar: the name of the real thing the shot
+/// shows, so the viewer knows which building the sentence is about. An empty tag changes nothing.
+///
+/// # Complexity
+/// O(n) in the text.
+pub fn with_tag(svg: &str, tag: &str) -> String {
+    let lines = wrap(tag.trim(), 28);
+    if lines.is_empty() {
+        return svg.to_owned();
+    }
+    let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64;
+    let (width, height) = (longest * 15.5 + 44.0, lines.len() as f64 * 34.0 + 18.0);
+    let left = (f64::from(WIDTH) - width) / 2.0;
+    let mut tag_svg = format!(
+        "<rect x='{left}' y='168' width='{width}' height='{height}' rx='12' fill='#ffd23f' stroke='#111014' stroke-width='3'/>"
+    );
+    for (i, line) in lines.iter().enumerate() {
+        tag_svg.push_str(&format!(
+            "<text x='{}' y='{}' font-family='Arial Black, Arial' font-weight='900' font-size='26' fill='#111014' text-anchor='middle'>{}</text>",
+            WIDTH / 2,
+            203.0 + i as f64 * 34.0,
+            esc(line)
+        ));
+    }
+    tag_svg.push_str("</svg>");
+    svg.replacen("</svg>", &tag_svg, 1)
+}
+
 /// A subtitle: white text with a black edge on a translucent rounded box near the bottom.
 ///
 /// # Complexity
@@ -132,6 +160,21 @@ mod tests {
         let credited = with_credit(&plain, "(c) OpenStreetMap contributors");
         assert!(credited.contains("OpenStreetMap contributors") && credited.ends_with("</svg>"));
         assert_eq!(with_credit(&plain, " "), plain);
+    }
+
+    #[test]
+    fn a_name_tag_sits_under_the_title_and_an_empty_one_is_not_drawn() {
+        let plain = title_svg(&["A".to_owned()]);
+        let tagged = with_tag(&plain, "Plaza <Malioboro>");
+        assert!(tagged.contains("Plaza &lt;Malioboro&gt;") && tagged.ends_with("</svg>"));
+        assert!(tagged.contains("y='168'"), "below the 150 px title bar");
+        assert_eq!(with_tag(&plain, "  "), plain);
+        let long = with_tag(&plain, "Pemerintah Provinsi Daerah Istimewa Yogyakarta");
+        assert_eq!(
+            long.matches("<text").count(),
+            3,
+            "a long name takes two lines"
+        );
     }
 
     #[test]
