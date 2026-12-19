@@ -399,12 +399,15 @@ pub fn resolve_areas(
         let file = dir.join(format!("{key}.json"));
         fs::write(&file, scene.to_string()).map_err(|e| format!("{}: {e}", file.display()))?;
         let path = file.display().to_string();
+        let mesh =
+            crate::osm_mesh::write_meshes(&scene, &dir.join(key), crate::osm_mesh::SCALE, false)?;
         let shots = spec["shots"].as_array_mut().into_iter().flatten();
         for prop in shots.flat_map(|s| s["props"].as_array_mut().into_iter().flatten()) {
             let wanted = prop.get("name").and_then(Value::as_str) == Some("osm")
                 && prop.pointer("/args/area").and_then(Value::as_str) == Some(key.as_str());
             if let (true, Some(args)) = (wanted, prop.get_mut("args")) {
                 args["data"] = json!(path);
+                args["mesh"] = json!(mesh);
             }
         }
     }
@@ -537,6 +540,13 @@ mod tests {
             .unwrap_or("");
         assert!(data.ends_with("osm/kota.json"), "{data}");
         assert!(Path::new(data).exists());
+        let mesh = spec["shots"][0]["props"][0]["args"]["mesh"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            mesh.ends_with("osm/kota/manifest.json") && Path::new(mesh).exists(),
+            "{mesh}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -10,5 +10,6 @@ pub mod music;
 pub mod narrate;
 pub mod objects;
 pub mod osm;
+pub mod osm_mesh;
 pub mod overlay;
 mod sha1;
