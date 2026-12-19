@@ -802,6 +802,239 @@ fn grade(args: &[String]) -> Result<String, String> {
     ))
 }
 
+/// Renders one still of each of `ids` into `folder`, through Blender.
+///
+/// # Complexity
+/// O(s) stills; Blender dominates.
+fn stills(out: &Path, folder: &Path, ids: &[String]) -> Result<Vec<PathBuf>, String> {
+    let blender = std::env::var("BLENDER")
+        .unwrap_or_else(|_| "/Applications/Blender.app/Contents/MacOS/Blender".to_owned());
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../helpers/film/render_spec.py");
+    let done = std::process::Command::new(blender)
+        .args(["-b", "--python"])
+        .arg(script)
+        .arg("--")
+        .arg(out.join("resolved.json"))
+        .arg(folder)
+        .args(ids)
+        .args(["--still", "--size", "540x960"])
+        .output()
+        .map_err(|e| format!("Blender did not start: {e}"))?;
+    if !done.status.success() {
+        return Err("Blender could not render the stills".to_owned());
+    }
+    Ok(ids
+        .iter()
+        .map(|id| folder.join(format!("{id}.png")))
+        .collect())
+}
+
+/// Shoots every shot of a film again until it shows what its narration names: one still per
+/// shot, an agent that can see judges the composition and answers camera moves, the moves are
+/// applied to `resolved.json` (the first state is kept as `resolved.before-shoot.json`), and
+/// only the shots that were not right are rendered again. The shots no move could mend are
+/// listed with what the scene lacks.
+///
+/// # Complexity
+/// O(r) rounds of one look and a render of the shots not yet right.
+fn shoot(args: &[String]) -> Result<String, String> {
+    use sanggar_app::tools::{SystemTools, Tools};
+    use sanggar_film::shoot as camera;
+    let out = PathBuf::from(args.get(1).ok_or("usage: film shoot <out> [--rounds n]")?);
+    let rounds = args
+        .iter()
+        .position(|a| a == "--rounds")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(3)
+        .clamp(1, 5);
+    let path = out.join("resolved.json");
+    let read = || -> Result<Value, String> {
+        std::fs::read_to_string(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))
+            .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+    };
+    let mut spec = read()?;
+    let first = out.join("resolved.before-shoot.json");
+    if !first.exists() {
+        std::fs::copy(&path, &first).map_err(|e| e.to_string())?;
+    }
+    let ids: Vec<String> = spec
+        .get("shots")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.get("id")?.as_str().map(str::to_owned))
+        .collect();
+    let home = default_home().ok_or("no studio folder: set SANGGAR_HOME")?;
+    let tools = SystemTools::find(&home);
+    let folder = out.join("shoot");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let mut again = ids.clone();
+    let mut best: std::collections::HashMap<String, (i64, Value)> =
+        std::collections::HashMap::new();
+    let mut log: Vec<Value> = Vec::new();
+    let mut open: Vec<Value> = Vec::new();
+    for round in 1..=rounds {
+        let round_folder = folder.join(format!("round{round}"));
+        stills(&out, &round_folder, &again)?;
+        // Every shot is shown each round, the ones not shot again with their last still.
+        let pictures: Vec<PathBuf> = ids
+            .iter()
+            .map(|id| {
+                let fresh = round_folder.join(format!("{id}.png"));
+                if fresh.exists() {
+                    fresh
+                } else {
+                    (1..round)
+                        .rev()
+                        .map(|r| folder.join(format!("round{r}/{id}.png")))
+                        .find(|p| p.exists())
+                        .unwrap_or(fresh)
+                }
+            })
+            .collect();
+        // One picture, one question: a shot cannot be skipped.
+        let mut answers: Vec<(String, Value)> = Vec::new();
+        for (id, picture) in ids.iter().zip(&pictures) {
+            let shot = spec
+                .get("shots")
+                .and_then(Value::as_array)
+                .and_then(|all| {
+                    all.iter()
+                        .find(|s| s.get("id").and_then(Value::as_str) == Some(id))
+                })
+                .cloned()
+                .unwrap_or(Value::Null);
+            let raw = tools.look(
+                camera::SHOOT_SKILL,
+                &camera::brief(&shot),
+                std::slice::from_ref(picture),
+                &camera::review_schema(),
+            )?;
+            let said: Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("the director of photography: {e}"))?;
+            answers.push((id.clone(), said));
+        }
+        // What each shot looks like now is kept if it is the best so far.
+        for (id, said) in &answers {
+            let now = spec
+                .get("shots")
+                .and_then(Value::as_array)
+                .and_then(|all| {
+                    all.iter()
+                        .find(|s| s.get("id").and_then(Value::as_str) == Some(id))
+                })
+                .and_then(|s| s.get("camera").cloned());
+            let score = camera::score_of(said);
+            if let Some(cam) = now
+                && best.get(id).is_none_or(|(top, _)| score > *top)
+            {
+                best.insert(id.clone(), (score, cam));
+            }
+        }
+        let with_id = |(id, said): &(String, Value)| {
+            let mut item = said.clone();
+            if let Some(fields) = item.as_object_mut() {
+                fields.insert("id".to_owned(), serde_json::json!(id));
+            }
+            item
+        };
+        let answer: Vec<Value> = answers.iter().map(with_id).collect();
+        open = answers
+            .iter()
+            .filter(|(_, s)| camera::score_of(s) < camera::GOOD)
+            .map(with_id)
+            .collect();
+        log.push(serde_json::json!({"round": round, "answer": answer}));
+        // The last round only judges: a move that is not looked at again is not applied.
+        let moves: Vec<(String, camera::Move)> = if round == rounds {
+            Vec::new()
+        } else {
+            answers
+                .iter()
+                .filter_map(|(id, s)| Some((id.clone(), camera::move_for(s)?)))
+                .collect()
+        };
+        if moves.is_empty() {
+            again.clear();
+            break;
+        }
+        again.clear();
+        if let Some(shots) = spec.get_mut("shots").and_then(Value::as_array_mut) {
+            for shot in shots {
+                let id = shot
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let Some((_, by)) = moves.iter().find(|(m, _)| *m == id) else {
+                    continue;
+                };
+                let moved = shot.get_mut("camera").is_some_and(|c| camera::apply(c, by));
+                if moved {
+                    again.push(id);
+                }
+            }
+        }
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        if again.is_empty() {
+            break;
+        }
+    }
+    // The camera of the best-scoring try stays, which may be the one the shot began with.
+    if let Some(shots) = spec.get_mut("shots").and_then(Value::as_array_mut) {
+        for shot in shots {
+            let id = shot
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if let (Some((_, cam)), Some(fields)) = (best.get(&id), shot.as_object_mut()) {
+                fields.insert("camera".to_owned(), cam.clone());
+            }
+        }
+    }
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        folder.join("notes.json"),
+        serde_json::to_string_pretty(&log).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let left: Vec<String> = open
+        .iter()
+        .filter_map(|s| {
+            Some(format!(
+                "{}: {} {}",
+                s.get("id")?.as_str()?,
+                s.get("problem").and_then(Value::as_str).unwrap_or(""),
+                s.get("fix_in_scene").and_then(Value::as_str).unwrap_or("")
+            ))
+        })
+        .collect();
+    Ok(if left.is_empty() {
+        format!(
+            "every shot shows what it names; notes in {}",
+            folder.display()
+        )
+    } else {
+        format!(
+            "{} shot(s) still wrong after {} round(s):\n{}",
+            left.len(),
+            log.len(),
+            left.join("\n")
+        )
+    })
+}
+
 /// Runs a film command and prints what it made.
 ///
 /// # Complexity
@@ -811,6 +1044,7 @@ fn film(args: Vec<String>) -> Result<(), String> {
         Some("direct") => direct(&args)?,
         Some("object") => object(&args)?,
         Some("grade") => grade(&args)?,
+        Some("shoot") => shoot(&args)?,
         _ => sanggar_film::cli::run(&args)?,
     };
     writeln!(io::stdout(), "{said}").map_err(|e| e.to_string())

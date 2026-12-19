@@ -231,6 +231,16 @@ Where each thing comes from is chosen by `film object ... --source auto|library|
 `auto` (the default) tries the studio's own library, then the model packs and Sketchfab, and only
 when none fits draws it from a reference picture as a recipe.
 
+Quality gates for a place film, each an agent that looks at pictures and answers as data:
+
+- `film shoot <out>`: one still per shot, one question per still (does it show what the narration
+  names?). It moves the camera in small steps, keeps the best try of every shot (possibly the
+  first), and lists what no camera can mend (a missing crowd or object) as a fix for the scene.
+- `film grade <out>`: colour review on a contact sheet; the grade is kept in `grade.json` and
+  applied by `film assemble`, so no frame is rendered again.
+- Narration of `film resolve` is spoken by the voice of the Mac (Indonesian: Damayanti), free of
+  charge. ElevenLabs is used only with `--voice cloud`.
+
 Google Photorealistic 3D Tiles are deliberately not used: their terms forbid storing the data and
 building models from it.
 
