@@ -567,8 +567,12 @@ pub fn resolve_areas(
         let file = dir.join(format!("{key}.json"));
         fs::write(&file, scene.to_string()).map_err(|e| format!("{}: {e}", file.display()))?;
         let path = file.display().to_string();
-        let mesh =
-            crate::osm_mesh::write_meshes(&scene, &dir.join(key), crate::osm_mesh::SCALE, false)?;
+        let mesh = crate::osm_mesh::write_meshes(
+            &crate::osm_plan::without_buildings(&scene, &area["replaced"]),
+            &dir.join(key),
+            crate::osm_mesh::SCALE,
+            false,
+        )?;
         let shots = spec["shots"].as_array_mut().into_iter().flatten();
         for prop in shots.flat_map(|s| s["props"].as_array_mut().into_iter().flatten()) {
             let wanted = prop.get("name").and_then(Value::as_str) == Some("osm")

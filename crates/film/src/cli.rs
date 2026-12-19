@@ -123,7 +123,29 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let place = direction.get("place").cloned().unwrap_or_default();
             let area = json!({"query": place, "radius": radius});
             let scene = osm::area_scene(&area, &cache.join("data"), &mut osm::http)?;
-            let spec = osm_plan::plan_spec(&direction, &scene, radius);
+            let mut spec = osm_plan::plan_spec(&direction, &scene, radius);
+            // Objects built from recipes: every folder of the library with an `object.json`.
+            let mut placed: Vec<String> = Vec::new();
+            if let Some(library) = after(args, "--objects") {
+                let mut items: Vec<Value> = Vec::new();
+                for entry in fs::read_dir(library)
+                    .map_err(|e| format!("{library}: {e}"))?
+                    .flatten()
+                {
+                    let folder = entry.path();
+                    let Ok(mut item) = read_json(&folder.join("object.json")) else {
+                        continue;
+                    };
+                    if let Some(fields) = item.as_object_mut() {
+                        fields.insert(
+                            "file".to_owned(),
+                            json!(folder.join("recipe.json").display().to_string()),
+                        );
+                    }
+                    items.push(item);
+                }
+                placed = osm_plan::place_objects(&mut spec, &scene, &items);
+            }
             fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
             let file = out.join("spec.json");
             let text = serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?;
@@ -135,7 +157,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 .flatten()
                 .filter_map(|n| n.as_str().map(|s| format!("\nnote: {s}")))
                 .collect();
-            Ok(format!("{}{}", file.display(), notes.concat()))
+            let placed: String = placed.iter().map(|n| format!("\nplaced: {n}")).collect();
+            Ok(format!("{}{}{placed}", file.display(), notes.concat()))
         }
         "area" => {
             let (spec_path, out) = (word(1)?, PathBuf::from(word(2)?));

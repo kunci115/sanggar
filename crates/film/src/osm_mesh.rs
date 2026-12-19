@@ -391,7 +391,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
         .enumerate()
         .map(|(i, c)| Group::new(&format!("glass{i}"), *c, 0.35))
         .collect();
-    let mut roofs = Group::new("roof", [0.56, 0.50, 0.47], 0.85);
+    let mut roofs = Group::new("roof", [0.72, 0.45, 0.36], 0.85);
     let mut panes = Group::new("window", [0.16, 0.20, 0.27], 0.2);
     for (i, b) in list("buildings").iter().enumerate() {
         let h = b.get("h").and_then(Value::as_f64).unwrap_or(10.0);
@@ -576,7 +576,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
         boxm(&mut trunks, at, 0.0, [0.4, 0.4, 2.4], 0.0, s);
         cone(&mut crowns, at, 2.2, 2.0, 5.0, 6, s);
     }
-    let mut ground = Group::new("ground", [0.58, 0.64, 0.50], 0.95);
+    let mut ground = Group::new("ground", [0.66, 0.72, 0.58], 0.95);
     let e = 2000.0 * s;
     let [c0, c1, c2, c3] =
         [(-e, -e), (e, -e), (e, e), (-e, e)].map(|(x, y)| ground.vert(x, y, -0.005));

@@ -888,6 +888,197 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
     })
 }
 
+/// The scene without the buildings that stand on any of `points` (metres): a building made
+/// from a recipe takes the place of the plain box the map gave.
+///
+/// # Complexity
+/// O(B * (n + k)) for B buildings of n corners and k points.
+pub fn without_buildings(scene: &Value, points: &Value) -> Value {
+    let points = line(points);
+    let mut scene = scene.clone();
+    if points.is_empty() {
+        return scene;
+    }
+    if let Some(all) = scene.get_mut("buildings").and_then(Value::as_array_mut) {
+        all.retain(|b| {
+            let outline = line(&b["pts"]);
+            !points.iter().any(|p| inside_outline(*p, &outline))
+        });
+    }
+    scene
+}
+
+/// One use of a recipe object: where, turned how, and how much larger or smaller.
+///
+/// # Complexity
+/// O(1).
+fn recipe_prop(file: &Value, at: [f64; 2], turn: f64, grow: f64) -> Value {
+    json!({"kind": "build", "name": "recipe", "args": {"file": file,
+        "at": [at[0] * SCALE, at[1] * SCALE, 0.0], "rot": turn, "scale": SCALE * grow}})
+}
+
+/// Where the objects of a library stand in the place. A `landmark` object stands on the map
+/// building of its name, facing the nearest road, sized to that building, and the map's own
+/// box is marked to be left out. `roadside` objects (lamps) line the road near what a shot
+/// looks at, and `road` objects (a becak) wait at its edge. Returns the notes of what was
+/// placed; the props are added to the shots of `spec`.
+///
+/// # Complexity
+/// O(o * (s * n + L)) for o objects, s shots, n copies and L landmarks.
+pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut replaced: Vec<Value> = Vec::new();
+    let looks: Vec<Option<[f64; 2]>> = spec["shots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|shot| {
+            let ground = shot["view_used"] != "aerial";
+            let part = |i: usize| Some(shot.pointer("/camera/look")?.get(i)?.as_f64()? / SCALE);
+            ground.then(|| Some([part(0)?, part(1)?])).flatten()
+        })
+        .collect();
+    for item in library {
+        let (name, file) = (item["name"].as_str().unwrap_or(""), &item["file"]);
+        let mut per_shot: Vec<Vec<Value>> = vec![Vec::new(); looks.len()];
+        match item["place"].as_str().unwrap_or("road") {
+            "landmark" => {
+                let found = scene["landmarks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|l| {
+                        l["name"].as_str().is_some_and(|n| {
+                            !name.is_empty() && n.to_lowercase().contains(&name.to_lowercase())
+                        })
+                    });
+                let Some(at) = found.and_then(|l| xy(&l["at"])) else {
+                    notes.push(format!(
+                        "object '{name}': no building of that name on the map"
+                    ));
+                    continue;
+                };
+                // Its front faces the main road: the nearest point of it, sampled every 4 m.
+                let front_of = main_road(scene).and_then(|road| {
+                    (0..400)
+                        .filter_map(|i| along(&road, f64::from(i) * 4.0).map(|(p, _)| p))
+                        .min_by(|p, q| {
+                            let d = |r: &[f64; 2]| (r[0] - at[0]).hypot(r[1] - at[1]);
+                            d(p).total_cmp(&d(q))
+                        })
+                });
+                let toward =
+                    front_of.map_or(-90.0, |p| (p[1] - at[1]).atan2(p[0] - at[0]).to_degrees());
+                // The widest reach of the real outline against the longest side of the recipe.
+                let reach = solids(scene)
+                    .into_iter()
+                    .find(|(outline, _)| inside_outline(at, outline))
+                    .map(|(outline, _)| {
+                        outline
+                            .iter()
+                            .map(|p| (p[0] - at[0]).hypot(p[1] - at[1]))
+                            .fold(0.0, f64::max)
+                            * 2.0
+                    });
+                let long = item["size_m"]
+                    .get(0)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+                    .max(item["size_m"].get(1).and_then(Value::as_f64).unwrap_or(0.0));
+                let grow = match reach {
+                    Some(r) if long > 0.0 => (r * 0.8 / long).clamp(0.5, 2.5),
+                    _ => 1.0,
+                };
+                replaced.push(json!([at[0], at[1]]));
+                // The shot about this building looks at its front, from across the road.
+                if let Some(road) = front_of {
+                    let (dx, dy) = (road[0] - at[0], road[1] - at[1]);
+                    let far = dx.hypot(dy).max(1.0);
+                    let stand = |extra: f64| {
+                        [
+                            at[0] + dx / far * (far + extra),
+                            at[1] + dy / far * (far + extra),
+                            3.0,
+                        ]
+                    };
+                    let look = [at[0], at[1], 7.0];
+                    // From the far edge of the road itself: further back stands inside the houses opposite.
+                    let view = camera(stand(5.0), look, stand(2.0), look, 17.0);
+                    for shot in spec["shots"].as_array_mut().into_iter().flatten() {
+                        let about = shot["landmark"]
+                            .as_str()
+                            .is_some_and(|n| n.to_lowercase().contains(&name.to_lowercase()));
+                        if let (true, Some(fields)) = (
+                            about && shot["view_used"] == "landmark",
+                            shot.as_object_mut(),
+                        ) {
+                            fields.insert("camera".to_owned(), view.clone());
+                        }
+                    }
+                }
+                for props in &mut per_shot {
+                    props.push(recipe_prop(file, at, toward + 90.0, grow));
+                }
+                notes.push(format!(
+                    "object '{name}': stands on its map building, {grow:.2} times its recipe size"
+                ));
+            }
+            place => {
+                let every = item["every_m"].as_f64().unwrap_or(25.0).max(4.0);
+                let count = item["count"].as_u64().unwrap_or(2) as usize;
+                for (props, look) in per_shot.iter_mut().zip(&looks) {
+                    let Some((road, w, here)) = look.and_then(|l| road_near(scene, l)) else {
+                        continue;
+                    };
+                    if place == "roadside" {
+                        let first = ((here - 110.0).max(0.0) / every).ceil() as usize;
+                        for i in first..first + (220.0 / every) as usize {
+                            let Some((p, a)) = along(&road, i as f64 * every) else {
+                                continue;
+                            };
+                            for side in [1.0, -1.0] {
+                                let off = side * (w / 2.0 + 1.0);
+                                let at = [p[0] + a.sin() * off, p[1] - a.cos() * off];
+                                props.push(recipe_prop(file, at, a.to_degrees(), 1.0));
+                            }
+                        }
+                    } else {
+                        for i in 0..count {
+                            let Some((p, a)) = along(&road, here + 6.0 + i as f64 * 7.0) else {
+                                continue;
+                            };
+                            let off = w / 2.0 - 1.2;
+                            let at = [p[0] + a.sin() * off, p[1] - a.cos() * off];
+                            props.push(recipe_prop(file, at, a.to_degrees() + 90.0, 1.0));
+                        }
+                    }
+                }
+                notes.push(format!(
+                    "object '{name}': placed along the road in ground-level shots"
+                ));
+            }
+        }
+        for (shot, props) in spec["shots"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .zip(per_shot)
+        {
+            if let Some(all) = shot.get_mut("props").and_then(Value::as_array_mut) {
+                all.extend(props);
+            }
+        }
+    }
+    if let Some(areas) = spec.get_mut("areas").and_then(Value::as_object_mut) {
+        for area in areas.values_mut() {
+            if let Some(fields) = area.as_object_mut() {
+                fields.insert("replaced".to_owned(), json!(replaced));
+            }
+        }
+    }
+    notes
+}
+
 /// The notes of a direction that say a sentence names something its picture cannot show.
 ///
 /// # Complexity
@@ -957,6 +1148,49 @@ mod tests {
         let (_, unshown) = show_what_is_said(&s, dug, &cam, false, false);
         assert!(unshown.contains(&"terowongan"), "{unshown:?}");
 
+        // objects from the library
+        let d = clean_direction(
+            &json!({"place": "X", "light": "noon", "title": [], "shots": [
+            {"narration": "Dari atas.", "view": "aerial", "focus": ""},
+            {"narration": "Di jalan.", "view": "street", "focus": ""}]}),
+        )
+        .unwrap_or_default();
+        let mut spec = plan_spec(&d, &s, 350.0);
+        let library = [
+            json!({"name": "Menara Contoh", "place": "landmark", "file": "m.json", "size_m": [20, 10, 60]}),
+            json!({"name": "lampu", "place": "roadside", "file": "l.json", "every_m": 25}),
+            json!({"name": "Tugu Hilang", "place": "landmark", "file": "t.json"}),
+        ];
+        let said = place_objects(&mut spec, &s, &library);
+        assert!(
+            said.iter()
+                .any(|n| n.contains("Tugu Hilang") && n.contains("no building")),
+            "{said:?}"
+        );
+        let uses = |shot: usize, file: &str| {
+            spec["shots"][shot]["props"].as_array().map_or(0, |all| {
+                all.iter().filter(|p| p["args"]["file"] == file).count()
+            })
+        };
+        assert_eq!(
+            (uses(0, "m.json"), uses(1, "m.json")),
+            (1, 1),
+            "the building is in every shot"
+        );
+        assert_eq!(
+            uses(0, "l.json"),
+            0,
+            "lamps are not set out for a view from above"
+        );
+        assert!(uses(1, "l.json") >= 4, "lamps line both sides of the road");
+        assert_eq!(spec["areas"]["place"]["replaced"], json!([[-70.0, -50.0]]));
+        let kept = without_buildings(&s, &spec["areas"]["place"]["replaced"]);
+        assert_eq!(
+            kept["buildings"].as_array().map(Vec::len),
+            Some(1),
+            "its plain box is left out"
+        );
+
         let told = json!({"place": "X", "light": "noon", "title": [], "shots": [
             {"narration": dug, "view": "street", "focus": ""},
             {"narration": said, "view": "street", "focus": ""}]});
@@ -983,6 +1217,31 @@ mod tests {
         let cam = street(&s).unwrap_or_default();
         let (_, unshown) = show_what_is_said(&s, "Ada plaza besar di sini.", &cam, false, false);
         assert_eq!(unshown, vec!["mal"]);
+    }
+
+    #[test]
+    fn a_building_made_from_a_recipe_replaces_the_box_of_the_map() {
+        let s = scene();
+        let all = without_buildings(&s, &json!([]));
+        assert_eq!(
+            all["buildings"].as_array().map(Vec::len),
+            Some(2),
+            "nothing asked, nothing left out"
+        );
+        let one = without_buildings(&s, &json!([[50.0, 30.0]]));
+        let left = one["buildings"].as_array().cloned().unwrap_or_default();
+        assert_eq!(left.len(), 1);
+        assert_eq!(
+            left.first().map(|b| b["h"].clone()),
+            Some(json!(120.0)),
+            "the other one stays"
+        );
+        let none = without_buildings(&s, &json!([[500.0, 500.0]]));
+        assert_eq!(
+            none["buildings"].as_array().map(Vec::len),
+            Some(2),
+            "a point on no building"
+        );
     }
 
     #[test]
