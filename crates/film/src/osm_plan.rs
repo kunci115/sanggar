@@ -691,6 +691,24 @@ fn crowd(scene: &Value, front: [f64; 2], n: usize) -> Vec<Value> {
         .collect()
 }
 
+/// Trees standing around where the camera looks, never inside a building.
+///
+/// # Complexity
+/// O(n * B) for n trees and B buildings.
+fn grove(scene: &Value, front: [f64; 2], n: usize) -> Value {
+    let walls = solids(scene);
+    let at: Vec<Value> = (0..n * 3)
+        .map(|i| {
+            let (turn, away) = (i as f64 * 2.4, 5.0 + (i % 5) as f64 * 3.5);
+            [front[0] + away * turn.cos(), front[1] + away * turn.sin()]
+        })
+        .filter(|p| !walls.iter().any(|(outline, _)| inside_outline(*p, outline)))
+        .take(n)
+        .map(|p| json!([p[0] * SCALE, p[1] * SCALE, 0.0]))
+        .collect();
+    json!({"kind": "trees", "name": "tree_detailed", "size": 0.45, "at": at})
+}
+
 /// What one requirement puts in the shot, or `None` when a map film cannot show it.
 ///
 /// # Complexity
@@ -710,6 +728,7 @@ fn staged(
             Some(traffic(scene, look, kinds, *min, lane)).filter(|v| v.len() >= *min)
         }
         Req::People(n) => Some(crowd(scene, front, *n)).filter(|v| v.len() >= *n),
+        Req::Trees(n) => Some(vec![grove(scene, front, (*n).max(7))]),
         Req::Builder(name) if real && REAL.contains(name) => {
             Some(vec![json!({"kind": "real", "name": name})])
         }
@@ -921,6 +940,13 @@ mod tests {
         assert!(crate::objects::check_shot(&json!({"props": props}), &beats).is_empty());
 
         let (people, _) = show_what_is_said(&s, "Pejalan kaki beristirahat.", &cam, false, false);
+        let (green, none) =
+            show_what_is_said(&s, "Pepohonan memberi keteduhan.", &cam, false, true);
+        let planted = green
+            .iter()
+            .find(|p| p["kind"] == "trees")
+            .map(|p| p["at"].clone());
+        assert!(planted.and_then(|a| a.as_array().map(Vec::len)) >= Some(5) && none.is_empty());
         let standing = people.iter().filter(|p| p["kind"] == "person").count();
         assert!(
             standing >= 3,

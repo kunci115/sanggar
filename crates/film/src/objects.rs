@@ -43,6 +43,8 @@ pub enum Req {
     Route,
     /// At least this many people.
     People(usize),
+    /// At least this many trees.
+    Trees(usize),
     /// A label, containing this text (any label when `None`).
     Label(Option<&'static str>),
     /// Any one of these.
@@ -244,6 +246,12 @@ pub const REGISTRY: &[Entry] = &[
         false,
     ),
     e(
+        "pohon",
+        &["pohon", "rindang", "ruang hijau", "=taman"],
+        Req::Trees(5),
+        true,
+    ),
+    e(
         "warga",
         &[
             "=warga",
@@ -397,6 +405,14 @@ pub fn satisfied(req: &Req, props: &[Value]) -> bool {
         }),
         Req::Route => props.iter().any(|p| p["kind"] == "route"),
         Req::People(n) => props.iter().filter(|p| p["kind"] == "person").count() >= *n,
+        Req::Trees(n) => {
+            let planted: usize = props
+                .iter()
+                .filter(|p| p["kind"] == "trees")
+                .map(|p| p["at"].as_array().map_or(0, Vec::len))
+                .sum();
+            planted >= *n
+        }
         Req::Label(want) => props.iter().any(|p| {
             p["kind"] == "label"
                 && want.is_none_or(|w| {
@@ -491,6 +507,25 @@ mod tests {
         (0..n)
             .map(|_| json!({"kind": "build", "name": "kendaraan", "args": {"kind": kind}}))
             .collect()
+    }
+
+    #[test]
+    fn trees_that_are_named_must_be_planted_and_a_first_stage_is_not_a_park() {
+        let beats = vec!["pepohonan dan ruang hijau".to_owned()];
+        let bare = json!({"props": []});
+        assert!(
+            check_shot(&bare, &beats)
+                .iter()
+                .any(|m| m.id == "pohon" && m.hard)
+        );
+        let at: Vec<[f64; 3]> = (0..5).map(|i| [f64::from(i), 0.0, 0.0]).collect();
+        let planted = json!({"props": [{"kind": "trees", "at": at}]});
+        assert!(check_shot(&planted, &beats).is_empty());
+        assert!(
+            extract("Tahap pertamanya direncanakan")
+                .iter()
+                .all(|e| e.id != "pohon")
+        );
     }
 
     #[test]
