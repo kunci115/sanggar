@@ -1091,6 +1091,19 @@ mod tests {
     }
 
     #[test]
+    fn a_project_opens_as_a_workspace_with_its_scenes_one_panel_and_checks() {
+        has(&[
+            "data-screen=\"project\"",
+            "id=\"wsStages\"",
+            "id=\"wsBoard\"",
+            "id=\"wsPanel\"",
+            "Checked before you share",
+            "Open step by step",
+            "go(\"project\")",
+        ]);
+    }
+
+    #[test]
     fn the_page_never_tells_a_marketer_to_run_a_script() {
         assert!(
             !PAGE.contains("scripts/tts.sh"),

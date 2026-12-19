@@ -148,6 +148,30 @@ article .meta{padding:10px 12px;display:grid;gap:6px;font-size:14px}
 .story-form{max-width:640px}
 .story-form textarea{min-height:190px;line-height:1.7}
 .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px;margin-top:20px}
+.ws-head{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;margin-bottom:18px}
+.ws-head h1{margin:4px 0}.ws-head .row{gap:10px}
+.crumb{font-size:14px;color:var(--dim);display:flex;gap:6px;align-items:center}
+.ws-stages{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;list-style:none;padding:0;margin:0 0 22px}
+.ws-stages li{border:2.5px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--card);display:grid;gap:2px;box-shadow:var(--hard);color:#111014}
+.ws-stages li b{font-size:15px}.ws-stages li span{font-size:13px}
+.ws-stages li.done{background:var(--lime)}.ws-stages li.now{background:var(--sun)}.ws-stages li.todo{background:#fff}
+.ws-main{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:22px;align-items:start;margin-bottom:22px}
+.ws-view{border:2.5px solid var(--line);border-radius:18px;overflow:hidden;background:#111014;box-shadow:var(--hard-lg);aspect-ratio:9/16;display:grid;place-items:center;color:#fff;text-align:center;font-size:14px}
+.ws-view.wide{aspect-ratio:16/9}
+.ws-view img,.ws-view video{width:100%;height:100%;object-fit:cover;display:block}
+.ws-panel{border:2.5px solid var(--line);border-radius:18px;background:var(--card);padding:18px;display:grid;gap:12px;box-shadow:var(--hard)}
+.ws-panel label{display:grid;gap:6px;font-weight:700;font-size:14px}
+.ws-panel textarea,.ws-panel input{width:100%;font:inherit;font-weight:400}
+.ws-board{display:grid;grid-auto-flow:column;grid-auto-columns:112px;gap:12px;overflow-x:auto;padding:4px 4px 14px;margin-bottom:22px}
+.ws-board button{border:2.5px solid var(--line);border-radius:14px;background:var(--card);padding:6px;display:grid;gap:6px;text-align:left;font:inherit;font-size:12px;color:var(--ink);cursor:pointer;min-height:44px}
+.ws-board button[aria-pressed="true"]{background:var(--sun);color:#111014;box-shadow:var(--hard)}
+.ws-board .art{aspect-ratio:9/16;border-radius:8px;overflow:hidden;background:var(--soft);display:grid;place-items:center;font-size:11px;color:var(--dim)}
+.ws-board .art img{width:100%;height:100%;object-fit:cover}
+.ws-checks{border:2.5px solid var(--line);border-radius:18px;background:var(--card);padding:18px;display:grid;gap:10px;box-shadow:var(--hard)}
+.ws-checks .item{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start}
+.ws-checks .tag{border:2px solid #111014;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:800;color:#111014}
+.ws-checks .tag.pass{background:var(--lime)}.ws-checks .tag.look{background:var(--sun)}
+@media (max-width:760px){.ws-main{grid-template-columns:1fr}.ws-stages{grid-template-columns:repeat(2,1fr)}.ws-view{max-width:260px}}
 .shot{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:8px;align-content:start}
 .shot .art{aspect-ratio:9/16;border-radius:8px;overflow:hidden;background:var(--soft);display:grid;place-items:center;text-align:center;color:var(--dim);font-size:13px;padding:0}
 .shots.wide{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
@@ -431,6 +455,49 @@ footer{left:var(--side)}
     <details><summary>Can I change something after it is made?</summary><p>Yes. Open it from Your work, change the words or pictures, and make it again. The earlier film is kept until the new one finishes.</p></details>
     <details><summary>Why is my Mac slow while it works?</summary><p>The models use most of the memory. Close other heavy apps and leave the Mac plugged in. Sanggar keeps drawing even if you leave the page.</p></details>
   </section>
+</section>
+
+<section data-screen="project" hidden>
+  <div class="ws-head">
+    <div>
+      <div class="crumb"><button class="link" id="wsBack" type="button">Projects</button><span aria-hidden="true">/</span><span>Story film</span></div>
+      <h1 id="wsName">Project</h1>
+      <p class="why" id="wsSum"></p>
+    </div>
+    <div class="row">
+      <button class="btn" id="wsSteps" type="button">Open step by step</button>
+      <button class="btn primary" id="wsNext" type="button">Next</button>
+    </div>
+  </div>
+  <p class="note" id="wsSay" role="status"></p>
+  <ol class="ws-stages" id="wsStages" aria-label="How far this project is"></ol>
+  <div class="ws-main">
+    <div>
+      <div class="ws-view" id="wsView"></div>
+      <p class="meta" id="wsMeta"></p>
+    </div>
+    <div class="ws-panel" id="wsPanel">
+      <h2 id="wsShot">Scene</h2>
+      <label>What is seen<textarea id="wsText" rows="3" maxlength="250"></textarea></label>
+      <label>What the narrator says<input id="wsSayIt" maxlength="120" placeholder="Leave empty for silence"></label>
+      <label>What moves<input id="wsMoves" maxlength="120" placeholder="Camera or subject move"></label>
+      <div class="row">
+        <button class="btn" id="wsKeep" type="button">Save words</button>
+        <button class="btn" id="wsDraw" type="button">Draw this scene again</button>
+        <button class="btn" id="wsMove" type="button">Move this scene again</button>
+      </div>
+      <p class="meta" id="wsPanelSay">Changing one scene redoes only that scene. The others stay as they are.</p>
+    </div>
+  </div>
+  <h2>Storyboard</h2>
+  <p class="why">Choose a scene to see it large and change it.</p>
+  <div class="ws-board" id="wsBoard"></div>
+  <div class="ws-checks">
+    <h2>Checked before you share</h2>
+    <p class="why">The finished film is watched for technical faults. Nothing is published from here.</p>
+    <div id="wsChecks"><p class="meta">The checks run once the film is made.</p></div>
+    <div class="row"><button class="btn" id="wsCheck" type="button">Check the film</button></div>
+  </div>
 </section>
 
 <section data-screen="projects" hidden>
@@ -1458,7 +1525,7 @@ function show(name, stay) {
   const flow = FLOWS[flowOf(name)];
   $("steps").hidden = !flow;
   $("close").hidden = name === "home";
-  const at = { projects: "navProjects", publish: "openPublish", setup: "openSetup" }[name] || "navCreate";
+  const at = { projects: "navProjects", project: "navProjects", publish: "openPublish", setup: "openSetup" }[name] || "navCreate";
   for (const id of ["navCreate", "navProjects", "openPublish", "openSetup"]) {
     if (id === at) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
@@ -1660,6 +1727,7 @@ async function go(name) {
   try {
     if (name === "home") await home();
     else if (name === "projects") await home("projects");
+    else if (name === "project") await workspace.open();
     else if (name === "video") await comicer.open();
     else if (name === "studio" || name === "scan") show(name);
     else if (name === "publish") await publish.open();
@@ -1683,7 +1751,7 @@ function footer() {
     next.disabled = !!why;
     say(why || "");
   };
-  bar.hidden = ["home", "setup", "publish", "studio", "scan", "ad4", "anime1", "anime3", "story4", "explain2", "video"].includes(screen);
+  bar.hidden = ["home", "project", "projects", "setup", "publish", "studio", "scan", "ad4", "anime1", "anime3", "story4", "explain2", "video"].includes(screen);
   if (bar.hidden) return;
   $("back").onclick = () => go(stepOf(screen) > 1 ? flowOf(screen) + (stepOf(screen) - 1) : "home");
   if (screen === "ad1") {
@@ -2945,8 +3013,7 @@ const story = {
       button(video ? "Watch" : "Continue", "btn", () => {
         story.reset();
         story.id = id;
-        // The furthest step that may have what it needs; go() steps back if not.
-        go("story" + (video ? 4 : drawn === scenes ? 3 : picture ? 2 : 1));
+        go("project");
       }));
     card.append(art, text);
     return card;
@@ -3599,6 +3666,212 @@ $("planGo").onclick = async () => {
 document.querySelectorAll("[data-nav]").forEach((node) => (node.onclick = () => go(node.dataset.nav)));
 drawRoles();
 
+// One project as a whole: how far it is, every scene side by side, one scene to change, and
+// the checks. It reads and changes the same project as the step-by-step screens.
+const workspace = {
+  chosen: 0,
+  watching: false,
+  async open() {
+    await story.load();
+    this.chosen = Math.min(this.chosen, Math.max(0, story.data.scenes.length - 1));
+    show("project");
+    this.paint();
+    this.watch();
+  },
+  working() {
+    const d = story.data;
+    return Object.keys(story.jobs).some((job) => story.busy(job)) || story.has.render?.state === "working"
+      || d.scenes.some((s, n) => story.clipBusy(s, n));
+  },
+  async watch() {
+    if (this.watching) return;
+    this.watching = true;
+    try {
+      while (screen === "project" && this.working()) {
+        await pause(2500);
+        if (screen !== "project") break;
+        await story.load();
+        this.paint();
+      }
+    } catch (error) {
+      tell(error);
+    }
+    this.watching = false;
+  },
+  // The furthest step that has what it needs, and the one thing to do next.
+  stage() {
+    const d = story.data, n = d.scenes.length;
+    const drawn = d.scenes.filter((s) => story.done(s.still)).length;
+    const moved = d.scenes.filter((s, i) => story.clipDone(s, i)).length;
+    const film = !!story.has.video;
+    const at = !n ? 0 : drawn < n ? 1 : moved < n ? 2 : !film ? 3 : 4;
+    return { n, drawn, moved, film, at };
+  },
+  async run(what, body) {
+    $("wsSay").textContent = "";
+    await story.ask(what, body);
+    this.paint();
+    this.watch();
+  },
+  paint() {
+    const d = story.data, st = this.stage(), busy = this.working();
+    $("wsName").textContent = d.name || "Untitled story";
+    $("wsSum").textContent = `${st.n} scene${st.n === 1 ? "" : "s"}, ${d.tall ? "vertical" : "wide"}.`
+      + ` Motion: ${{ local: "this Mac", cloud: "online", off: "off (still pictures)" }[story.motion] || story.motion}.`;
+    const names = ["Story", "Pictures", "Motion", "Sound", "Film"];
+    const detail = [st.n ? `${st.n} scenes written` : "Not written yet", `${st.drawn} of ${st.n} drawn`,
+      story.motion === "off" ? `${st.moved} of ${st.n} held still` : `${st.moved} of ${st.n} moving`,
+      st.film ? "In the film" : "Chosen when the film is made", st.film ? "Ready to watch" : "Not made yet"];
+    $("wsStages").replaceChildren(...names.map((name, i) => {
+      const done = i < st.at || (i === 4 && st.film) || (i === 3 && st.film);
+      const item = element("li", undefined, done ? "done" : i === st.at ? "now" : "todo");
+      item.append(element("b", `${i + 1}. ${name}`), element("span", `${done ? "Done" : i === st.at ? (busy ? "Working" : "Needs you") : "Waiting"} · ${detail[i]}`));
+      return item;
+    }));
+    const next = $("wsNext");
+    const act = (label, run) => { next.textContent = label; next.onclick = run; next.disabled = !run; };
+    const left = st.n - st.moved;
+    if (busy) act("Working… you can leave", null);
+    else if (!st.n) act("Write the story", () => go("story1"));
+    else if (!story.done(d.anchor)) act("Draw the first picture", () => this.run("anchor"));
+    else if (st.drawn < st.n) act(`Draw ${st.n - st.drawn} more scene${st.n - st.drawn > 1 ? "s" : ""}`, () => this.run("stills"));
+    else if (left && story.motion === "off") act(`Keep ${left} as still pictures`, () => this.run("clips"));
+    else if (left && story.motion === "cloud") act(`Make ${left} move online (uses credits)`, () => this.run("clips"));
+    else if (left) act(`Make ${left} scene${left > 1 ? "s" : ""} move`, () => this.run("clips"));
+    else if (!st.film) act("Choose sound and make the film", () => go("story4"));
+    else act("Watch the film", () => this.show(-1));
+    $("wsSteps").onclick = () => go("story" + Math.min(4, Math.max(1, st.at + 1)));
+    this.board(st);
+    this.show(this.chosen);
+  },
+  thumb(scene) {
+    const art = element("div", undefined, "art");
+    if (story.done(scene.still)) {
+      const image = element("img");
+      image.src = jobImage(scene.still);
+      image.alt = "";
+      image.loading = "lazy";
+      art.append(image);
+    } else {
+      art.textContent = story.busy(scene.still) ? "Drawing…" : "Not drawn";
+    }
+    return art;
+  },
+  board(st) {
+    const cards = story.data.scenes.map((scene, number) => {
+      const state = story.clipBusy(scene, number) ? "moving…" : story.clipDone(scene, number) ? (story.moved[number] && story.motion === "off" ? "still" : "moves")
+        : story.done(scene.still) ? "drawn" : "to do";
+      const card = button("", "", () => this.show(number));
+      card.append(this.thumb(scene), element("span", `${number + 1}. ${state}`));
+      card.setAttribute("aria-pressed", String(number === this.chosen));
+      card.setAttribute("aria-label", `Scene ${number + 1}: ${scene.text}`);
+      return card;
+    });
+    if (st.film) {
+      const film = button("", "", () => this.show(-1));
+      film.append(element("div", "Film", "art"), element("span", "Whole film"));
+      film.setAttribute("aria-pressed", String(this.chosen === -1));
+      cards.unshift(film);
+    }
+    $("wsBoard").replaceChildren(...cards);
+  },
+  // Shows one scene large (or the whole film for -1) and fills the panel beside it.
+  show(number) {
+    const d = story.data;
+    if (number === -1 && !story.has.video) number = 0;
+    this.chosen = number;
+    [...$("wsBoard").children].forEach((card, i) => card.setAttribute("aria-pressed", String(i - (story.has.video ? 1 : 0) === number)));
+    const view = $("wsView");
+    view.classList.toggle("wide", !d.tall);
+    const play = (src) => {
+      if (view.firstChild?.tagName === "VIDEO" && view.firstChild.dataset.src === src) return;
+      const film = element("video");
+      film.src = film.dataset.src = src;
+      Object.assign(film, { controls: true, playsInline: true, loop: number !== -1, muted: number !== -1, preload: "metadata" });
+      view.replaceChildren(film);
+    };
+    const scene = d.scenes[number];
+    $("wsPanel").hidden = !scene;
+    if (number === -1) {
+      play(`/api/stories/${story.id}/video?${secret()}`);
+      $("wsMeta").textContent = "The whole film, with sound.";
+      return;
+    }
+    if (!scene) {
+      view.replaceChildren(element("span", "No scenes yet"));
+      $("wsMeta").textContent = "";
+      return;
+    }
+    const outside = story.moved[number];
+    if (outside?.state === "done") play(`/api/stories/${story.id}/moved/${number}?${secret()}&v=${encodeURIComponent(outside.file || "")}`);
+    else if (story.done(scene.clip)) play(jobImage(scene.clip));
+    else if (story.done(scene.still)) {
+      const image = element("img");
+      image.src = jobImage(scene.still);
+      image.alt = scene.text;
+      view.replaceChildren(image);
+    } else view.replaceChildren(element("span", story.busy(scene.still) ? "Drawing…" : "Not drawn yet"));
+    $("wsMeta").textContent = `Scene ${number + 1} of ${d.scenes.length}`
+      + (outside?.state === "failed" ? `. Motion did not work: ${outside.why}` : outside?.state === "working" ? ". Being made online…" : "");
+    $("wsShot").textContent = `Scene ${number + 1}`;
+    if (document.activeElement?.closest?.("#wsPanel") == null || $("wsText").dataset.for !== String(number)) {
+      $("wsText").value = scene.text;
+      $("wsSayIt").value = scene.say || "";
+      $("wsMoves").value = scene.moves || "";
+      $("wsText").dataset.for = String(number);
+    }
+    const busy = this.working();
+    $("wsDraw").disabled = busy || !story.done(d.anchor) || number === 0;
+    $("wsMove").disabled = busy || !story.done(scene.still);
+    $("wsMove").textContent = story.motion === "off" ? "Hold this scene again" : story.motion === "cloud" ? "Move it again online (credits)" : "Move this scene again";
+    $("wsKeep").disabled = busy;
+  },
+  // Puts the words of the panel into the project; pictures whose words changed are dropped by the server.
+  async keep() {
+    const scene = story.data.scenes[this.chosen];
+    if (!scene) return;
+    const text = $("wsText").value.trim();
+    if (!text) throw new Error("A scene needs to say what is seen.");
+    Object.assign(scene, { text, say: $("wsSayIt").value.trim(), moves: $("wsMoves").value.trim() });
+    await story.keep();
+    $("wsText").dataset.for = "";
+    $("wsSay").textContent = "Saved. A scene whose words changed needs its picture drawn again.";
+    this.paint();
+  },
+  async check() {
+    const box = $("wsChecks");
+    if (!story.has.video) {
+      box.replaceChildren(element("p", "Make the film first; then it can be checked.", "meta"));
+      return;
+    }
+    $("wsCheck").disabled = true;
+    box.replaceChildren(element("p", "Watching the film…", "meta"));
+    try {
+      const report = await api("GET", `/api/stories/${story.id}/check`);
+      const row = (ok, title, text) => {
+        const item = element("div", undefined, "item");
+        const words = element("div");
+        words.append(element("b", title), element("div", text, "meta"));
+        item.append(element("span", ok ? "Pass" : "Look", "tag " + (ok ? "pass" : "look")), words);
+        return item;
+      };
+      const facts = `${report.seconds.toFixed(1)} seconds, ${report.cuts.length + 1} shots` + (report.loudness == null ? "" : `, ${report.loudness.toFixed(1)} LUFS`);
+      const rows = report.issues.map((issue) => row(false, issue.message, issue.fix + "."));
+      if (!rows.length) rows.push(row(true, "No technical fault found", "This check does not judge the story or the captions."));
+      box.replaceChildren(element("p", facts, "meta"), ...rows);
+    } catch (error) {
+      box.replaceChildren(element("p", error.message, "meta"));
+    } finally {
+      $("wsCheck").disabled = false;
+    }
+  },
+};
+$("wsBack").onclick = () => go("projects");
+$("wsKeep").onclick = () => workspace.keep().catch(tell);
+$("wsDraw").onclick = () => workspace.keep().then(() => workspace.run("stills", { redo: workspace.chosen }), tell);
+$("wsMove").onclick = () => workspace.keep().then(() => workspace.run("clips", { redo: workspace.chosen }), tell);
+$("wsCheck").onclick = () => workspace.check();
+
 $("openSetup").onclick = openSetup;
 $("openPublish").onclick = () => go("publish");
 async function showAgent() {
@@ -4039,6 +4312,9 @@ if (where?.anime && where.screen === "anime3") {
 } else if (where?.explainId && where.screen.startsWith("explain")) {
   explain.id = where.explainId;
   go(where.screen);
+} else if (where?.storyId && where.screen === "project") {
+  story.id = where.storyId;
+  go("project");
 } else if (where?.storyId && where.screen.startsWith("story")) {
   story.id = where.storyId;
   go(where.screen);
