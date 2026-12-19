@@ -418,8 +418,10 @@ pub fn build_scene(elements: &[Value], lat0: f64, lon0: f64) -> Value {
             let (h, how) = building_height(way);
             let name = tag(way, "name");
             buildings.push(json!({"pts": pts, "h": h, "h_src": how, "name": name}));
-            if let (Some(n), Some(first)) = (name, pts.first()) {
-                landmarks.push(json!({"name": n, "at": first, "h": h}));
+            if let Some(n) = name {
+                let k = pts.len().max(1) as f64;
+                let mid = |i: usize| pts.iter().filter_map(|p| p.get(i)?.as_f64()).sum::<f64>() / k;
+                landmarks.push(json!({"name": n, "at": [round1(mid(0)), round1(mid(1))], "h": h}));
             }
         } else if let Some(w) = road_width(way) {
             roads.push(json!({

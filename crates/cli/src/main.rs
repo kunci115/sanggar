@@ -205,12 +205,69 @@ impl mcp::Remote for Lazy {
     }
 }
 
+/// `film direct "<request>" <out>`: the studio's agent (local, or the cloud one chosen in
+/// `agent.json`) directs a film about the place in the request, then the cameras are planned
+/// from the real map and `<out>/spec.json` is written.
+///
+/// # Complexity
+/// O(1) calls besides the model and the map downloads, which dominate.
+fn direct(args: &[String]) -> Result<String, String> {
+    use sanggar_app::tools::{SystemTools, Tools};
+    use sanggar_film::osm_plan::{
+        DIRECTOR_SKILL, PLACE_SKILL, clean_direction, direction_schema, map_facts, place_schema,
+    };
+    let word = |i: usize| {
+        args.get(i)
+            .ok_or("usage: film direct \"<request>\" <out> [--radius m]")
+    };
+    let (request, out) = (word(1)?, PathBuf::from(word(2)?));
+    let home = default_home().ok_or("no studio folder: set SANGGAR_HOME")?;
+    let tools = SystemTools::find(&home);
+    let ask = |skill: &str, topic: &str, schema: &Value| -> Result<Value, String> {
+        let raw = tools.write(skill, topic, schema)?;
+        serde_json::from_str(&raw).map_err(|e| format!("the agent's answer: {e}"))
+    };
+    let first = ask(PLACE_SKILL, &format!("Request: {request}"), &place_schema())?;
+    let place = first
+        .get("place")
+        .and_then(Value::as_str)
+        .ok_or("the agent named no place")?;
+    let cache = args
+        .iter()
+        .position(|a| a == "--osm")
+        .and_then(|i| args.get(i + 1))
+        .map_or_else(sanggar_film::cli::default_osm, PathBuf::from);
+    let area = serde_json::json!({"query": place, "radius": 350.0});
+    let scene =
+        sanggar_film::osm::area_scene(&area, &cache.join("data"), &mut sanggar_film::osm::http)?;
+    let facts = map_facts(&scene);
+    let topic = format!("Request: {request}\nPlace: {place}\nWhat the map holds: {facts}");
+    let mut value = ask(DIRECTOR_SKILL, &topic, &direction_schema())?;
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert("place".to_owned(), serde_json::json!(place));
+    }
+    let direction = clean_direction(&value)?;
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let file = out.join("direction.json");
+    std::fs::write(&file, direction.to_string()).map_err(|e| e.to_string())?;
+    let mut place = vec![
+        "place".to_owned(),
+        file.display().to_string(),
+        out.display().to_string(),
+    ];
+    place.extend(args.iter().skip(3).cloned());
+    sanggar_film::cli::run(&place)
+}
+
 /// Runs a film command and prints what it made.
 ///
 /// # Complexity
 /// O(n) in the work asked; see `sanggar_film::cli::run`.
 fn film(args: Vec<String>) -> Result<(), String> {
-    let said = sanggar_film::cli::run(&args)?;
+    let said = match args.first().map(String::as_str) {
+        Some("direct") => direct(&args)?,
+        _ => sanggar_film::cli::run(&args)?,
+    };
     writeln!(io::stdout(), "{said}").map_err(|e| e.to_string())
 }
 

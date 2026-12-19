@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! film check    <spec.json> [--seen visibility.json] [--hard] [--fail]   every named thing is in its shot (and in view)?
+//! film place    <direction.json> <out> [--radius m]   a place direction -> <out>/spec.json (cameras from the map)
 //! film area     <spec.json> <out> [--osm <dir>]   only the real places (OpenStreetMap), no voice
 //! film resolve  <spec.json> <out> [--osm <dir>]     narrate, real maps -> <out>/resolved.json
 //! film render   <out> [shot ids...]                 Blender draws the frames
@@ -12,9 +13,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::{assemble, beats, mapdata, narrate, objects, osm};
+use crate::{assemble, beats, mapdata, narrate, objects, osm, osm_plan};
 
 /// Reads a JSON file.
 ///
@@ -110,6 +111,32 @@ pub fn run(args: &[String]) -> Result<String, String> {
             }
             Ok(report)
         }
+        "place" => {
+            let (dir_path, out) = (word(1)?, PathBuf::from(word(2)?));
+            let direction = osm_plan::clean_direction(&read_json(Path::new(dir_path))?)?;
+            let cache = after(args, "--osm")
+                .map(PathBuf::from)
+                .unwrap_or_else(default_osm);
+            let radius = after(args, "--radius")
+                .and_then(|r| r.parse::<f64>().ok())
+                .unwrap_or(350.0);
+            let place = direction.get("place").cloned().unwrap_or_default();
+            let area = json!({"query": place, "radius": radius});
+            let scene = osm::area_scene(&area, &cache.join("data"), &mut osm::http)?;
+            let spec = osm_plan::plan_spec(&direction, &scene, radius);
+            fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+            let file = out.join("spec.json");
+            let text = serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?;
+            fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+            let notes: Vec<String> = spec
+                .get("notes")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|n| n.as_str().map(|s| format!("\nnote: {s}")))
+                .collect();
+            Ok(format!("{}{}", file.display(), notes.concat()))
+        }
         "area" => {
             let (spec_path, out) = (word(1)?, PathBuf::from(word(2)?));
             let mut spec = read_json(Path::new(spec_path))?;
@@ -178,7 +205,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
 ///
 /// # Complexity
 /// O(1).
-fn default_osm() -> PathBuf {
+pub fn default_osm() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     PathBuf::from(home).join("Documents/Projects_/sanggar-assets/osm")
 }

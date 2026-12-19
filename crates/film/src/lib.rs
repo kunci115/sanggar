@@ -11,5 +11,6 @@ pub mod narrate;
 pub mod objects;
 pub mod osm;
 pub mod osm_mesh;
+pub mod osm_plan;
 pub mod overlay;
 mod sha1;
