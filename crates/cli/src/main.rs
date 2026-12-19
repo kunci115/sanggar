@@ -274,6 +274,160 @@ fn direct(args: &[String]) -> Result<String, String> {
     sanggar_film::cli::run(&place)
 }
 
+/// Makes one object from a reference, the way a ring is made by hand: find a picture of it
+/// (searched first; drawn by the studio when none found is good enough; or given with `--ref`),
+/// have the agent write its recipe, build and render it, then let the agent look at the renders
+/// beside the reference and correct the recipe, a few rounds at most.
+///
+/// # Complexity
+/// O(r) rounds of one model call and one Blender run each.
+fn object(args: &[String]) -> Result<String, String> {
+    use sanggar_app::tools::{SystemTools, Tools};
+    use sanggar_film::recipe;
+    let word = |i: usize| {
+        args.get(i).ok_or(
+            "usage: film object \"<what>\" <out> [--ref picture] [--rounds n] [--server url]",
+        )
+    };
+    let after = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+    };
+    let (what, out) = (word(1)?, PathBuf::from(word(2)?));
+    let rounds = after("--rounds")
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(3)
+        .min(6);
+    let home = default_home().ok_or("no studio folder: set SANGGAR_HOME")?;
+    let tools = SystemTools::find(&home);
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let mut notes: Vec<Value> = Vec::new();
+    let ask = |raw: Result<String, String>| -> Result<Value, String> {
+        serde_json::from_str(&raw?).map_err(|e| format!("the agent's answer: {e}"))
+    };
+
+    // 1. The reference: given, found, or drawn.
+    let mut reference: Option<PathBuf> = after("--ref").map(PathBuf::from);
+    if reference.is_some() {
+        notes.push(serde_json::json!({"reference": "given"}));
+    } else {
+        let found = recipe::find_references(what, &out, 5).unwrap_or_else(|why| {
+            notes.push(serde_json::json!({"search": why}));
+            Vec::new()
+        });
+        if found.is_empty() {
+            notes.push(serde_json::json!({"search": "no photograph found"}));
+        }
+        let files: Vec<PathBuf> = found.iter().map(|(file, _)| file.clone()).collect();
+        if !files.is_empty() {
+            let topic = format!("Object: {what}\nCandidates: {}", files.len());
+            if let Ok(pick) =
+                ask(tools.look(recipe::PICK_SKILL, &topic, &files, &recipe::pick_schema()))
+            {
+                let chosen = recipe::passing(&pick, files.len()).and_then(|n| found.get(n));
+                notes.push(serde_json::json!({"reference": match (chosen.is_some(), pick.get("score").and_then(Value::as_u64)) {
+                        (true, Some(score)) if score >= recipe::GOOD_ENOUGH => "found",
+                        (true, _) => "found, a partial view",
+                        _ => "none found good enough",
+                    },
+                    "pick": pick, "page": chosen.map(|(_, f)| f.page.clone()), "licence": chosen.map(|(_, f)| f.licence.clone())}));
+                reference = chosen.map(|(file, _)| file.clone());
+            }
+        }
+    }
+    if reference.is_none() {
+        let server = after("--server").map_or("http://127.0.0.1:18788", String::as_str);
+        let token = std::fs::read_to_string(home.join("api.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v.get("token")?.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let drawn = out.join("drawn.png");
+        match recipe::draw_reference(server, &token, what, &drawn) {
+            Ok(()) => {
+                notes.push(serde_json::json!({"reference": "drawn by the picture model, not a photograph"}));
+                reference = Some(drawn);
+            }
+            Err(why) => notes.push(serde_json::json!({"reference": "none", "why": why})),
+        }
+    }
+
+    // 2. The recipe, then rounds of build, look, correct.
+    let schema = recipe::recipe_schema();
+    let topic = format!("Object: {what}");
+    let first = match &reference {
+        Some(picture) => tools
+            .look(
+                recipe::RECIPE_SKILL,
+                &topic,
+                std::slice::from_ref(picture),
+                &schema,
+            )
+            .or_else(|_| tools.write(recipe::RECIPE_SKILL, &topic, &schema)),
+        None => tools.write(recipe::RECIPE_SKILL, &topic, &schema),
+    };
+    let mut current = recipe::clean_recipe(&ask(first)?)?;
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../helpers/film/recipe_build.py");
+    let blender = std::env::var("BLENDER")
+        .unwrap_or_else(|_| "/Applications/Blender.app/Contents/MacOS/Blender".to_owned());
+    let file = out.join("recipe.json");
+    let mut good = false;
+    for round in 1..=rounds.max(1) {
+        let text = serde_json::to_string_pretty(&current).map_err(|e| e.to_string())?;
+        std::fs::write(&file, &text).map_err(|e| e.to_string())?;
+        let views = out.join(format!("round{round}"));
+        let ran = std::process::Command::new(&blender)
+            .args(["-b", "--python"])
+            .arg(&script)
+            .arg("--")
+            .arg(&file)
+            .arg(&views)
+            .output()
+            .map_err(|e| format!("blender: {e}"))?;
+        if !views.join("front.png").is_file() {
+            return Err(format!(
+                "the object was not rendered: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            ));
+        }
+        let _ = std::fs::write(views.join("recipe.json"), &text);
+        let mut pictures: Vec<PathBuf> = reference.iter().cloned().collect();
+        pictures.extend(["front", "side", "above"].map(|v| views.join(format!("{v}.png"))));
+        let measured = std::fs::read_to_string(views.join("measured.json")).unwrap_or_default();
+        let topic = format!(
+            "Object: {what}\nReference picture given: {}\nMeasured as built: {measured}\nRecipe: {current}",
+            reference.is_some()
+        );
+        let Ok(review) = ask(tools.look(
+            recipe::REVIEW_SKILL,
+            &topic,
+            &pictures,
+            &recipe::review_schema(),
+        )) else {
+            notes.push(
+                serde_json::json!({"round": round, "review": "no agent that can see: not checked"}),
+            );
+            break;
+        };
+        good = review.get("good").and_then(Value::as_bool) == Some(true);
+        notes.push(serde_json::json!({"round": round, "good": good, "differences": review.get("differences")}));
+        if good || round == rounds {
+            break;
+        }
+        if let Some(better) = review
+            .get("recipe")
+            .and_then(|r| recipe::clean_recipe(r).ok())
+        {
+            current = better;
+        }
+    }
+    let report = serde_json::json!({"object": what, "good": good, "notes": notes});
+    std::fs::write(out.join("notes.json"), report.to_string()).map_err(|e| e.to_string())?;
+    Ok(format!("{}\n{report}", file.display()))
+}
+
 /// Runs a film command and prints what it made.
 ///
 /// # Complexity
@@ -281,6 +435,7 @@ fn direct(args: &[String]) -> Result<String, String> {
 fn film(args: Vec<String>) -> Result<(), String> {
     let said = match args.first().map(String::as_str) {
         Some("direct") => direct(&args)?,
+        Some("object") => object(&args)?,
         _ => sanggar_film::cli::run(&args)?,
     };
     writeln!(io::stdout(), "{said}").map_err(|e| e.to_string())

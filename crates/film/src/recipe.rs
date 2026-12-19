@@ -1,0 +1,555 @@
+//! Objects made from a recipe: a thing a film needs is first described as data (its parts,
+//! sizes in metres, materials, any text written on it), built from that data, rendered, looked
+//! at next to its reference picture and corrected by changing the recipe, never the mesh.
+//!
+//! The recipe is the only thing that changes per object. The model writes it; this module
+//! cleans it so that whatever the model answers, the builder gets parts it can make.
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+/// The shapes the builder can make.
+pub const SHAPES: [&str; 5] = ["box", "cylinder", "sphere", "cone", "text"];
+/// The most parts one object may have.
+pub const MOST_PARTS: usize = 80;
+
+/// What the model is told before it writes a recipe.
+pub const RECIPE_SKILL: &str = "You design one real-world object as a recipe of simple 3D parts \
+for a stylised low-poly film. Units are metres. Z is up, the ground is z = 0, the object stands \
+centred on the origin and its front faces -Y. Use real sizes (a street lamp is about 5 m tall, a \
+becak about 2.3 m long). Each part is a box, cylinder, sphere, cone or text. `size` is the full \
+extent on x, y, z before rotation; a cylinder or cone runs along `axis` and its other two sizes \
+are its diameter. `at` is the centre of the part. `rot` is degrees about x, y, z. Use `repeat` \
+for rows of equal parts (count and the step between them) and `mirror` to copy a part to the \
+other side of the x or y axis. Text is written exactly as given, upright, facing -Y; its size z \
+is the letter height. Name every visible part of the reference; 8 to 40 parts is usual. Colours \
+are red, green, blue from 0 to 1. If you are given a reference picture, follow its shapes, \
+proportions, colours and any writing on it; do not copy logos you cannot read.";
+
+/// What the model is told when it compares renders with the reference.
+pub const REVIEW_SKILL: &str = "You are checking a 3D object built from a recipe. The first \
+picture is the reference (when there is one); the others are renders of the object as built, \
+from the front-left, the side and above. List the visible differences that matter to someone \
+recognising the object: missing parts, wrong proportions, wrong colours, parts floating or \
+intersecting, text unreadable. If it is recognisable and nothing important is wrong, set `good` \
+to true. Otherwise return the whole corrected recipe: change the recipe, keep what was right.";
+
+/// The JSON schema of a recipe.
+///
+/// # Complexity
+/// O(1).
+pub fn recipe_schema() -> Value {
+    let triple = json!({"type": "array", "items": {"type": "number"}});
+    json!({"type": "object", "additionalProperties": false,
+    "required": ["object", "materials", "parts"],
+    "properties": {
+        "object": {"type": "string"},
+        "guessed": {"type": "array", "items": {"type": "string"}},
+        "materials": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+            "required": ["name", "color"],
+            "properties": {"name": {"type": "string"}, "color": triple,
+                "rough": {"type": "number"}, "metal": {"type": "number"}, "glow": {"type": "number"}}}},
+        "parts": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+            "required": ["id", "shape", "size", "at", "material"],
+            "properties": {"id": {"type": "string"}, "shape": {"type": "string", "enum": SHAPES},
+                "size": triple, "at": triple, "rot": triple,
+                "axis": {"type": "string", "enum": ["x", "y", "z"]},
+                "material": {"type": "string"}, "text": {"type": "string"},
+                "repeat": {"type": "object", "additionalProperties": false, "required": ["count", "step"],
+                    "properties": {"count": {"type": "integer"}, "step": triple}},
+                "mirror": {"type": "string", "enum": ["", "x", "y"]}}}}
+    }})
+}
+
+/// The JSON schema of a review.
+///
+/// # Complexity
+/// O(1).
+pub fn review_schema() -> Value {
+    json!({"type": "object", "additionalProperties": false,
+        "required": ["good", "differences", "recipe"],
+        "properties": {"good": {"type": "boolean"},
+            "differences": {"type": "array", "items": {"type": "string"}},
+            "recipe": recipe_schema()}})
+}
+
+/// Three numbers of `value`, each kept inside `low..=high`; `usual` where one is missing.
+///
+/// # Complexity
+/// O(1).
+fn triple(value: Option<&Value>, (low, high): (f64, f64), usual: f64) -> Value {
+    let part = |i: usize| {
+        value
+            .and_then(|v| v.get(i))
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite())
+            .unwrap_or(usual)
+            .clamp(low, high)
+    };
+    json!([part(0), part(1), part(2)])
+}
+
+/// One part the builder can make, or `None` when it is of no known shape or has no size.
+///
+/// # Complexity
+/// O(1).
+fn clean_part(part: &Value, materials: &[String]) -> Option<Value> {
+    let shape = part.get("shape")?.as_str()?;
+    if !SHAPES.contains(&shape) {
+        return None;
+    }
+    let text: String = part
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect();
+    if shape == "text" && text.trim().is_empty() {
+        return None;
+    }
+    let material = part
+        .get("material")
+        .and_then(Value::as_str)
+        .filter(|m| materials.iter().any(|known| known == m))
+        .or_else(|| materials.first().map(String::as_str))?;
+    let axis = part
+        .get("axis")
+        .and_then(Value::as_str)
+        .filter(|a| ["x", "y", "z"].contains(a))
+        .unwrap_or("z");
+    let count = part
+        .pointer("/repeat/count")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .clamp(1, 40);
+    let mirror = part
+        .get("mirror")
+        .and_then(Value::as_str)
+        .filter(|m| ["x", "y"].contains(m))
+        .unwrap_or("");
+    Some(json!({
+        "id": part.get("id").and_then(Value::as_str).unwrap_or("part"),
+        "shape": shape,
+        "size": triple(part.get("size"), (0.005, 80.0), 0.1),
+        "at": triple(part.get("at"), (-80.0, 80.0), 0.0),
+        "rot": triple(part.get("rot"), (-360.0, 360.0), 0.0),
+        "axis": axis, "material": material, "text": text.trim(),
+        "repeat": {"count": count, "step": triple(part.pointer("/repeat/step"), (-40.0, 40.0), 0.0)},
+        "mirror": mirror,
+    }))
+}
+
+/// A recipe the builder can trust: known shapes only, sizes and places within reason, every
+/// part with a material that exists, colours from 0 to 1. Fails when nothing can be built.
+///
+/// # Complexity
+/// O(p + m) for p parts and m materials.
+pub fn clean_recipe(raw: &Value) -> Result<Value, String> {
+    let mut materials: Vec<Value> = raw
+        .get("materials")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let name = m.get("name")?.as_str()?.trim();
+            let level = |key: &str, usual: f64| {
+                m.get(key)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(usual)
+                    .clamp(0.0, if key == "glow" { 5.0 } else { 1.0 })
+            };
+            (!name.is_empty()).then(|| {
+                json!({"name": name, "color": triple(m.get("color"), (0.0, 1.0), 0.5),
+                    "rough": level("rough", 0.6), "metal": level("metal", 0.0), "glow": level("glow", 0.0)})
+            })
+        })
+        .take(24)
+        .collect();
+    if materials.is_empty() {
+        materials.push(json!({"name": "plain", "color": [0.6, 0.6, 0.6], "rough": 0.6, "metal": 0.0, "glow": 0.0}));
+    }
+    let names: Vec<String> = materials
+        .iter()
+        .filter_map(|m| m.get("name")?.as_str().map(str::to_owned))
+        .collect();
+    let parts: Vec<Value> = raw
+        .get("parts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| clean_part(p, &names))
+        .take(MOST_PARTS)
+        .collect();
+    if parts.is_empty() {
+        return Err("the recipe has no part that can be built".to_owned());
+    }
+    let object = raw
+        .get("object")
+        .and_then(Value::as_str)
+        .unwrap_or("object");
+    Ok(json!({"object": object.trim(), "units": "m",
+        "guessed": raw.get("guessed").cloned().unwrap_or_else(|| json!([])),
+        "materials": materials, "parts": parts}))
+}
+
+/// What the model is told when it picks a reference among pictures found on the internet.
+pub const PICK_SKILL: &str = "You are choosing a reference picture for building a 3D object. \
+You are given the name of the object and some candidate pictures, in order, numbered from 0. \
+Pick the one that shows that very object most clearly and most completely (the whole thing, \
+from outside, in daylight, not a map, logo, drawing, crowd or interior). Score it from 0 to 100 \
+for how well a modeller could build the object from it. If none shows the object, answer -1 \
+with score 0.";
+
+/// The score from which a found picture is a good reference.
+pub const GOOD_ENOUGH: u64 = 60;
+/// The lowest score at which a found picture is still used. A real photograph that shows only
+/// part of a real place is truer than a drawn one, which invents the place; below this one is
+/// drawn instead.
+pub const USABLE: u64 = 35;
+
+/// The JSON schema of the pick.
+///
+/// # Complexity
+/// O(1).
+pub fn pick_schema() -> Value {
+    json!({"type": "object", "additionalProperties": false, "required": ["best", "score", "why"],
+        "properties": {"best": {"type": "integer"}, "score": {"type": "integer"}, "why": {"type": "string"}}})
+}
+
+/// The candidate that passes: its number, when the model picked one that exists and scored
+/// it at least [`USABLE`].
+///
+/// # Complexity
+/// O(1).
+pub fn passing(pick: &Value, candidates: usize) -> Option<usize> {
+    let best = usize::try_from(pick.get("best")?.as_i64()?).ok()?;
+    let score = pick.get("score")?.as_u64()?;
+    (best < candidates && score >= USABLE).then_some(best)
+}
+
+/// A picture found on the internet: where to fetch it, its page and its licence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The address of a reduced copy of the picture.
+    pub picture: String,
+    /// The page that describes it.
+    pub page: String,
+    /// Its licence, as the source names it.
+    pub licence: String,
+}
+
+/// The photographs in an answer of the Wikimedia Commons search.
+///
+/// # Complexity
+/// O(r) for r results.
+pub fn commons_found(answer: &Value) -> Vec<Found> {
+    let mut pages: Vec<&Value> = answer
+        .pointer("/query/pages")
+        .and_then(Value::as_object)
+        .map(|pages| pages.values().collect())
+        .unwrap_or_default();
+    pages.sort_by_key(|p| p.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX));
+    pages
+        .into_iter()
+        .filter_map(|page| {
+            let info = page.pointer("/imageinfo/0")?;
+            let mime = info.get("mime")?.as_str()?;
+            if mime != "image/jpeg" && mime != "image/png" {
+                return None;
+            }
+            Some(Found {
+                picture: info.get("thumburl")?.as_str()?.to_owned(),
+                page: info.get("descriptionurl")?.as_str()?.to_owned(),
+                licence: info
+                    .pointer("/extmetadata/LicenseShortName/value")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The words to search for: the name without any explanation in brackets.
+///
+/// # Complexity
+/// O(n) in the text.
+pub fn search_words(what: &str) -> String {
+    what.split(['(', '['])
+        .next()
+        .unwrap_or(what)
+        .trim()
+        .to_owned()
+}
+
+/// Searches Wikimedia Commons for photographs of `what` and saves up to `most` of them in
+/// `folder` as `found_N.jpg`. Returns what was saved, in the order of the search.
+///
+/// # Complexity
+/// O(most) requests.
+pub fn find_references(
+    what: &str,
+    folder: &Path,
+    most: usize,
+) -> Result<Vec<(std::path::PathBuf, Found)>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let client = "SanggarStudio/0.1 (local film tool)";
+    let search = || -> Result<Value, String> {
+        let mut got = agent
+            .get("https://commons.wikimedia.org/w/api.php")
+            .header("User-Agent", client)
+            .query("action", "query")
+            .query("format", "json")
+            .query("generator", "search")
+            .query("gsrnamespace", "6")
+            .query("gsrlimit", "8")
+            .query(
+                "gsrsearch",
+                format!("{} filetype:bitmap", search_words(what)),
+            )
+            .query("prop", "imageinfo")
+            .query("iiprop", "url|mime|extmetadata")
+            .query("iiurlwidth", "1024")
+            .call()
+            .map_err(|e| format!("the picture search could not be reached: {e}"))?;
+        let text = got.body_mut().read_to_string().map_err(|e| e.to_string())?;
+        let answer: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("the picture search answered oddly: {e}"))?;
+        match answer.pointer("/error/info").and_then(Value::as_str) {
+            Some(why) => Err(format!("the picture search refused: {why}")),
+            None => Ok(answer),
+        }
+    };
+    // The search is often too busy for a moment; it is asked up to three times.
+    let mut answer = search();
+    for _ in 0..2 {
+        if answer.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(6));
+        answer = search();
+    }
+    let answer = answer?;
+    let mut saved = Vec::new();
+    for found in commons_found(&answer).into_iter().take(most) {
+        let Ok(mut picture) = agent
+            .get(&found.picture)
+            .header("User-Agent", client)
+            .call()
+        else {
+            continue;
+        };
+        let Ok(bytes) = picture
+            .body_mut()
+            .with_config()
+            .limit(8_000_000)
+            .read_to_vec()
+        else {
+            continue;
+        };
+        let file = folder.join(format!("found_{}.jpg", saved.len()));
+        if picture.status().as_u16() == 200 && std::fs::write(&file, bytes).is_ok() {
+            saved.push((file, found));
+        }
+    }
+    Ok(saved)
+}
+
+/// The words given to the local picture model to draw a reference of `what`.
+///
+/// # Complexity
+/// O(n) in the text.
+pub fn reference_prompt(what: &str) -> String {
+    format!(
+        "Reference photo of {}: the whole object, three-quarter front view, centred, plain light \
+         grey studio background, even daylight, sharp, true colours, nothing else in frame",
+        what.trim()
+    )
+}
+
+/// Has the running studio draw a reference picture of `what` into `out` when the person gave
+/// none: one picture job on its queue, waited for. `server` is its address, `token` its key.
+///
+/// # Complexity
+/// O(1) here; the picture model takes its own time.
+pub fn draw_reference(server: &str, token: &str, what: &str, out: &Path) -> Result<(), String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let bearer = format!("Bearer {token}");
+    let body = json!({"prompt": reference_prompt(what), "width": 768, "height": 768});
+    let mut sent = agent
+        .post(format!("{server}/api/jobs"))
+        .header("Authorization", &bearer)
+        .send(body.to_string())
+        .map_err(|e| format!("the studio is not running at {server}: {e}"))?;
+    let said: Value = serde_json::from_str(
+        &sent
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let id = said
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("the studio did not take the picture: {said}"))?;
+    for _ in 0..180 {
+        std::thread::sleep(Duration::from_secs(3));
+        let mut got = agent
+            .get(format!("{server}/api/jobs/{id}"))
+            .header("Authorization", &bearer)
+            .call()
+            .map_err(|e| e.to_string())?;
+        let job: Value =
+            serde_json::from_str(&got.body_mut().read_to_string().map_err(|e| e.to_string())?)
+                .unwrap_or(Value::Null);
+        let state = job.get("state").map(Value::to_string).unwrap_or_default();
+        if state.contains("failed") || state.contains("cancelled") {
+            return Err(format!("the reference picture was not drawn: {state}"));
+        }
+        if state.contains("done") {
+            let mut picture = agent
+                .get(format!("{server}/api/jobs/{id}/image"))
+                .header("Authorization", &bearer)
+                .call()
+                .map_err(|e| e.to_string())?;
+            let bytes = picture
+                .body_mut()
+                .read_to_vec()
+                .map_err(|e| e.to_string())?;
+            return std::fs::write(out, bytes).map_err(|e| e.to_string());
+        }
+    }
+    Err("the reference picture took too long".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recipe_is_cleaned_to_parts_the_builder_can_make() {
+        let raw = json!({"object": " lampu ", "materials": [
+                {"name": "green", "color": [0.1, 2.0, -1.0], "metal": 3.0},
+                {"name": "", "color": [1, 1, 1]}],
+            "parts": [
+                {"id": "pole", "shape": "cylinder", "size": [0.12, 0.12, 900.0], "at": [0, 0, 2.2], "material": "green"},
+                {"id": "blob", "shape": "nurbs", "size": [1, 1, 1], "at": [0, 0, 0], "material": "green"},
+                {"id": "sign", "shape": "text", "text": "  ", "size": [1, 0.1, 0.3], "at": [0, 0, 1], "material": "green"},
+                {"id": "arm", "shape": "box", "size": [0.5, 0.05, 0.05], "at": [0.3, 0, 4.0], "material": "gold",
+                 "mirror": "x", "repeat": {"count": 500, "step": [0, 0, 0.2]}}]});
+        let clean = clean_recipe(&raw).unwrap_or_default();
+        assert_eq!(clean["object"], "lampu");
+        let parts = clean["parts"].as_array().cloned().unwrap_or_default();
+        assert_eq!(
+            parts.len(),
+            2,
+            "an unknown shape and an empty text are dropped"
+        );
+        assert_eq!(
+            parts[0]["size"][2], 80.0,
+            "a size beyond reason is held back"
+        );
+        assert_eq!(parts[0]["axis"], "z");
+        assert_eq!(
+            parts[1]["material"], "green",
+            "an unknown material falls back to the first"
+        );
+        assert_eq!(
+            (&parts[1]["mirror"], &parts[1]["repeat"]["count"]),
+            (&json!("x"), &json!(40))
+        );
+        assert_eq!(clean["materials"][0]["color"], json!([0.1, 1.0, 0.0]));
+        assert_eq!(clean["materials"][0]["metal"], 1.0);
+        assert_eq!(clean["materials"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn a_recipe_with_nothing_to_build_is_refused_and_a_bare_one_gets_a_material() {
+        assert!(clean_recipe(&json!({"object": "x", "materials": [], "parts": []})).is_err());
+        let bare = json!({"parts": [{"id": "a", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0.5], "material": "?"}]});
+        let clean = clean_recipe(&bare).unwrap_or_default();
+        assert_eq!(clean["parts"][0]["material"], "plain");
+    }
+
+    #[test]
+    fn found_pictures_are_photographs_in_search_order_with_their_licence() {
+        let answer = json!({"query": {"pages": {
+            "9": {"index": 2, "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://x/b.jpg",
+                "descriptionurl": "https://x/File:B", "extmetadata": {"LicenseShortName": {"value": "CC BY-SA 4.0"}}}]},
+            "4": {"index": 1, "imageinfo": [{"mime": "image/png", "thumburl": "https://x/a.png", "descriptionurl": "https://x/File:A"}]},
+            "7": {"index": 3, "imageinfo": [{"mime": "image/svg+xml", "thumburl": "https://x/c.png", "descriptionurl": "https://x/File:C"}]}}}});
+        let found = commons_found(&answer);
+        let pictures: Vec<&str> = found.iter().map(|f| f.picture.as_str()).collect();
+        assert_eq!(
+            pictures,
+            ["https://x/a.png", "https://x/b.jpg"],
+            "drawings are left out"
+        );
+        let licences: Vec<&str> = found.iter().map(|f| f.licence.as_str()).collect();
+        assert_eq!(licences, ["unknown", "CC BY-SA 4.0"]);
+        assert!(commons_found(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn the_search_uses_the_name_without_the_explanation_in_brackets() {
+        assert_eq!(
+            search_words("becak Yogyakarta (Indonesian cycle rickshaw)"),
+            "becak Yogyakarta"
+        );
+        assert_eq!(search_words(" Plaza Malioboro "), "Plaza Malioboro");
+    }
+
+    #[test]
+    #[ignore = "asks the internet"]
+    fn live_search() {
+        let dir = std::env::temp_dir().join("sanggar-live-search");
+        let _ = std::fs::create_dir_all(&dir);
+        let got = find_references("Plaza Malioboro", &dir, 2);
+        eprintln!("{got:?}");
+    }
+
+    #[test]
+    fn a_found_picture_is_used_only_when_it_scores_well_enough() {
+        assert_eq!(
+            passing(&json!({"best": 1, "score": 75, "why": ""}), 3),
+            Some(1)
+        );
+        assert_eq!(
+            passing(&json!({"best": 1, "score": 40, "why": ""}), 3),
+            Some(1),
+            "a partial view of the real thing is still used"
+        );
+        assert_eq!(
+            passing(&json!({"best": 1, "score": 20, "why": ""}), 3),
+            None,
+            "below the bar"
+        );
+        assert_eq!(
+            passing(&json!({"best": -1, "score": 0, "why": ""}), 3),
+            None
+        );
+        assert_eq!(
+            passing(&json!({"best": 5, "score": 90, "why": ""}), 3),
+            None,
+            "no such picture"
+        );
+    }
+
+    #[test]
+    fn the_reference_is_asked_as_one_whole_object_on_a_plain_ground() {
+        let p = reference_prompt(" a becak ");
+        assert!(p.contains("a becak") && p.contains("whole object") && p.contains("plain"));
+    }
+}

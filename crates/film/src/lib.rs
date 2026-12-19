@@ -13,4 +13,5 @@ pub mod osm;
 pub mod osm_mesh;
 pub mod osm_plan;
 pub mod overlay;
+pub mod recipe;
 mod sha1;

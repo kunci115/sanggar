@@ -189,10 +189,12 @@ impl Agent {
                 .iter()
                 .map(|png| {
                     let data = base64::engine::general_purpose::STANDARD.encode(png);
+                    // A photograph found on the internet is a JPEG; saying PNG gets it refused.
+                    let kind = if png.starts_with(&[0xFF, 0xD8]) { "image/jpeg" } else { "image/png" };
                     if anthropic {
-                        json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": data } })
+                        json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": data } })
                     } else {
-                        json!({ "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{data}") } })
+                        json!({ "type": "image_url", "image_url": { "url": format!("data:{kind};base64,{data}") } })
                     }
                 })
                 .collect();
@@ -485,6 +487,19 @@ mod tests {
         let why = one.ask("s", "t", &json!({})).unwrap_err();
         assert!(why.contains("SANGGAR_TEST_NO_SUCH_KEY"), "{why}");
         assert!(!one.has_key());
+    }
+
+    #[test]
+    fn a_photograph_is_sent_as_a_jpeg_and_a_render_as_a_png() {
+        let claude = Agent {
+            provider: "anthropic".into(),
+            ..Agent::default()
+        };
+        let both = [vec![0xFF, 0xD8, 0xFF, 0xE0], b"\x89PNG".to_vec()];
+        let asked = claude.request_with("k", "skill", "look", &both, &json!({}));
+        let parts = &asked.body["messages"][0]["content"];
+        assert_eq!(parts[0]["source"]["media_type"], "image/jpeg");
+        assert_eq!(parts[1]["source"]["media_type"], "image/png");
     }
 
     #[test]
