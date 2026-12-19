@@ -407,7 +407,7 @@ fn ready_made(
             enough(&pick, files.len(), models::PACK_SCORE).and_then(|n| files.get(n))
             && let Some(size) = size_of()?
         {
-            std::fs::copy(file, out.join("model.glb")).map_err(|e| e.to_string())?;
+            models::copy_pack_model(file, out)?;
             save(&models::card(
                 called,
                 place,

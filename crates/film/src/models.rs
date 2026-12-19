@@ -374,6 +374,35 @@ pub fn loadable(folder: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Copies a pack model into `out` as `model.glb` together with the `Textures` folder it points
+/// at: the packs keep their pictures beside the models, and a model without them is drawn
+/// magenta.
+///
+/// # Complexity
+/// O(t) for the t files of the textures folder.
+pub fn copy_pack_model(file: &Path, out: &Path) -> Result<(), String> {
+    std::fs::copy(file, out.join("model.glb")).map_err(|e| e.to_string())?;
+    let textures = file.ancestors().skip(1).take(4).find_map(|up| {
+        ["Textures", "Models/Textures"]
+            .iter()
+            .map(|name| up.join(name))
+            .find(|folder| folder.is_dir())
+    });
+    if let Some(folder) = textures {
+        let target = out.join("Textures");
+        std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        for picture in std::fs::read_dir(&folder)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter(|e| e.path().is_file())
+        {
+            std::fs::copy(picture.path(), target.join(picture.file_name()))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// The card of a ready-made model in the library: what the film needs to place it.
 ///
 /// # Complexity
@@ -475,6 +504,21 @@ mod tests {
         );
         assert_eq!(lamp.licence, "CC Attribution");
         assert!(models_found(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_pack_model_takes_its_textures_with_it() {
+        let assets = scratch("textures");
+        let models = assets.join("kit/Models/GLB format");
+        let _ = std::fs::create_dir_all(&models);
+        let _ = std::fs::create_dir_all(assets.join("kit/Models/Textures"));
+        let _ = std::fs::write(models.join("taxi.glb"), "x");
+        let _ = std::fs::write(assets.join("kit/Models/Textures/colormap.png"), "p");
+        let out = assets.join("out");
+        let _ = std::fs::create_dir_all(&out);
+        assert!(copy_pack_model(&models.join("taxi.glb"), &out).is_ok());
+        assert!(out.join("model.glb").is_file());
+        assert!(out.join("Textures/colormap.png").is_file());
     }
 
     #[test]
