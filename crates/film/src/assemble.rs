@@ -273,8 +273,9 @@ pub fn assemble(
         };
         let mut images = Vec::new();
         let title_png = parts.join(format!("{id}_title.png"));
-        fs::write(&title_png, overlay::png(&overlay::title_svg(&title))?)
-            .map_err(|e| e.to_string())?;
+        let credit = spec.get("credit").and_then(Value::as_str).unwrap_or("");
+        let titled = overlay::with_credit(&overlay::title_svg(&title), credit);
+        fs::write(&title_png, overlay::png(&titled)?).map_err(|e| e.to_string())?;
         images.push(title_png.display().to_string());
         for (k, beat) in bt.iter().enumerate() {
             let p = parts.join(format!("{id}_{}.png", k + 2));

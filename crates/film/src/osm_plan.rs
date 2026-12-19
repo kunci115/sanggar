@@ -556,6 +556,43 @@ pub fn camera_for(
     }
 }
 
+/// True when the sentence names the building: every word of the name longer than three
+/// letters is in it, ignoring case.
+///
+/// # Complexity
+/// O(n * w) for a sentence of n letters and a name of w words.
+fn says(sentence: &str, name: &str) -> bool {
+    let text = sentence.to_lowercase();
+    let mut words = name
+        .split_whitespace()
+        .filter(|w| w.chars().count() > 3)
+        .peekable();
+    words.peek().is_some() && words.all(|w| text.contains(&w.to_lowercase()))
+}
+
+/// The landmark a shot is about: the one its `focus` names, else the one its sentence names
+/// (small models often leave `focus` empty or write the word "landmark" there), else the
+/// focus as given.
+///
+/// # Complexity
+/// O(L * n) for L landmarks and a sentence of n letters.
+fn spoken_landmark(scene: &Value, focus: &str, sentence: &str) -> String {
+    let names = || {
+        scene["landmarks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l["name"].as_str())
+    };
+    let want = focus.trim().to_lowercase();
+    if !want.is_empty() && names().any(|n| n.to_lowercase().contains(&want)) {
+        return focus.trim().to_owned();
+    }
+    names()
+        .find(|n| says(sentence, n))
+        .map_or_else(|| focus.trim().to_owned(), str::to_owned)
+}
+
 /// The film spec for a cleaned direction and the scene of its place. Every shot builds the
 /// same area; the cameras come from [`camera_for`]. Each shot also records which view it
 /// really got (`view_used`), so a missing park shows as an aerial shot, not as a lie.
@@ -572,14 +609,11 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
             a.iter()
                 .enumerate()
                 .map(|(i, s)| {
-                    let (cam, name, used, matched) = camera_for(
-                        scene,
-                        s["view"].as_str().unwrap_or("aerial"),
-                        s["focus"].as_str().unwrap_or(""),
-                        i,
-                    );
                     let asked = s["view"].as_str().unwrap_or("aerial");
-                    let focus = s["focus"].as_str().unwrap_or("");
+                    let told = s["narration"].as_str().unwrap_or("");
+                    let focus = spoken_landmark(scene, s["focus"].as_str().unwrap_or(""), told);
+                    let focus = focus.as_str();
+                    let (cam, name, used, matched) = camera_for(scene, asked, focus, i);
                     if used != asked {
                         notes.push(format!(
                             "shot {}: asked for {asked}, the place has none, so it is {used}",
@@ -588,6 +622,13 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
                     } else if !matched {
                         notes.push(format!(
                             "shot {}: no building named '{focus}' on the map, showing '{name}'",
+                            i + 1
+                        ));
+                    } else if used == "landmark"
+                        && !says(s["narration"].as_str().unwrap_or(""), &name)
+                    {
+                        notes.push(format!(
+                            "shot {}: the camera shows '{name}' but the sentence does not name it",
                             i + 1
                         ));
                     }
@@ -744,6 +785,37 @@ mod tests {
                 .and_then(Value::as_str)
                 .is_some_and(|n| n.contains("Hotel A"))
         );
+    }
+
+    #[test]
+    fn a_landmark_sentence_that_does_not_name_its_building_leaves_a_note() {
+        assert!(says(
+            "Di sini berdiri MENARA Contoh yang tinggi.",
+            "Menara Contoh"
+        ));
+        assert!(!says("Pasar ini ramai.", "Menara Contoh"));
+        let d = clean_direction(
+            &json!({"place": "X", "light": "noon", "title": [], "shots": [
+            {"narration": "Pasar ini ramai.", "view": "landmark", "focus": "Menara Contoh"}]}),
+        )
+        .unwrap_or_default();
+        let spec = plan_spec(&d, &scene(), 350.0);
+        let note = spec["notes"][0].as_str().unwrap_or("").to_owned();
+        assert!(note.contains("does not name it"), "{note}");
+    }
+
+    #[test]
+    fn a_shot_finds_its_landmark_in_the_sentence_when_the_focus_is_useless() {
+        let s = scene();
+        assert_eq!(
+            spoken_landmark(&s, "landmark", "Toko Kecil ini ramai."),
+            "Toko Kecil"
+        );
+        assert_eq!(
+            spoken_landmark(&s, "menara", "Toko Kecil ini ramai."),
+            "menara"
+        );
+        assert_eq!(spoken_landmark(&s, "", "Tidak ada apa-apa."), "");
     }
 
     #[test]

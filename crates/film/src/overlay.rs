@@ -64,6 +64,24 @@ pub fn title_svg(lines: &[String]) -> String {
     svg
 }
 
+/// The same picture with a small source credit at the bottom edge (map data must be credited:
+/// OpenStreetMap asks for it wherever its data is shown). An empty credit changes nothing.
+///
+/// # Complexity
+/// O(n) in the text.
+pub fn with_credit(svg: &str, credit: &str) -> String {
+    if credit.trim().is_empty() {
+        return svg.to_owned();
+    }
+    let text = format!(
+        "<text x='{}' y='{}' font-family='Arial, Helvetica' font-size='20' fill='#fff' fill-opacity='0.85' stroke='#000' stroke-width='3' paint-order='stroke' text-anchor='middle'>{}</text></svg>",
+        WIDTH / 2,
+        HEIGHT - 22,
+        esc(credit.trim())
+    );
+    svg.replacen("</svg>", &text, 1)
+}
+
 /// A subtitle: white text with a black edge on a translucent rounded box near the bottom.
 ///
 /// # Complexity
@@ -107,6 +125,14 @@ pub fn png(svg: &str) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_credit_is_drawn_at_the_bottom_and_an_empty_one_is_not() {
+        let plain = title_svg(&["A".to_owned()]);
+        let credited = with_credit(&plain, "(c) OpenStreetMap contributors");
+        assert!(credited.contains("OpenStreetMap contributors") && credited.ends_with("</svg>"));
+        assert_eq!(with_credit(&plain, " "), plain);
+    }
 
     #[test]
     fn wrapping_never_passes_the_width_and_keeps_the_words() {

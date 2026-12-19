@@ -33,6 +33,30 @@ pub type Fetch<'a> = dyn FnMut(&str, Option<&str>) -> Result<String, String> + '
 /// # Complexity
 /// O(1) call, dominated by the network and the pause.
 pub fn http(url: &str, form: Option<&str>) -> Result<String, String> {
+    let first = http_once(url, form);
+    if first.as_ref().is_err_and(|e| busy(e)) {
+        std::thread::sleep(Duration::from_secs(8));
+        return http_once(url, form);
+    }
+    first
+}
+
+/// True when an error says the server was busy (worth one more try), not that the request
+/// was wrong.
+///
+/// # Complexity
+/// O(n) in the message.
+fn busy(error: &str) -> bool {
+    ["429", "502", "503", "504", "timeout", "timed out"]
+        .iter()
+        .any(|sign| error.contains(sign))
+}
+
+/// One try of [`http`].
+///
+/// # Complexity
+/// O(1) call, dominated by the network and the pause.
+fn http_once(url: &str, form: Option<&str>) -> Result<String, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(120)))
         .user_agent(USER_AGENT)
@@ -561,6 +585,13 @@ pub fn resolve_areas(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_server_is_tried_again_but_a_wrong_request_is_not() {
+        assert!(busy("https://x/api: http status: 504"));
+        assert!(busy("https://x/api: timeout: global"));
+        assert!(!busy("https://x/api: http status: 400"));
+    }
 
     fn way(tags: Value) -> Value {
         json!({"id": 7, "tags": tags, "geometry": [
