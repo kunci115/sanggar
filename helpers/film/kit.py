@@ -1255,7 +1255,7 @@ def sun_and_sky(strength=3.0, sky=(0.45, 0.7, 0.95), horizon=1.0):
 # Light presets for real places: sun colour, strength, elevation and compass angle (degrees), sky at the top and at the horizon
 # (display colours, converted below). A gradient sky and a tone curve that holds highlights keep the city from washing out.
 CITY_LIGHT = {
-    "golden": dict(sun=(1.0, 0.88, 0.70), power=4.6, elev=28, turn=-35, sky=0.6, top=(0.34, 0.54, 0.86), mid=(0.66, 0.77, 0.92), low=(0.98, 0.90, 0.80)),
+    "golden": dict(sun=(1.0, 0.88, 0.70), power=4.6, elev=28, turn=-35, sky=1.0, top=(0.46, 0.61, 0.85), mid=(0.76, 0.81, 0.89), low=(1.0, 0.92, 0.82)),
     "noon": dict(sun=(1.0, 0.96, 0.90), power=4.0, elev=62, turn=-35, top=(0.30, 0.55, 0.88), low=(0.80, 0.88, 0.96)),
     "overcast": dict(sun=(0.90, 0.93, 1.0), power=1.2, elev=55, turn=-35, top=(0.62, 0.66, 0.72), low=(0.78, 0.80, 0.83)),
     "dusk": dict(sun=(1.0, 0.55, 0.40), power=3.0, elev=8, turn=-35, top=(0.12, 0.17, 0.38), low=(0.96, 0.52, 0.40)),
