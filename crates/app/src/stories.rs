@@ -40,6 +40,30 @@ pub struct Scene {
     /// The job that set it in motion.
     #[serde(default)]
     pub clip: Option<u64>,
+    /// A clip made outside the queue (a still held, or one made online): its file in the
+    /// project's folder. When there is one it is used instead of `clip`.
+    #[serde(default)]
+    pub moved: Option<String>,
+}
+
+/// How a clip made outside the queue is going.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Moving {
+    /// Being made.
+    Working,
+    /// It came to nothing, and why.
+    Failed(String),
+}
+
+/// One scene to set in motion online: its number, its picture and what moves.
+#[derive(Debug, Clone)]
+pub struct Online {
+    /// Which scene.
+    pub number: usize,
+    /// Its picture, a PNG.
+    pub picture: PathBuf,
+    /// What the clip shows.
+    pub prompt: String,
 }
 
 /// A project.
@@ -186,8 +210,9 @@ pub fn read_draft(answer: &str) -> Result<Draft, String> {
 pub struct Stories {
     root: PathBuf,
     tools: Arc<dyn Tools>,
-    writing: Mutex<()>,
+    writing: Arc<Mutex<()>>,
     board: Arc<Mutex<BTreeMap<u32, Render>>>,
+    moving: Arc<Mutex<BTreeMap<(u32, usize), Moving>>>,
 }
 
 impl Stories {
@@ -199,8 +224,9 @@ impl Stories {
         Self {
             root: root.to_path_buf(),
             tools,
-            writing: Mutex::new(()),
+            writing: Arc::default(),
             board: Arc::default(),
+            moving: Arc::default(),
         }
     }
 
@@ -276,12 +302,11 @@ impl Stories {
                     .as_ref()
                     .filter(|k| k.change == scene.change)
                     .and_then(|k| k.still);
-                let clip = kept
-                    .filter(|k| still.is_some() && k.moves == scene.moves && !refilm)
-                    .and_then(|k| k.clip);
+                let motion = kept.filter(|k| still.is_some() && k.moves == scene.moves && !refilm);
                 Scene {
                     still,
-                    clip,
+                    clip: motion.as_ref().and_then(|k| k.clip),
+                    moved: motion.and_then(|k| k.moved),
                     ..scene.clone()
                 }
             })
@@ -305,6 +330,142 @@ impl Stories {
         change(&mut story);
         self.write(id, &story)?;
         Ok(story)
+    }
+
+    /// The same films, to be used from another thread.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn twin(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            tools: self.tools.clone(),
+            writing: self.writing.clone(),
+            board: self.board.clone(),
+            moving: self.moving.clone(),
+        }
+    }
+
+    /// A new file name for a clip of scene `number` made outside the queue.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn moved_name(number: usize) -> String {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis());
+        format!("moved-{number}-{stamp}.mp4")
+    }
+
+    /// The clip of scene `number` that was made outside the queue, if its file is there.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn moved_file(&self, id: u32, scene: &Scene) -> Option<PathBuf> {
+        let name = scene.moved.as_deref()?;
+        let plain = name.starts_with("moved-")
+            && name.ends_with(".mp4")
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-.".contains(c));
+        let path = self.folder(id).join(name);
+        (plain && path.is_file()).then_some(path)
+    }
+
+    /// How the clips of project `id` made outside the queue are going, by scene number.
+    ///
+    /// # Complexity
+    /// O(m) for m clips in the making.
+    #[must_use]
+    pub fn moving(&self, id: u32) -> BTreeMap<usize, Moving> {
+        lock(&self.moving)
+            .iter()
+            .filter(|((story, _), _)| *story == id)
+            .map(|((_, number), state)| (*number, state.clone()))
+            .collect()
+    }
+
+    /// Keeps scene `number` as a still picture: a clip of the usual length in which nothing
+    /// moves, so the film can be made with no motion model at all.
+    ///
+    /// # Complexity
+    /// O(f p) for the frames of one clip.
+    pub fn hold(&self, id: u32, number: usize, picture: &Path) -> Result<(), Error> {
+        let name = Self::moved_name(number);
+        self.tools
+            .fit_clip(picture, true, &self.folder(id).join(&name))
+            .map_err(Error::Tool)?;
+        self.record(id, |story| {
+            if let Some(scene) = story.scenes.get_mut(number) {
+                scene.moved = Some(name);
+                scene.clip = None;
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Sets scenes in motion online, one after the other on another thread: each picture and
+    /// its prompt go to the service, and the clip that comes back is cut to the usual length.
+    /// A scene that fails says why and the others still go on. Costs credits at the service.
+    ///
+    /// # Complexity
+    /// O(s) here; the service takes minutes a clip.
+    pub fn move_online(
+        &self,
+        id: u32,
+        asked: Vec<Online>,
+        key: String,
+        clip: crate::elevenclip::Clip,
+    ) {
+        {
+            let mut moving = lock(&self.moving);
+            for one in &asked {
+                moving.insert((id, one.number), Moving::Working);
+            }
+        }
+        let films = self.twin();
+        std::thread::spawn(move || {
+            for one in asked {
+                let end = films.one_online(id, &one, &key, &clip);
+                let mut moving = lock(&films.moving);
+                match end {
+                    Ok(()) => moving.remove(&(id, one.number)),
+                    Err(why) => moving.insert((id, one.number), Moving::Failed(why)),
+                };
+            }
+        });
+    }
+
+    /// Makes one clip online and records it.
+    ///
+    /// # Complexity
+    /// O(p) for the picture; the service dominates.
+    fn one_online(
+        &self,
+        id: u32,
+        one: &Online,
+        key: &str,
+        clip: &crate::elevenclip::Clip,
+    ) -> Result<(), String> {
+        use base64::Engine as _;
+        let bytes = std::fs::read(&one.picture).map_err(|e| e.to_string())?;
+        let picture = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let folder = self.folder(id);
+        let raw = folder.join(format!("online-{}.mp4", one.number));
+        clip.make(key, &one.prompt, Some(("image/png", &picture)), &raw)?;
+        let name = Self::moved_name(one.number);
+        let cut = self.tools.fit_clip(&raw, false, &folder.join(&name));
+        let _ = std::fs::remove_file(&raw);
+        cut?;
+        self.record(id, |story| {
+            if let Some(scene) = story.scenes.get_mut(one.number) {
+                scene.moved = Some(name);
+                scene.clip = None;
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
     }
 
     /// Has the agent draft the scenes of a film about `topic`. Nothing is saved: the person
@@ -681,6 +842,9 @@ mod tests {
     }
 
     impl Tools for Fake {
+        fn fit_clip(&self, _: &Path, _: bool, out: &Path) -> Result<(), String> {
+            std::fs::write(out, b"clip").map_err(|e| e.to_string())
+        }
         fn cut(&self, _: &Path, _: &Path) -> Result<(), String> {
             Err("not here".into())
         }
@@ -728,6 +892,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let tools = Arc::new(Fake::default());
         (Stories::new(&root, tools.clone()), tools)
+    }
+
+    #[test]
+    fn a_scene_held_still_gets_a_clip_file_and_gives_up_its_job() {
+        let dir = std::env::temp_dir().join(format!("sanggar-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stories = Stories::new(&dir, Arc::new(Fake::default()));
+        let id = stories.create("still").unwrap();
+        stories
+            .record(id, |story| {
+                story.scenes = vec![Scene {
+                    clip: Some(7),
+                    ..scene("a")
+                }];
+            })
+            .unwrap();
+        stories.hold(id, 0, Path::new("picture.png")).unwrap();
+        let kept = stories.get(id).unwrap();
+        let held = kept.scenes.first().unwrap();
+        assert_eq!(
+            held.clip, None,
+            "the queue's clip is no longer the one used"
+        );
+        assert!(stories.moved_file(id, held).is_some(), "{:?}", held.moved);
+        let odd = Scene {
+            moved: Some("../story.json".into()),
+            ..scene("a")
+        };
+        assert!(
+            stories.moved_file(id, &odd).is_none(),
+            "only its own clip files are served"
+        );
     }
 
     fn scene(text: &str) -> Scene {

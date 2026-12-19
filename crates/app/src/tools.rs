@@ -74,6 +74,14 @@ pub trait Tools: Send + Sync {
     /// # Complexity
     /// O(n) in the length of the speech.
     fn narrate(&self, text: &str, manner: &str, music: &Path, out: &Path) -> Result<(), String>;
+    /// Makes `out` a clip of exactly the usual length: from a still picture (nothing moves)
+    /// or from the start of a longer clip. Studios that cannot do it say so.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn fit_clip(&self, _source: &Path, _still: bool, _out: &Path) -> Result<(), String> {
+        Err("this studio cannot cut clips".to_owned())
+    }
     /// Joins `clips` into the MP4 `out`, each fading into the next, over `sound`.
     ///
     /// # Complexity
@@ -362,6 +370,31 @@ pub fn join_spoken(rate: u32, lines: &[Vec<i16>], gap: f64) -> (Vec<i16>, Vec<(f
         sound.extend_from_slice(&silence);
     }
     (sound, times)
+}
+
+/// The arguments that make `ffmpeg` cut `source` to a clip of the usual length at 24 frames a
+/// second without sound: a still picture is shown for that long, a longer clip keeps its start.
+///
+/// # Complexity
+/// O(1).
+pub fn fit_args(source: &Path, still: bool, out: &Path) -> Vec<String> {
+    let mut args: Vec<String> = ["-v", "error", "-y"].map(str::to_owned).to_vec();
+    if still {
+        args.extend(["-loop", "1"].map(str::to_owned));
+    }
+    args.extend([
+        "-i".to_owned(),
+        source.display().to_string(),
+        "-t".to_owned(),
+        format!("{CLIP_SECONDS:.4}"),
+        "-vf".to_owned(),
+        "fps=24,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p".to_owned(),
+        "-an".to_owned(),
+        "-f".to_owned(),
+        "mp4".to_owned(),
+        out.display().to_string(),
+    ]);
+    args
 }
 
 /// The arguments that make `ffmpeg` join clips over a sound.
@@ -762,6 +795,22 @@ impl SystemTools {
 }
 
 impl Tools for SystemTools {
+    /// Runs `ffmpeg`.
+    ///
+    /// # Complexity
+    /// O(f p) for f frames of p pixels.
+    fn fit_clip(&self, source: &Path, still: bool, out: &Path) -> Result<(), String> {
+        let output = Command::new(self.video_tool()?)
+            .args(fit_args(source, still, out))
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(complaint("ffmpeg", &output))
+        }
+    }
+
     /// Runs `ffmpeg`.
     ///
     /// # Complexity

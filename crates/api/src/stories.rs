@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use sanggar_app::ads::Error;
-use sanggar_app::stories::{Scene, Story};
+use sanggar_app::elevenclip::Clip;
+use sanggar_app::stories::{Moving, Online, Scene, Story};
 use sanggar_app::studio::Studio;
 use sanggar_core::job::{Init, Request, State};
 use sanggar_core::queue::JobId;
@@ -18,6 +19,9 @@ use crate::routes::{Outgoing, parameter, refusal, reply, sent};
 
 /// How far a scene leaves the first picture when nothing is said, in percent.
 const USUAL_CHANGE: u8 = 88;
+
+/// The variable that holds the key of the online clip service.
+const ONLINE_KEY: &str = "ELEVENLABS_API_KEY";
 
 /// How far the first picture leaves a picture the person gave: enough to take on the look, not
 /// so much that the subject and the layout are lost.
@@ -101,7 +105,11 @@ fn one(
             let made: Option<Vec<PathBuf>> = story
                 .scenes
                 .iter()
-                .map(|scene| ready(studio, scene.clip))
+                .map(|scene| {
+                    stories
+                        .moved_file(id, scene)
+                        .or_else(|| ready(studio, scene.clip))
+                })
                 .collect();
             match made.filter(|clips| !clips.is_empty()) {
                 Some(clips) => {
@@ -119,6 +127,16 @@ fn one(
             Ok(path) => sent("image/png", path),
             Err(why) => refusal(409, &why),
         }),
+        ("GET", ["moved", number]) => {
+            let story = stories.get(id)?;
+            let scene = number
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| story.scenes.get(n))
+                .ok_or(Error::Missing)?;
+            let path = stories.moved_file(id, scene).ok_or(Error::Missing)?;
+            Ok(sent("video/mp4", path))
+        }
         ("GET", ["video"]) => Ok(sent("video/mp4", stories.video(id).ok_or(Error::Missing)?)),
         ("GET", ["export"]) => {
             let size = parameter(query, "size").and_then(|v| v.parse().ok());
@@ -196,10 +214,30 @@ fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
         })
         .collect();
     let tools = studio.tools();
+    // Clips made outside the queue: held still, or made online.
+    let failing = stories.moving(id);
+    let moved: BTreeMap<String, Value> = story
+        .scenes
+        .iter()
+        .enumerate()
+        .filter_map(|(number, scene)| {
+            let state = match failing.get(&number) {
+                Some(Moving::Working) => json!({ "state": "working" }),
+                Some(Moving::Failed(why)) => json!({ "state": "failed", "why": why }),
+                None => stories
+                    .moved_file(id, scene)
+                    .map(|_| json!({ "state": "done", "file": scene.moved }))?,
+            };
+            Some((number.to_string(), state))
+        })
+        .collect();
+    let motion = sanggar_app::roles::Kept::load(&studio.roles_file()).motion;
     Ok(reply(
         200,
         &json!({
             "id": id,
+            "moved": moved,
+            "motion": motion,
             "reference": stories.reference(id).is_some(),
             "story": serde_json::to_value(story).map_err(|e| Error::Storage(e.to_string()))?,
             "jobs": jobs,
@@ -388,31 +426,88 @@ fn clips(studio: &Studio, id: u32, redo: Option<usize>) -> Result<Outgoing, Erro
     if redo.is_some_and(|number| number >= story.scenes.len()) {
         return Err(Error::Missing);
     }
-    let mut made: Vec<(usize, u64)> = Vec::new();
-    for (number, (scene, picture)) in story.scenes.iter().zip(pictures).enumerate() {
-        let asked = match redo {
-            Some(chosen) => chosen == number,
-            None => wanted(studio, scene.clip),
-        };
-        if !asked {
-            continue;
-        }
-        let prompt = grounded(&motion_prompt(
+    // Who makes pictures move is the person's choice: this Mac, an online service, or nobody.
+    let motion = sanggar_app::roles::Kept::load(&studio.roles_file()).motion;
+    let busy = stories.moving(id);
+    let asked: Vec<(usize, &Scene, PathBuf)> = story
+        .scenes
+        .iter()
+        .zip(pictures)
+        .enumerate()
+        .filter(|(number, (scene, _))| match redo {
+            Some(chosen) => chosen == *number,
+            None => {
+                stories.moved_file(id, scene).is_none()
+                    && busy.get(number) != Some(&Moving::Working)
+                    && wanted(studio, scene.clip)
+            }
+        })
+        .map(|(number, (scene, picture))| (number, scene, picture))
+        .collect();
+    let prompt_of = |scene: &Scene| {
+        grounded(&motion_prompt(
             &story.look,
             &scene.text,
             &scene.moves,
             &story.camera,
             story.alone,
-        ));
-        let init = Init {
-            image: picture.display().to_string(),
-            mask: None,
-            strength: 50,
-        };
-        let job = queue(studio, prompt, size(&story, story.hd), 49, Some(init))?;
-        made.push((number, job));
+        ))
+    };
+    match motion.as_str() {
+        "off" => {
+            for (number, _, picture) in &asked {
+                stories.hold(id, *number, picture)?;
+            }
+            Ok(reply(202, &json!({ "motion": "off" })))
+        }
+        "cloud" => {
+            let Some(key) = std::env::var(ONLINE_KEY)
+                .ok()
+                .filter(|k| !k.trim().is_empty())
+            else {
+                return Ok(refusal(
+                    409,
+                    &format!("online motion needs its key in the {ONLINE_KEY} variable"),
+                ));
+            };
+            let scenes = asked
+                .iter()
+                .map(|(number, scene, picture)| Online {
+                    number: *number,
+                    picture: picture.clone(),
+                    prompt: prompt_of(scene),
+                })
+                .collect();
+            let clip = Clip {
+                aspect: if story.tall { "9:16" } else { "16:9" }.to_owned(),
+                ..Clip::default()
+            };
+            stories.move_online(id, scenes, key.trim().to_owned(), clip);
+            Ok(reply(202, &json!({ "motion": "cloud" })))
+        }
+        _ => {
+            let mut made: Vec<(usize, u64)> = Vec::new();
+            for (number, scene, picture) in asked {
+                let init = Init {
+                    image: picture.display().to_string(),
+                    mask: None,
+                    strength: 50,
+                };
+                let job = queue(
+                    studio,
+                    prompt_of(scene),
+                    size(&story, story.hd),
+                    49,
+                    Some(init),
+                )?;
+                made.push((number, job));
+            }
+            record(studio, id, made, |scene, job| {
+                scene.clip = Some(job);
+                scene.moved = None;
+            })
+        }
     }
-    record(studio, id, made, |scene, job| scene.clip = Some(job))
 }
 
 /// Writes the new job numbers into the project.
@@ -480,6 +575,9 @@ mod tests {
     struct Fake;
 
     impl Tools for Fake {
+        fn fit_clip(&self, _: &Path, _: bool, out: &Path) -> Result<(), String> {
+            std::fs::write(out, b"clip").map_err(|e| e.to_string())
+        }
         fn cut(&self, _: &Path, _: &Path) -> Result<(), String> {
             Err("not here".into())
         }
@@ -603,6 +701,36 @@ mod tests {
         bench.started();
         assert_eq!(bench.call("GET", "1/check", &json!(null)).0, 409);
         assert_eq!(bench.call("GET", "1/sheet", &json!(null)).0, 409);
+    }
+
+    #[test]
+    fn with_motion_off_scenes_are_held_still_and_the_film_is_still_made() {
+        let bench = Bench::new("still");
+        bench.started();
+        assert_eq!(bench.call("POST", "1/anchor", &json!({})).0, 202);
+        bench.settled();
+        assert_eq!(bench.call("POST", "1/stills", &json!({})).0, 202);
+        bench.settled();
+        let roles = bench.0.as_ref().unwrap().roles_file();
+        std::fs::write(roles, r#"{"motion":"off"}"#).unwrap();
+        let (status, said) = bench.call("POST", "1/clips", &json!({}));
+        assert_eq!((status, said["motion"].clone()), (202, json!("off")));
+        let found = bench.call("GET", "1", &json!(null)).1;
+        assert_eq!(found["motion"], "off");
+        assert_eq!(
+            found["story"]["scenes"][0]["clip"],
+            json!(null),
+            "no job moved it"
+        );
+        assert_eq!(found["moved"]["0"]["state"], "done");
+        assert_eq!(found["moved"]["1"]["state"], "done");
+        let clip = bench.raw("GET", "1/moved/1", &json!(null));
+        assert_eq!((clip.status, clip.content_type), (200, "video/mp4"));
+        assert_eq!(
+            bench.call("POST", "1/render", &json!({})).0,
+            202,
+            "stills are enough"
+        );
     }
 
     #[test]

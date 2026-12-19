@@ -178,7 +178,7 @@ pub fn summary(agent: &Agent, speech: &Speech, kept: &Kept) -> Value {
           ] },
         { "id": "motion", "label": "Motion", "now": kept.motion,
           "does": "makes a picture or a sentence into a moving clip",
-          "note": "Kept for the next step: stories, ads and the anime look still move pictures on this Mac, whatever is chosen here.",
+          "note": "Used by story films. Product ads and the anime look still move pictures on this Mac.",
           "choices": [
             choice("local", "Wan on this Mac", true, "", ""),
             choice("cloud", "Veo through ElevenLabs", has(CLIP_KEY), &need(CLIP_KEY),

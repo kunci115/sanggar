@@ -2571,6 +2571,9 @@ const story = {
   state(job) { return job ? this.jobs[job]?.state ?? "gone" : "none"; },
   done(job) { return this.state(job) === "done"; },
   busy(job) { return ["queued", "working"].includes(this.state(job)); },
+  // A scene's clip comes from the queue, or from outside it (held still, or made online).
+  clipDone(scene, number) { return this.moved[number]?.state === "done" || this.done(scene.clip); },
+  clipBusy(scene, number) { return this.moved[number]?.state === "working" || this.busy(scene.clip); },
   every(key) { return !!this.data?.scenes.length && this.data.scenes.every((s) => this.done(s[key])); },
   reachable(step) {
     if (step === 1) return true;
@@ -2582,6 +2585,8 @@ const story = {
     this.id = found.id;
     this.data = found.story;
     this.jobs = found.jobs;
+    this.moved = found.moved || {};
+    this.motion = found.motion || "local";
     this.has = found;
   },
   async load() { this.took(await api("GET", `/api/stories/${this.id}`)); },
@@ -2625,7 +2630,8 @@ const story = {
     this.watching = true;
     try {
       while (screen.startsWith("story") && screen !== "story1") {
-        const working = Object.keys(this.jobs).some((job) => this.busy(job)) || this.has.render?.state === "working";
+        const working = Object.keys(this.jobs).some((job) => this.busy(job)) || this.has.render?.state === "working"
+          || Object.values(this.moved).some((m) => m.state === "working");
         if (!working) break;
         await pause(2500);
         if (!screen.startsWith("story")) break;
@@ -2703,7 +2709,7 @@ const story = {
     const box = $(id);
     box.classList.toggle("wide", !this.data.tall);
     this.data.scenes.forEach((scene, number) => {
-      const jobs = [this.data.anchor, scene.still, scene.clip].map((job) => this.jobs[job]);
+      const jobs = [this.data.anchor, scene.still, scene.clip].map((job) => this.jobs[job]).concat(this.moved?.[number]);
       const mark = JSON.stringify([key, this.id, number, this.data.anchor, scene, jobs]);
       const old = box.children[number];
       if (old?.dataset.mark === mark) return;
@@ -2757,9 +2763,14 @@ const story = {
   },
 
   clips() {
-    const left = this.data.scenes.filter((s) => !this.done(s.clip)).length;
-    $("clipState").textContent = !left ? "" : this.data.scenes.some((s) => this.busy(s.clip))
-      ? `${left} to go. About ${Math.ceil(left * MINUTES[this.data.hd ? 1 : ""][1])} minutes.` : "";
+    const scenes = this.data.scenes;
+    const left = scenes.filter((s, n) => !this.clipDone(s, n)).length;
+    const online = this.motion === "cloud";
+    const how = { off: "Motion is off: each scene is kept as a still picture.",
+      cloud: "Motion is online: each picture and its prompt go to ElevenLabs (Veo), one after the other, and use credits.",
+      local: "" }[this.motion] || "";
+    $("clipState").textContent = [how, !left ? "" : scenes.some((s, n) => this.clipBusy(s, n))
+      ? `${left} to go.${online || this.motion === "off" ? "" : ` About ${Math.ceil(left * MINUTES[this.data.hd ? 1 : ""][1])} minutes.`}` : ""].filter(Boolean).join(" ");
     this.list("clipList", "clip", (scene, number) => {
       const moves = element("input");
       moves.value = scene.moves;
@@ -2770,9 +2781,21 @@ const story = {
         scene.moves = moves.value;
         this.keep().then(() => this.paint(), tell);
       };
-      const art = scene.clip ? this.art(scene.clip, true, "") : this.art(scene.still, false, "No picture");
+      const outside = this.moved[number];
+      let art;
+      if (outside?.state === "done") {
+        art = element("div", undefined, "art");
+        const film = element("video");
+        film.src = `/api/stories/${this.id}/moved/${number}?${secret()}&v=${encodeURIComponent(outside.file || "")}`;
+        Object.assign(film, { muted: true, loop: true, controls: true, playsInline: true, preload: "metadata" });
+        art.append(film);
+      } else if (outside) {
+        art = element("div", outside.state === "working" ? "Being made online…" : `That did not work: ${outside.why || "try again"}`, "art" + (outside.state === "working" ? " busy" : ""));
+      } else {
+        art = scene.clip ? this.art(scene.clip, true, "") : this.art(scene.still, false, "No picture");
+      }
       const parts = [art, element("p", `${number + 1}. ${scene.text}`), moves];
-      if (scene.clip && !this.busy(scene.clip)) parts.push(button("Move it again", "btn", () => this.ask("clips", { redo: number })));
+      if ((scene.clip || outside) && !this.clipBusy(scene, number)) parts.push(button(this.motion === "off" ? "Hold it again" : "Move it again", "btn", () => this.ask("clips", { redo: number })));
       return parts;
     });
   },
@@ -2887,10 +2910,15 @@ const story = {
       else if (missing) act(`Looks good, draw ${missing} scene${missing > 1 ? "s" : ""}`, () => this.ask("stills"));
       else act("Next: motion", () => this.go(3));
     } else if (step === 3) {
-      const waiting = d.scenes.some((s) => this.busy(s.clip));
-      const missing = d.scenes.filter((s) => !this.done(s.clip)).length;
-      if (waiting) act("Stop", () => this.ask("stop"));
-      else if (missing) act(`Make ${missing} scene${missing > 1 ? "s" : ""} move (about ${Math.ceil(missing * MINUTES[d.hd ? 1 : ""][1])} min)`, () => this.ask("clips"));
+      const waiting = d.scenes.some((s, n) => this.clipBusy(s, n));
+      const online = d.scenes.some((s, n) => this.moved[n]?.state === "working");
+      const missing = d.scenes.filter((s, n) => !this.clipDone(s, n)).length;
+      const many = `${missing} scene${missing > 1 ? "s" : ""}`;
+      if (online) act("Being made online…", null, "You can leave; the clips keep coming.");
+      else if (waiting) act("Stop", () => this.ask("stop"));
+      else if (missing && this.motion === "off") act(`Keep ${many} as still pictures`, () => this.ask("clips"));
+      else if (missing && this.motion === "cloud") act(`Make ${many} move online (uses credits)`, () => this.ask("clips"));
+      else if (missing) act(`Make ${many} move (about ${Math.ceil(missing * MINUTES[d.hd ? 1 : ""][1])} min)`, () => this.ask("clips"));
       else act("Next: sound and video", () => this.go(4));
     }
   },
