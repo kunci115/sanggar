@@ -110,7 +110,21 @@ pub fn query_variants(query: &str) -> Vec<String> {
         .copied()
         .filter(|w| !FILLER.contains(&w.to_lowercase().as_str()))
         .collect();
-    let mut all = vec![query.trim().to_owned(), head.to_owned(), core.join(" ")];
+    let mut all = vec![query.trim().to_owned()];
+    // With the city kept: shorter from the end, then without the leading word or two (a
+    // generic one such as "Perumahan" often is not in the map's name).
+    if let Some(city) = city_of(query) {
+        let joined = |from: usize, to: usize| {
+            let part: Vec<&str> = core.iter().skip(from).take(to - from).copied().collect();
+            format!("{}, {city}", part.join(" "))
+        };
+        for from in 0..core.len().min(3) {
+            for to in ((from + 1)..=core.len()).rev() {
+                all.push(joined(from, to));
+            }
+        }
+    }
+    all.extend([head.to_owned(), core.join(" ")]);
     for n in (2..core.len()).rev() {
         all.push(core.iter().take(n).copied().collect::<Vec<_>>().join(" "));
     }
@@ -121,6 +135,26 @@ pub fn query_variants(query: &str) -> Vec<String> {
         }
     }
     seen
+}
+
+/// The city of a place name written as "place, district, city": its last part, when there is
+/// more than one.
+///
+/// # Complexity
+/// O(n).
+pub fn city_of(query: &str) -> Option<String> {
+    let mut parts = query.split(',').map(str::trim).filter(|p| !p.is_empty());
+    let (first, last) = (parts.next()?, parts.next_back()?);
+    (first != last).then(|| last.to_owned())
+}
+
+/// True when a found place is in the city that was asked for (or none was): a shortened name
+/// must never move a film to a namesake in another city.
+///
+/// # Complexity
+/// O(n) in the name.
+pub fn in_city(found: &str, city: Option<&str>) -> bool {
+    city.is_none_or(|c| found.to_lowercase().contains(&c.to_lowercase()))
 }
 
 /// The best hit of a Nominatim answer: a railway station if there is one (a name like
@@ -518,7 +552,9 @@ pub fn area_scene(area: &Value, cache: &Path, get: &mut Fetch<'_>) -> Result<Val
                 let text = cached(&url, &mut || get(&url, None))?;
                 let hits: Value =
                     serde_json::from_str(&text).map_err(|e| format!("geocode: {e}"))?;
-                if let Ok((lat, lon, _)) = pick_place(&hits) {
+                if let Ok((lat, lon, name)) = pick_place(&hits)
+                    && in_city(&name, city_of(query).as_deref())
+                {
                     found = Some((lat, lon));
                     break;
                 }
@@ -710,6 +746,27 @@ mod tests {
         );
         assert!(v.contains(&"Dukuh Atas BNI".to_owned()), "{v:?}");
         assert!(v.contains(&"Dukuh Atas".to_owned()), "{v:?}");
+    }
+
+    #[test]
+    fn a_shortened_name_stays_in_its_city() {
+        let v = query_variants("Perumahan Pesona Khayangan Mungil, Sukmajaya, Depok");
+        assert!(v.contains(&"Pesona Khayangan, Depok".to_owned()), "{v:?}");
+        let with_city = v.iter().position(|q| q == "Pesona Khayangan, Depok");
+        let without = v.iter().position(|q| q == "Perumahan Pesona");
+        assert!(with_city < without, "the city is tried first: {v:?}");
+        assert_eq!(
+            city_of("Malioboro, Yogyakarta").as_deref(),
+            Some("Yogyakarta")
+        );
+        assert_eq!(city_of("Malioboro"), None);
+        let surabaya = "Perumahan Pesona, Medokan Ayu, Surabaya, Jawa Timur";
+        assert!(!in_city(surabaya, Some("Depok")));
+        assert!(in_city(
+            "Pesona Khayangan, Mekar Jaya, Depok",
+            Some("depok")
+        ));
+        assert!(in_city(surabaya, None));
     }
 
     #[test]

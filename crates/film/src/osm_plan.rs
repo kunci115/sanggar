@@ -48,6 +48,48 @@ except a thing that has a local name (becak, andong, angkringan): start its desc
 that Indonesian name, as sellers and photographers call it. Give the place as a name a map search finds, \
 and the light that fits: golden, noon, overcast or dusk.";
 
+/// The instructions given to the model that directs a film of a news report, shown at the
+/// real place where it happened.
+pub const NEWS_SKILL: &str = "You direct a short vertical news film. Its pictures are the real \
+place where the event happened, built in 3D from OpenStreetMap; its narration is the report. \
+You are given the report and what the map really holds. Tell it as a reporter standing there: \
+open from above with where and when, go down to the street, give one fact per shot in the \
+order a listener needs them, and end with what is still unknown or what comes next. Use 6 to 9 \
+shots. \
+\nEvery sentence states one fact that is in the request: 8 to 18 words, in the language of the \
+request, neutral and plain. Never add a fact, a name, a number, a motive or a guess. A person \
+the police suspect is called a suspect, never guilty; what is still being investigated is said \
+to be so. Use the names and initials exactly as the request gives them. Never describe the act \
+of violence, a body or a wound beyond what the request states, and never show them: the \
+picture is the place, calm, after the event. \
+\nViews: aerial (the whole area from above; only for the first and last shot), street (eye \
+level along the main road), landmark (one named building, seen from the street in front of it: \
+put its exact name from the map list in focus; only if the map list has a fitting one), park \
+(only if the map has parks), transit (only if the map has one). Most shots of a news film are \
+street shots. \
+\nList in `objects` 2 to 5 things that mark the place of a police case and must be built for \
+the film: a police patrol car, a police line barrier, a parked car the report names (place \
+'kerb'); the street lamp of the neighbourhood (place 'roadside'); a building in focus, named \
+exactly as in the map list (place 'landmark'). Never a weapon, never a person. Give each a \
+short description of how it looks, in English because the model sites are English. Give the \
+place as a name a map search finds, and the light that fits: golden, noon, overcast or dusk.";
+
+/// The kinds of film a request can be: about a place, or a news report shown at its place.
+pub const KINDS: [&str; 2] = ["place", "news"];
+
+/// The director's instructions for a kind of film (see [`KINDS`]); anything unknown is a
+/// film about a place.
+///
+/// # Complexity
+/// O(1).
+pub fn director_skill(kind: &str) -> &'static str {
+    if kind == "news" {
+        NEWS_SKILL
+    } else {
+        DIRECTOR_SKILL
+    }
+}
+
 /// The JSON schema of the model's answer.
 ///
 /// # Complexity
@@ -640,7 +682,11 @@ pub fn map_facts(scene: &Value) -> Value {
 /// Step one of a direction: only the place, the light and the title.
 pub const PLACE_SKILL: &str = "From the request, give the place as a name an OpenStreetMap \
 search finds (the place and its city), the light that fits the story (golden, noon, overcast \
-or dusk) and a short title in up to three lines, in the language of the request.";
+or dusk) and a short title in up to three lines, in the language of the request. Give the \
+kind too: 'news' when the request reports an event (a case, an accident, a decision, \
+something that happened on a date), else 'place'. For news the place is where the event \
+happened, as exact as a map search can find: the housing estate or street and its city; the \
+title is a neutral headline.";
 
 /// The schema of step one.
 ///
@@ -648,8 +694,9 @@ or dusk) and a short title in up to three lines, in the language of the request.
 /// O(1).
 pub fn place_schema() -> Value {
     json!({
-        "type": "object", "required": ["place", "light", "title"],
+        "type": "object", "required": ["place", "light", "title", "kind"],
         "properties": {
+            "kind": {"type": "string", "enum": KINDS},
             "place": {"type": "string"},
             "light": {"type": "string", "enum": LIGHTS},
             "title": {"type": "array", "items": {"type": "string"}}
@@ -1787,6 +1834,21 @@ pub fn unshown_notes(direction: &Value, scene: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_news_request_gets_the_reporter_and_anything_else_the_guide() {
+        assert_eq!(director_skill("news"), NEWS_SKILL);
+        assert_eq!(director_skill("place"), DIRECTOR_SKILL);
+        assert_eq!(director_skill(""), DIRECTOR_SKILL);
+        assert!(NEWS_SKILL.contains("suspect") && NEWS_SKILL.contains("Never add a fact"));
+        let schema = place_schema();
+        assert_eq!(schema["properties"]["kind"]["enum"], json!(KINDS));
+        assert!(
+            schema["required"]
+                .as_array()
+                .is_some_and(|r| r.contains(&json!("kind")))
+        );
+    }
 
     /// A tiny place: one long main road along x, two buildings, a park, an entrance.
     fn scene() -> Value {

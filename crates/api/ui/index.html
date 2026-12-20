@@ -900,9 +900,9 @@ footer{left:var(--side)}
 
 <section data-screen="place" hidden>
   <h2>Film of a real place</h2>
-  <p class="lead">Say which place and what the film should show. The streets and buildings come from OpenStreetMap, landmarks and objects are found or built once and kept, and every shot is checked for what it shows and for its colour before the film is cut.</p>
-  <label for="placeAsk">Which place, and what to show</label>
-  <textarea id="placeAsk" maxlength="400" dir="auto" placeholder="Malioboro, Yogyakarta, at dusk: batik shops, an ornate street lamp and a becak"></textarea>
+  <p class="lead">Say which place and what the film should show, or paste the facts of a news report: it is then told at the place where it happened, with nothing added. The streets and buildings come from OpenStreetMap, landmarks and objects are found or built once and kept, and every shot is checked for what it shows and for its colour before the film is cut.</p>
+  <label for="placeAsk">Which place and what to show, or a news report with its place</label>
+  <textarea id="placeAsk" maxlength="600" dir="auto" placeholder="Malioboro, Yogyakarta, at dusk: batik shops, an ornate street lamp and a becak"></textarea>
   <p><button type="button" class="btn primary" id="placeGo" disabled>Describe the place first</button> <span class="meta" id="placeSay" role="status"></span></p>
   <progress id="placeBar" max="6" value="0" hidden></progress>
   <div class="phone" id="placePhone" hidden><video id="placeFilm" controls playsinline></video></div>

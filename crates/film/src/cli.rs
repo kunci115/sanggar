@@ -156,11 +156,25 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let mut placed: Vec<String> = Vec::new();
             if let Some(library) = after(args, "--objects") {
                 let mut items: Vec<Value> = Vec::new();
+                // Only what this film's director asked for: the library also keeps the
+                // things of every other film, and a Malioboro lamp has no place in Depok.
+                let wanted: Vec<String> = direction
+                    .get("objects")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|o| o.get("name").and_then(Value::as_str))
+                    .map(object_slug)
+                    .collect();
                 for entry in fs::read_dir(library)
                     .map_err(|e| format!("{library}: {e}"))?
                     .flatten()
                 {
                     let folder = entry.path();
+                    let own_name = folder.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if !wanted.iter().any(|w| w == own_name) {
+                        continue;
+                    }
                     let Ok(mut item) = read_json(&folder.join("object.json")) else {
                         continue;
                     };
@@ -309,9 +323,29 @@ pub fn default_osm() -> PathBuf {
     PathBuf::from(home).join("Documents/Projects_/sanggar-assets/osm")
 }
 
+/// The folder name of an object in the library: its name in lower case, with a dash for
+/// every character that is not a letter or a digit, none at the ends.
+///
+/// # Complexity
+/// O(n).
+pub fn object_slug(name: &str) -> String {
+    let slug: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    slug.trim_matches('-').to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_is_kept_under_its_name_in_plain_letters() {
+        assert_eq!(object_slug("Plaza Malioboro"), "plaza-malioboro");
+        assert_eq!(object_slug(" police patrol car! "), "police-patrol-car");
+    }
     use serde_json::json;
 
     #[test]

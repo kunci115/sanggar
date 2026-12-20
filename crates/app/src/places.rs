@@ -112,8 +112,8 @@ impl Places {
     /// O(1) to start; the film itself is O(s) shots, rendering dominating.
     pub fn start(&self, request: &str) -> Result<u32, String> {
         let request = request.trim().to_owned();
-        if !(5..=400).contains(&request.chars().count()) {
-            return Err("say which place and what to show, in 5 to 400 characters".to_owned());
+        if !(5..=600).contains(&request.chars().count()) {
+            return Err("say which place and what to show, in 5 to 600 characters".to_owned());
         }
         let id = {
             let mut board = lock(&self.board);
@@ -267,7 +267,7 @@ mod tests {
         let root = scratch("one");
         let places = Places::new(&root, &root, Path::new("/bin/sleep"));
         assert!(places.start("hi").is_err());
-        assert!(places.start(&"x".repeat(401)).is_err());
+        assert!(places.start(&"x".repeat(601)).is_err());
         // `sleep film make ...` fails at once, but the first start holds the board until then.
         let first = places.start("Malioboro at dusk, shops and a becak");
         assert!(first.is_ok());

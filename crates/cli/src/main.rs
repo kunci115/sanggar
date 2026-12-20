@@ -214,7 +214,7 @@ impl mcp::Remote for Lazy {
 fn direct(args: &[String]) -> Result<String, String> {
     use sanggar_app::tools::{SystemTools, Tools};
     use sanggar_film::osm_plan::{
-        DIRECTOR_SKILL, PLACE_SKILL, clean_direction, direction_schema, map_facts, place_schema,
+        PLACE_SKILL, clean_direction, direction_schema, director_skill, map_facts, place_schema,
     };
     let word = |i: usize| {
         args.get(i)
@@ -242,21 +242,29 @@ fn direct(args: &[String]) -> Result<String, String> {
         sanggar_film::osm::area_scene(&area, &cache.join("data"), &mut sanggar_film::osm::http)?;
     let facts = map_facts(&scene);
     let topic = format!("Request: {request}\nPlace: {place}\nWhat the map holds: {facts}");
-    let mut value = ask(DIRECTOR_SKILL, &topic, &direction_schema())?;
+    // A news report is told by the reporter at its place; anything else by the guide.
+    let kind = first.get("kind").and_then(Value::as_str).unwrap_or("place");
+    let skill = director_skill(kind);
+    let mut value = ask(skill, &topic, &direction_schema())?;
     if let Some(fields) = value.as_object_mut() {
         fields.insert("place".to_owned(), serde_json::json!(place));
     }
     let mut direction = clean_direction(&value)?;
     // The same loop as for stories: what a sentence names must be in its picture. Sentences
     // that name what this film cannot show go back to the model once, with the reason.
-    let unshown = sanggar_film::osm_plan::unshown_notes(&direction, &scene);
+    // A news sentence is a fact of the report and is never rewritten to fit the picture.
+    let unshown = if kind == "news" {
+        Vec::new()
+    } else {
+        sanggar_film::osm_plan::unshown_notes(&direction, &scene)
+    };
     if !unshown.is_empty() {
         let again = format!(
             "{topic}\nYour earlier answer: {direction}\nRewrite it. These sentences name things \
              the picture cannot show; say something the view does show instead:\n{}",
             unshown.join("\n")
         );
-        let mut second = ask(DIRECTOR_SKILL, &again, &direction_schema())?;
+        let mut second = ask(skill, &again, &direction_schema())?;
         if let Some(fields) = second.as_object_mut() {
             fields.insert("place".to_owned(), serde_json::json!(place));
         }
