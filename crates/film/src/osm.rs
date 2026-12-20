@@ -563,6 +563,21 @@ pub fn area_land(scene: &Value, area: &Value, cache: &Path) -> Result<Value, Str
     crate::terrain::fetch(lat, lon, radius, cache, &mut crate::terrain::http_bytes)
 }
 
+/// Adds to the scene of an area the buildings only machines have found (see
+/// [`crate::overture`]) and returns how many.
+///
+/// # Complexity
+/// O(F * K) worst case for F found outlines and K neighbours, plus the network the first
+/// time.
+pub fn area_fill(scene: &mut Value, area: &Value, cache: &Path) -> Result<usize, String> {
+    let radius = area["radius"]
+        .as_f64()
+        .unwrap_or(300.0)
+        .clamp(100.0, 1500.0);
+    let found = crate::overture::found(scene, radius, cache, &mut crate::overture::http_range)?;
+    Ok(crate::overture::add_missing(scene, &found, radius))
+}
+
 /// Makes the scene file of every area in `spec["areas"]` under `out/osm/` and tells each
 /// `osm` prop where its file is (`args.data`).
 ///
@@ -581,6 +596,10 @@ pub fn resolve_areas(
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for (key, area) in &areas {
         let mut scene = area_scene(area, cache, get)?;
+        // The same buildings the plan was made with: the machine-found ones too.
+        if area["overture"] == true {
+            area_fill(&mut scene, area, cache)?;
+        }
         // A spec whose cameras and things were put on the land gets its meshes on that land.
         if area["terrain"] == true {
             let land = area_land(&scene, area, cache)?;

@@ -223,6 +223,7 @@ line (the tool only fetches what its licences allow you to use in your own films
 | --- | --- | --- |
 | OpenStreetMap | Streets, buildings, parks, water of the place | none |
 | Terrarium height tiles (Mapzen, AWS Open Data) | The shape of the land: roads, buildings, cameras and things stand on it; `film place --flat` turns it off | none |
+| Overture Maps building tiles | Houses the street map lacks (outlines found by machines in aerial pictures), added only on empty ground; `film place --osm-only` turns it off | none |
 | Wikimedia Commons | Reference photographs of a building or object | none |
 | Mapillary | Street photographs of a building, for its signs and front | `MAPILLARY_TOKEN` |
 | Kenney and Quaternius packs | Ready-made models, searched before anything is drawn | none (packs in your assets folder) |

@@ -123,6 +123,21 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let place = direction.get("place").cloned().unwrap_or_default();
             let area = json!({"query": place, "radius": radius});
             let mut scene = osm::area_scene(&area, &cache.join("data"), &mut osm::http)?;
+            // Houses the street map lacks, unless `--osm-only`: outlines machines found in
+            // aerial pictures, taken only where the map has nothing. Not fatal when it fails.
+            let mut filled = 0;
+            let mut fill_note = None;
+            if !args.iter().any(|a| a == "--osm-only") {
+                match osm::area_fill(&mut scene, &area, &cache.join("data")) {
+                    Ok(n) => filled = n,
+                    Err(e) => fill_note = Some(format!("no extra buildings ({e})")),
+                }
+            }
+            if filled > 0 {
+                fill_note = Some(format!(
+                    "{filled} buildings the street map lacks were added from Overture Maps"
+                ));
+            }
             // The shape of the land, unless `--flat`: a place with relief is built on it. A
             // failed download is not a failed film; the land is then flat, and said so.
             let mut land_note = None;
@@ -170,11 +185,15 @@ pub fn run(args: &[String]) -> Result<String, String> {
                     "the land rises {relief:.0} m across the place; everything stands on it"
                 ));
             }
-            if let (Some(note), Some(notes)) = (
-                land_note,
-                spec.get_mut("notes").and_then(Value::as_array_mut),
+            if let (true, Some(place)) = (
+                filled > 0,
+                spec.pointer_mut("/areas/place")
+                    .and_then(Value::as_object_mut),
             ) {
-                notes.push(json!(note));
+                place.insert("overture".to_owned(), json!(true));
+            }
+            if let Some(notes) = spec.get_mut("notes").and_then(Value::as_array_mut) {
+                notes.extend(fill_note.into_iter().chain(land_note).map(Value::from));
             }
             fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
             let file = out.join("spec.json");

@@ -1555,6 +1555,7 @@ dependencies = [
 name = "sanggar-film"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "image",
  "resvg",
  "serde_json",
