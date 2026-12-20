@@ -1023,11 +1023,19 @@ fn road_near(scene: &Value, near: [f64; 2]) -> Option<(Vec<[f64; 2]>, f64, f64)>
     best.map(|(_, pts, w, run)| (pts, w, run))
 }
 
-/// Vehicles of `kinds` driving along the road nearest to where the camera looks.
+/// Vehicles of `kinds` driving along the road nearest to where the camera looks. A stretch
+/// of road the map draws through a building (a gate, a roof over the lane) is left empty:
+/// the next vehicle starts past it.
 ///
 /// # Complexity
-/// O(P + n) for P road points and n vehicles.
-fn traffic(scene: &Value, look: [f64; 2], kinds: &[&str], n: usize, lane: f64) -> Vec<Value> {
+/// O(P + n) for P road points and n vehicles (at most 4 n places are tried).
+fn traffic(
+    scene: &Value,
+    ground: &Ground,
+    look: [f64; 2],
+    kinds: &[&str],
+    (n, lane): (usize, f64),
+) -> Vec<Value> {
     let Some((road, w, here)) = road_near(scene, look) else {
         return Vec::new();
     };
@@ -1037,8 +1045,13 @@ fn traffic(scene: &Value, look: [f64; 2], kinds: &[&str], n: usize, lane: f64) -
         _ => 9.0,
     };
     let mut at = (here - 12.0).max(0.0);
-    (0..n)
-        .filter_map(|i| {
+    let mut placed = 0;
+    (0..n * 4)
+        .filter_map(|_| {
+            if placed >= n {
+                return None;
+            }
+            let i = placed;
             let kind = kinds.get(i % kinds.len().max(1)).copied()?;
             // Always inside its own lane: never over the kerb, however many streams there are.
             let reach = (w / 2.0 - vehicle_size(kind).0 - 0.2).max(0.0);
@@ -1049,6 +1062,13 @@ fn traffic(scene: &Value, look: [f64; 2], kinds: &[&str], n: usize, lane: f64) -
             };
             let ((p, a), (to, _)) = (place(at)?, place(at + 22.0)?);
             at += gap(kind);
+            if vehicle_track(p, to, kind)
+                .iter()
+                .any(|(q, _)| ground.inside(*q))
+            {
+                return None;
+            }
+            placed += 1;
             let u = |q: [f64; 2]| json!([q[0] * SCALE, q[1] * SCALE, 0.02]);
             Some(json!({"kind": "build", "name": "kendaraan",
                 "args": {"kind": kind, "at": u(p), "rot": a.to_degrees()},
@@ -1138,7 +1158,7 @@ fn staged(
             .iter()
             .find_map(|r| staged(r, scene, (look, front), real, lane, (ground, busy))),
         Req::Vehicle { kinds, min } => {
-            Some(traffic(scene, look, kinds, *min, lane)).filter(|v| v.len() >= *min)
+            Some(traffic(scene, ground, look, kinds, (*min, lane))).filter(|v| v.len() >= *min)
         }
         Req::People(n) => Some(crowd(scene, ground, front, *n, busy)).filter(|v| v.len() >= *n),
         Req::Trees(n) => Some(vec![grove(ground, front, (*n).max(7), busy)]),
@@ -1834,6 +1854,24 @@ pub fn unshown_notes(direction: &Value, scene: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traffic_leaves_the_road_under_a_building_empty() {
+        // A gate is mapped as a building across the road at x = 0..12.
+        let mut s = scene();
+        if let Some(all) = s["buildings"].as_array_mut() {
+            all.push(json!({"pts": [[0, -2], [12, -2], [12, 12], [0, 12]], "h": 6.0}));
+        }
+        let ground = Ground::of(&s);
+        let cars = traffic(&s, &ground, [0.0, 5.0], &["mpv", "sedan"], (4, 1.0));
+        assert_eq!(cars.len(), 4, "the cars are still there, past the gate");
+        let spec = json!({"shots": [{"id": "s", "props": cars}]});
+        let faults = layout_faults(&spec, &s);
+        assert!(
+            !faults.iter().any(|f| f.contains("inside a building")),
+            "{faults:?}"
+        );
+    }
 
     #[test]
     fn a_news_request_gets_the_reporter_and_anything_else_the_guide() {

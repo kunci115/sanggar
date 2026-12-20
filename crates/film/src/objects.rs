@@ -171,7 +171,7 @@ pub const REGISTRY: &[Entry] = &[
         Req::Builder("cutaway"),
         true,
     ),
-    e("depo", &["depo"], Req::Builder("depo"), true),
+    e("depo", &["=depo"], Req::Builder("depo"), true),
     e(
         "insiden",
         &["kecelakaan", "insiden", "kejadian itu"],
