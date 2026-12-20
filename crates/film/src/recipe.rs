@@ -15,7 +15,7 @@ pub const SHAPES: [&str; 5] = ["box", "cylinder", "sphere", "cone", "text"];
 /// The shapes a piece may be made of (see [`crate::solid`], which builds them).
 pub const PIECE_SHAPES: [&str; 7] = ["box", "cylinder", "sphere", "cone", "torus", "sweep", "gem"];
 /// The outlines a swept part may have.
-pub const PROFILES: [&str; 3] = ["rect", "round", "dome"];
+pub const PROFILES: [&str; 4] = ["rect", "round", "dome", "points"];
 /// The most parts one object may have.
 pub const MOST_PARTS: usize = 80;
 /// The most points the path of one swept part may have.
@@ -51,7 +51,9 @@ cylinder, sphere, cone, torus, sweep or gem. `size` is the full extent on x, y, 
 rotation; a cylinder or cone runs along `axis` and its other two sizes are its diameter. A \
 torus is a ring about `axis`: its size along the axis is the thickness of the ring, the other \
 two its outer diameter. A sweep draws a `profile` (rect, round or dome, with a width and a \
-height; a dome is flat on the inside and rounded on the outside, as a ring's band) along a \
+height; a dome is flat on the inside and rounded on the outside, as a ring's band; or \
+`points` with a list of [across, up] points that go round an outline that does not cross \
+itself, for a bracket or a plate) along a \
 `path` of points measured from `at`; `closed` joins the last point to the first and `smooth` \
 rounds the corners. With `coords` \"polar\" every point is an angle in degrees about `axis`, \
 a radius and a distance along the axis, and the path runs in arcs between the points: two \
@@ -159,7 +161,8 @@ fn schema_of(shapes: &[&str], piece: bool) -> Value {
         "closed": {"type": "boolean"}, "smooth": {"type": "boolean"},
         "profile": {"type": "object", "additionalProperties": false, "required": ["kind", "width", "height"],
             "properties": {"kind": {"type": "string", "enum": PROFILES},
-                "width": {"type": "number"}, "height": {"type": "number"}}},
+                "width": {"type": "number"}, "height": {"type": "number"},
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}}},
         "cut": {"type": "string", "enum": ["brilliant"]}});
     if let (Some(part), Some(more)) = (
         schema
@@ -306,10 +309,11 @@ fn clean_path(path: Option<&Value>, polar: bool, limits: &Limits) -> Vec<Value> 
 }
 
 /// The outline a swept part is drawn with: a known kind (round when it is not) and a width
-/// and height within what a part may measure.
+/// and height within what a part may measure. A `points` outline keeps its first
+/// [`MOST_POINTS`] points that are two numbers, and is round when fewer than three are left.
 ///
 /// # Complexity
-/// O(1).
+/// O(p) for the p points of the outline given.
 fn clean_profile(profile: Option<&Value>, limits: &Limits) -> Value {
     let kind = profile
         .and_then(|p| p.get("kind"))
@@ -324,7 +328,35 @@ fn clean_profile(profile: Option<&Value>, limits: &Limits) -> Value {
             .unwrap_or(limits.usual)
             .clamp(limits.size.0, limits.size.1)
     };
-    json!({"kind": kind, "width": side("width"), "height": side("height")})
+    let points: Vec<Value> = if kind == "points" {
+        profile
+            .and_then(|p| p.get("points"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let p = p.as_array().filter(|p| p.len() == 2)?;
+                let held: Vec<f64> = p
+                    .iter()
+                    .filter_map(Value::as_f64)
+                    .filter(|n| n.is_finite())
+                    .map(|n| n.clamp(-limits.reach, limits.reach))
+                    .collect();
+                (held.len() == 2).then(|| json!(held))
+            })
+            .take(MOST_POINTS)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if kind == "points" && points.len() < 3 {
+        return json!({"kind": "round", "width": side("width"), "height": side("height")});
+    }
+    let mut clean = json!({"kind": kind, "width": side("width"), "height": side("height")});
+    if let (Some(fields), true) = (clean.as_object_mut(), kind == "points") {
+        fields.insert("points".to_owned(), Value::Array(points));
+    }
+    clean
 }
 
 /// What only one shape has: the path and outline of a sweep, the cut of a gem. `None` for a
@@ -1132,9 +1164,7 @@ mod tests {
             clean_piece(&sweep(profile)).unwrap_or_default()["parts"][0]["profile"].clone()
         };
         assert_eq!(
-            kept(
-                json!({"kind": "points", "points": [[0, 0], [4, 0], [4, 1], [9000, "x"], [1, "y"]]})
-            ),
+            kept(json!({"kind": "points", "points": [[0, 0], [4, 0], [9000, "x"], [1, "y"]]})),
             json!({"kind": "round", "width": 1.0, "height": 1.0}),
             "two usable points are not an outline"
         );

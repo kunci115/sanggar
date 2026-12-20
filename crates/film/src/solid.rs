@@ -268,13 +268,22 @@ impl Shell {
     }
 }
 
+/// The cut of a convex outline of `m` points into triangles: a fan from the first point.
+///
+/// # Complexity
+/// O(m).
+fn fan(m: usize) -> Vec<[usize; 3]> {
+    (1..m.saturating_sub(1)).map(|k| [0, k, k + 1]).collect()
+}
+
 /// A shell through `rings`, each of the same number of points: every ring is joined to the
-/// next, the last to the first when `closed`, and the two ends are capped when it is not.
-/// Empty when there is nothing to join.
+/// next, the last to the first when `closed`, and the two ends are capped with the triangles
+/// of `cap` (indices into a ring, turning as its points do) when it is not. Empty when there
+/// is nothing to join.
 ///
 /// # Complexity
 /// O(n * m) for n rings of m points.
-fn lofted(rings: &[Vec<Point>], closed: bool, flat: bool) -> Shell {
+fn lofted(rings: &[Vec<Point>], closed: bool, flat: bool, cap: &[[usize; 3]]) -> Shell {
     let (n, m) = (rings.len(), rings.first().map_or(0, Vec::len));
     if n < 2 || m < 3 || rings.iter().any(|ring| ring.len() != m) {
         return Shell::default();
@@ -290,8 +299,8 @@ fn lofted(rings: &[Vec<Point>], closed: bool, flat: bool) -> Shell {
     }
     if !closed {
         let end = (n - 1) * m;
-        for k in 1..m - 1 {
-            triangles.extend([[0, k + 1, k], [end, end + k, end + k + 1]]);
+        for &[a, b, c] in cap {
+            triangles.extend([[a, c, b], [end + a, end + b, end + c]]);
         }
     }
     Shell {
@@ -345,9 +354,14 @@ fn simple(shape: &str, part: &Value) -> Shell {
                     [-0.5, 0.5, z],
                 ]
             };
-            lofted(&[square(-0.5), square(0.5)], false, true).moved(|p| fitted(p, 2, size))
+            lofted(&[square(-0.5), square(0.5)], false, true, &fan(4)).moved(|p| fitted(p, 2, size))
         }
-        "cylinder" => fit(lofted(&[circle(0.5, -0.5), circle(0.5, 0.5)], false, false)),
+        "cylinder" => fit(lofted(
+            &[circle(0.5, -0.5), circle(0.5, 0.5)],
+            false,
+            false,
+            &fan(SIDES),
+        )),
         "cone" => {
             let mut positions = circle(0.5, -0.5);
             positions.push([0.0, 0.0, 0.5]);
@@ -395,12 +409,19 @@ fn simple(shape: &str, part: &Value) -> Shell {
     }
 }
 
-/// The outline a swept part is drawn with, as points across and up, and whether it is shaded
-/// flat. A dome is flat underneath and rounded on top: the section of a ring's band.
+/// An outline as it is drawn: its points across and up, whether it is shaded flat, and the
+/// triangles that cut its two ends.
+type Outline = (Vec<[f64; 2]>, bool, Vec<[usize; 3]>);
+
+/// The outline a swept part is drawn with: its points across and up, whether it is shaded
+/// flat, and how its two ends are cut into triangles. A dome is flat underneath and rounded
+/// on top: the section of a ring's band. A `points` outline is cut by
+/// [`crate::outline::triangulated`]; `None` when it cannot be (it crosses itself).
 ///
 /// # Complexity
-/// O(1): at most 15 points.
-fn outline(profile: Option<&Value>) -> (Vec<[f64; 2]>, bool) {
+/// O(1) for the plain kinds (at most 15 points); O(n^2) for a free outline of n points, at
+/// most 64, because it is cut into triangles by ear clipping.
+fn outline(profile: Option<&Value>) -> Option<Outline> {
     let side = |key: &str| {
         profile
             .and_then(|p| p.get(key))
@@ -408,8 +429,12 @@ fn outline(profile: Option<&Value>) -> (Vec<[f64; 2]>, bool) {
             .unwrap_or(1.0)
     };
     let (w, h) = (side("width"), side("height"));
+    let convex = |points: Vec<[f64; 2]>, flat: bool| {
+        let cap = fan(points.len());
+        Some((points, flat, cap))
+    };
     match profile.and_then(|p| p.get("kind")).and_then(Value::as_str) {
-        Some("rect") => (
+        Some("rect") => convex(
             vec![
                 [-w / 2.0, -h / 2.0],
                 [w / 2.0, -h / 2.0],
@@ -425,9 +450,23 @@ fn outline(profile: Option<&Value>) -> (Vec<[f64; 2]>, bool) {
                 let (s, c) = (PI * f64::from(i) / 12.0).sin_cos();
                 [w / 2.0 * c, -h / 2.0 + foot + (h - foot) * s]
             }));
-            (points, false)
+            convex(points, false)
         }
-        _ => (
+        Some("points") => {
+            let points: Vec<[f64; 2]> = profile
+                .and_then(|p| p.get("points"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|p| {
+                    let at = |i: usize| p.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+                    [at(0), at(1)]
+                })
+                .collect();
+            let cap = crate::outline::triangulated(&points)?;
+            Some((points, true, cap))
+        }
+        _ => convex(
             (0..12)
                 .map(|i| {
                     let (s, c) = (2.0 * PI * f64::from(i) / 12.0).sin_cos();
@@ -586,7 +625,9 @@ fn sweep(part: &Value) -> Shell {
     } else {
         straight_stations(&path, closed)
     };
-    let (points, flat) = outline(part.get("profile"));
+    let Some((points, flat, cap)) = outline(part.get("profile")) else {
+        return Shell::default();
+    };
     let rings: Vec<Vec<Point>> = stations
         .iter()
         .map(|&(at, across, up)| {
@@ -596,7 +637,7 @@ fn sweep(part: &Value) -> Shell {
                 .collect()
         })
         .collect();
-    lofted(&rings, closed, flat)
+    lofted(&rings, closed, flat, &cap)
 }
 
 /// A ring about the part's axis: the size along the axis is its thickness, the larger of the
@@ -781,6 +822,7 @@ pub fn build(recipe: &Value) -> Solid {
         .enumerate()
         .filter_map(|(i, g)| Some((g.material.get("name")?.as_str()?.to_owned(), i)))
         .collect();
+    let mut left_out = Vec::new();
     for part in recipe
         .get("parts")
         .and_then(Value::as_array)
@@ -792,8 +834,14 @@ pub fn build(recipe: &Value) -> Solid {
             .and_then(Value::as_str)
             .and_then(|name| named.get(name))
             .and_then(|&i| groups.get_mut(i));
-        if let (Some(group), Some(shell)) = (group, shell_of(part)) {
-            group.shells.extend(copies(part, &shell));
+        match (group, shell_of(part)) {
+            (Some(group), Some(shell)) => group.shells.extend(copies(part, &shell)),
+            _ => left_out.push(
+                part.get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("part")
+                    .to_owned(),
+            ),
         }
     }
     Solid {
@@ -803,12 +851,12 @@ pub fn build(recipe: &Value) -> Solid {
             .unwrap_or("m")
             .to_owned(),
         groups,
-        left_out: Vec::new(),
+        left_out,
     }
 }
 
 /// What can be measured of a piece: its unit, its extent on x, y, z, how low it reaches, how
-/// many shells and triangles it has and, for each material, the volume of its shells added
+/// many shells and triangles it has, the parts left out and, for each material, the volume of its shells added
 /// up. Shells that overlap are counted twice there, so that volume is an upper bound.
 ///
 /// # Complexity
@@ -839,7 +887,7 @@ pub fn measured(solid: &Solid) -> Value {
         .collect();
     json!({"units": solid.units, "size": size,
         "lowest": if empty { 0.0 } else { round(low[2]) },
-        "parts": shells().count(),
+        "parts": shells().count(), "left_out": solid.left_out,
         "triangles": shells().map(|s| s.triangles.len()).sum::<usize>(),
         "volume_of_parts": volume})
 }

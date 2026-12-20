@@ -2,20 +2,115 @@
 //! Here is what is asked of one before it is made into a solid: its area, and its cut into
 //! triangles for the two ends of the part.
 
-/// The signed area of an outline. Not measured yet.
+/// The twice-the-area test is exact for the corners seen here; this is how near to nothing
+/// an area or a turn is taken to be none.
+const NEARLY_NOTHING: f64 = 1e-9;
+
+/// The signed area of an outline: positive when it runs anticlockwise.
 ///
 /// # Complexity
-/// O(1).
-pub fn area(_points: &[[f64; 2]]) -> f64 {
-    0.0
+/// O(n) for n points.
+pub fn area(points: &[[f64; 2]]) -> f64 {
+    points
+        .iter()
+        .zip(points.iter().cycle().skip(1))
+        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+        .sum::<f64>()
+        / 2.0
 }
 
-/// The outline cut into triangles. Not cut yet.
+/// Which side of the line from `a` to `b` the point `p` lies on: positive on the left.
 ///
 /// # Complexity
 /// O(1).
-pub fn triangulated(_points: &[[f64; 2]]) -> Option<Vec<[usize; 3]>> {
-    None
+fn side(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+}
+
+/// Whether the segments `a`-`b` and `c`-`d` cross or touch.
+///
+/// # Complexity
+/// O(1).
+fn meet(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let (s1, s2) = (side(a, b, c), side(a, b, d));
+    let (s3, s4) = (side(c, d, a), side(c, d, b));
+    if s1 * s2 < 0.0 && s3 * s4 < 0.0 {
+        return true;
+    }
+    let on = |p: [f64; 2], q: [f64; 2], r: [f64; 2], s: f64| {
+        s.abs() < NEARLY_NOTHING
+            && r[0] >= p[0].min(q[0]) - NEARLY_NOTHING
+            && r[0] <= p[0].max(q[0]) + NEARLY_NOTHING
+            && r[1] >= p[1].min(q[1]) - NEARLY_NOTHING
+            && r[1] <= p[1].max(q[1]) + NEARLY_NOTHING
+    };
+    on(a, b, c, s1) || on(a, b, d, s2) || on(c, d, a, s3) || on(c, d, b, s4)
+}
+
+/// Whether the outline crosses or touches itself: two edges that do not share a corner
+/// meet.
+///
+/// # Complexity
+/// O(n^2) for n points: every edge against every other. n is at most 64 (`MOST_POINTS`), and
+/// no dependency is added for a sweep line.
+fn crosses(points: &[[f64; 2]]) -> bool {
+    let n = points.len();
+    let at = |i: usize| points.get(i % n).copied().unwrap_or_default();
+    (0..n).any(|i| {
+        (i + 2..n)
+            .filter(|&j| !(i == 0 && j == n - 1))
+            .any(|j| meet(at(i), at(i + 1), at(j), at(j + 1)))
+    })
+}
+
+/// The outline cut into `n - 2` triangles of indices into `points`, each turning the same way
+/// as the outline does. `None` for fewer than 3 points, an outline with no area, or one that
+/// crosses itself. Ear clipping.
+///
+/// # Complexity
+/// O(n^2) for n points: each of the n ears is looked for among the n corners that are left,
+/// each checked against the n corners for one inside it. n is at most 64.
+pub fn triangulated(points: &[[f64; 2]]) -> Option<Vec<[usize; 3]>> {
+    let whole = area(points);
+    if points.len() < 3 || whole.abs() < NEARLY_NOTHING || crosses(points) {
+        return None;
+    }
+    let turn = whole.signum();
+    let at = |i: usize| points.get(i).copied().unwrap_or_default();
+    let mut left: Vec<usize> = (0..points.len()).collect();
+    let mut cut = Vec::with_capacity(points.len() - 2);
+    while left.len() > 3 {
+        let n = left.len();
+        let ear = (0..n).find(|&i| {
+            let ids = [
+                left.get((i + n - 1) % n),
+                left.get(i),
+                left.get((i + 1) % n),
+            ];
+            let [Some(&a), Some(&b), Some(&c)] = ids else {
+                return false;
+            };
+            let corner = side(at(a), at(b), at(c)) * turn;
+            corner > NEARLY_NOTHING
+                && !left.iter().any(|&p| {
+                    ![a, b, c].contains(&p) && {
+                        let q = at(p);
+                        side(at(a), at(b), q) * turn >= -NEARLY_NOTHING
+                            && side(at(b), at(c), q) * turn >= -NEARLY_NOTHING
+                            && side(at(c), at(a), q) * turn >= -NEARLY_NOTHING
+                    }
+                })
+        })?;
+        let ids = [(ear + n - 1) % n, ear, (ear + 1) % n].map(|i| left.get(i).copied());
+        if let [Some(a), Some(b), Some(c)] = ids {
+            cut.push([a, b, c]);
+        }
+        left.remove(ear);
+    }
+    if let [a, b, c] = left[..] {
+        cut.push([a, b, c]);
+    }
+    Some(cut)
 }
 
 #[cfg(test)]
