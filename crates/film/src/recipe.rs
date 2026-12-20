@@ -72,7 +72,11 @@ with facets, its flat table facing +z before rotation and `size` its width, leng
 degrees about x, y, z. Use `repeat` for equal parts: the count, the step between them and, \
 to set them around the piece, a `turn` in degrees about x, y, z at every step (two copies \
 half a turn apart make the two shoulders of a ring). `mirror` copies a part to the other side \
-of the x or y axis. Parts of one material that belong together must overlap a little, so that \
+of the x or y axis. Parts that belong together (the four legs of a stool, the claws of a \
+setting) may be put in a group: list `groups` once, each with an `id`, and name it in the \
+`group` of every part that belongs to it. A group has `at`, `rot`, `repeat` (with `turn`) and \
+`mirror` like a part, and places all its parts together after the parts have been placed \
+themselves, so one part and a group of four turned 90 degrees make four legs. Parts of one material that belong together must overlap a little, so that \
 they join into one body. Name every visible part of the reference. Colours are red, green, \
 blue from 0 to 1; a metal has `metal` 1 and a low `rough`. List in `guessed` every size you \
 could not read from the reference or the description (the finger size, the size of a stone). \
@@ -164,7 +168,8 @@ fn schema_of(shapes: &[&str], piece: bool) -> Value {
     if !piece {
         return schema;
     }
-    let more = json!({"path": {"type": "array", "items": triple},
+    let more = json!({"group": {"type": "string"},
+        "path": {"type": "array", "items": triple},
         "coords": {"type": "string", "enum": ["xyz", "polar"]},
         "closed": {"type": "boolean"}, "smooth": {"type": "boolean"},
         "profile": {"type": "object", "additionalProperties": false, "required": ["kind", "width", "height"],
@@ -187,7 +192,7 @@ fn schema_of(shapes: &[&str], piece: bool) -> Value {
         .pointer_mut("/properties/parts/items/properties/repeat/properties")
         .and_then(Value::as_object_mut)
     {
-        repeat.insert("turn".to_owned(), triple);
+        repeat.insert("turn".to_owned(), triple.clone());
     }
     if let Some(top) = schema
         .pointer_mut("/properties")
@@ -196,6 +201,15 @@ fn schema_of(shapes: &[&str], piece: bool) -> Value {
         top.insert(
             "units".to_owned(),
             json!({"type": "string", "enum": ["m", "mm"]}),
+        );
+        let repeat = json!({"type": "object", "additionalProperties": false, "required": ["count", "step"],
+            "properties": {"count": {"type": "integer"}, "step": triple.clone(), "turn": triple.clone()}});
+        top.insert(
+            "groups".to_owned(),
+            json!({"type": "array", "items": {"type": "object", "additionalProperties": false,
+                "required": ["id"],
+                "properties": {"id": {"type": "string"}, "at": triple.clone(), "rot": triple, "repeat": repeat,
+                    "mirror": {"type": "string", "enum": ["", "x", "y"]}}}}),
         );
     }
     schema
@@ -429,12 +443,66 @@ fn shape_fields(part: &Value, shape: &str, limits: &Limits) -> Option<Value> {
     }
 }
 
+/// The `repeat` of a part or a group: a count made whole and held to 1 to 40, the step between
+/// copies and, for a piece, the `turn` about the piece at every step.
+///
+/// # Complexity
+/// O(1).
+fn repeat_of(holder: &Value, limits: &Limits) -> Value {
+    let count = holder
+        .pointer("/repeat/count")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(1, |n| n.round().clamp(1.0, 40.0) as u64);
+    let half = limits.reach / 2.0;
+    let mut repeat = json!({"count": count,
+        "step": triple(holder.pointer("/repeat/step"), (-half, half), 0.0)});
+    if let (true, Some(fields)) = (limits.piece, repeat.as_object_mut()) {
+        let turn = triple(holder.pointer("/repeat/turn"), (-360.0, 360.0), 0.0);
+        fields.insert("turn".to_owned(), turn);
+    }
+    repeat
+}
+
+/// The groups of a piece: each with an id (not empty, the first of that id), a place, a
+/// turn about x, y, z, a repeat and a mirror, at most [`MOST_GROUPS`] of them.
+///
+/// # Complexity
+/// O(g log g) for g groups given: the ids seen are kept in a `BTreeSet`.
+fn clean_groups(raw: &Value, limits: &Limits) -> Vec<Value> {
+    let mut seen = std::collections::BTreeSet::new();
+    raw.get("groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            let id = g.get("id")?.as_str()?.trim();
+            (!id.is_empty() && seen.insert(id.to_owned())).then(|| {
+                let mirror = g
+                    .get("mirror")
+                    .and_then(Value::as_str)
+                    .filter(|m| ["x", "y"].contains(m))
+                    .unwrap_or("");
+                json!({"id": id, "at": triple(g.get("at"), (-limits.reach, limits.reach), 0.0),
+                    "rot": triple(g.get("rot"), (-360.0, 360.0), 0.0),
+                    "repeat": repeat_of(g, limits), "mirror": mirror})
+            })
+        })
+        .take(MOST_GROUPS)
+        .collect()
+}
+
 /// One part the builder can make, or `None` when it is of no known shape, has no size or is
-/// a sweep without a path.
+/// a sweep without a path. In a piece, its `group` is kept when it is one of `groups`.
 ///
 /// # Complexity
 /// O(p) for the p points of a swept part's path, O(1) for any other shape.
-fn clean_part(part: &Value, materials: &[String], limits: &Limits) -> Option<Value> {
+fn clean_part(
+    part: &Value,
+    materials: &[String],
+    groups: &[String],
+    limits: &Limits,
+) -> Option<Value> {
     let shape = part.get("shape")?.as_str()?;
     let known = if limits.piece {
         PIECE_SHAPES.contains(&shape)
@@ -465,18 +533,13 @@ fn clean_part(part: &Value, materials: &[String], limits: &Limits) -> Option<Val
         .and_then(Value::as_str)
         .filter(|a| ["x", "y", "z"].contains(a))
         .unwrap_or("z");
-    let count = part
-        .pointer("/repeat/count")
-        .and_then(Value::as_f64)
-        .filter(|n| n.is_finite())
-        .map_or(1, |n| n.round().clamp(1.0, 40.0) as u64);
     let mirror = part
         .get("mirror")
         .and_then(Value::as_str)
         .filter(|m| ["x", "y"].contains(m))
         .unwrap_or("");
     let own = shape_fields(part, shape, limits)?;
-    let (far, half) = (limits.reach, limits.reach / 2.0);
+    let far = limits.reach;
     let mut clean = json!({
         "id": part.get("id").and_then(Value::as_str).unwrap_or("part"),
         "shape": shape,
@@ -484,14 +547,15 @@ fn clean_part(part: &Value, materials: &[String], limits: &Limits) -> Option<Val
         "at": triple(part.get("at"), (-far, far), 0.0),
         "rot": triple(part.get("rot"), (-360.0, 360.0), 0.0),
         "axis": axis, "material": material, "text": text.trim(),
-        "repeat": {"count": count, "step": triple(part.pointer("/repeat/step"), (-half, half), 0.0)},
+        "repeat": repeat_of(part, limits),
         "mirror": mirror,
     });
-    if limits.piece {
-        let turn = triple(part.pointer("/repeat/turn"), (-360.0, 360.0), 0.0);
-        if let Some(repeat) = clean.get_mut("repeat").and_then(Value::as_object_mut) {
-            repeat.insert("turn".to_owned(), turn);
-        }
+    if let (true, Some(clean)) = (limits.piece, clean.as_object_mut()) {
+        let own = groups
+            .iter()
+            .any(|g| Some(g.as_str()) == part.get("group").and_then(Value::as_str));
+        let group = part.get("group").and_then(Value::as_str).filter(|_| own);
+        clean.insert("group".to_owned(), json!(group.unwrap_or("")));
     }
     if let (Some(clean), Some(own)) = (clean.as_object_mut(), own.as_object()) {
         clean.extend(own.clone());
@@ -551,12 +615,21 @@ fn clean(raw: &Value, piece: bool) -> Result<Value, String> {
         .filter_map(|m| m.get("name")?.as_str().map(str::to_owned))
         .collect();
     let limits = limits(raw.get("units").and_then(Value::as_str), piece);
+    let groups = if piece {
+        clean_groups(raw, &limits)
+    } else {
+        Vec::new()
+    };
+    let group_ids: Vec<String> = groups
+        .iter()
+        .filter_map(|g| g.get("id")?.as_str().map(str::to_owned))
+        .collect();
     let parts: Vec<Value> = raw
         .get("parts")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|p| clean_part(p, &names, &limits))
+        .filter_map(|p| clean_part(p, &names, &group_ids, &limits))
         .take(MOST_PARTS)
         .collect();
     if parts.is_empty() {
@@ -566,9 +639,13 @@ fn clean(raw: &Value, piece: bool) -> Result<Value, String> {
         .get("object")
         .and_then(Value::as_str)
         .unwrap_or("object");
-    Ok(json!({"object": object.trim(), "units": limits.units,
+    let mut clean = json!({"object": object.trim(), "units": limits.units,
         "guessed": raw.get("guessed").cloned().unwrap_or_else(|| json!([])),
-        "materials": materials, "parts": parts}))
+        "materials": materials, "parts": parts});
+    if let (true, Some(fields)) = (piece, clean.as_object_mut()) {
+        fields.insert("groups".to_owned(), Value::Array(groups));
+    }
+    Ok(clean)
 }
 
 /// What the model is told when it picks a reference among pictures found on the internet.

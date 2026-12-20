@@ -883,54 +883,95 @@ fn shell_of(part: &Value) -> Option<Shell> {
     (!shell.triangles.is_empty()).then_some(shell)
 }
 
-/// Every copy of a part where the recipe puts it: turned by `rot`, moved to `at`, repeated
-/// by its step, mirrored to the other side of an axis, and each copy turned once more about
-/// the piece itself.
-///
-/// # Complexity
-/// O(c * v) for c copies of a part of v vertices; c is at most 80.
-fn copies(part: &Value, shell: &Shell) -> Vec<Shell> {
-    let (rot, at) = (point(part.get("rot")), point(part.get("at")));
-    let step = point(part.pointer("/repeat/step"));
-    let turn = point(part.pointer("/repeat/turn"));
-    let count = part
-        .pointer("/repeat/count")
-        .and_then(Value::as_u64)
-        .unwrap_or(1)
-        .clamp(1, 40);
-    let across = match part.get("mirror").and_then(Value::as_str) {
-        Some("x") => Some(0),
-        Some("y") => Some(1),
-        _ => None,
-    };
-    let mut out = Vec::new();
-    for mirrored in [false, true] {
-        if mirrored && across.is_none() {
-            break;
-        }
-        for i in 0..count {
-            let i = i as f64;
-            out.push(
-                shell
-                    .moved(|p| {
-                        let mut q = add(turned(p, rot), add(at, scaled(step, i)));
-                        if let (true, Some(slot)) = (mirrored, across.and_then(|k| q.get_mut(k))) {
-                            *slot = -*slot;
-                        }
-                        turned(q, scaled(turn, i))
-                    })
-                    .outward(),
-            );
+/// How a part or a group is placed: turned by `rot`, moved to `at + step * i`, mirrored across
+/// an axis, and each copy turned once more about the origin of the piece by `turn * i`.
+struct Placing {
+    /// Degrees about x, y, z.
+    rot: Point,
+    /// Where it is put.
+    at: Point,
+    /// What each further copy is moved by.
+    step: Point,
+    /// What each further copy is turned by about the origin, in degrees.
+    turn: Point,
+    /// How many copies, 1 to 40.
+    count: usize,
+    /// The axis (0 for x, 1 for y) a mirrored copy is reflected across.
+    across: Option<usize>,
+}
+
+impl Placing {
+    /// The placing a part or a group of the recipe asks for.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn of(holder: &Value) -> Self {
+        Self {
+            rot: point(holder.get("rot")),
+            at: point(holder.get("at")),
+            step: point(holder.pointer("/repeat/step")),
+            turn: point(holder.pointer("/repeat/turn")),
+            count: holder
+                .pointer("/repeat/count")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .clamp(1, 40) as usize,
+            across: match holder.get("mirror").and_then(Value::as_str) {
+                Some("x") => Some(0),
+                Some("y") => Some(1),
+                _ => None,
+            },
         }
     }
-    out
+
+    /// Every copy of every shell in `shells`, placed. Stops at `limit` copies; the answer says
+    /// whether more were asked for. Each copy faces outward, mirrored or not.
+    ///
+    /// # Complexity
+    /// O(c * v) for c copies (at most `limit`) of shells of v vertices each.
+    fn place(&self, shells: &[Shell], limit: usize) -> (Vec<Shell>, bool) {
+        let sides = if self.across.is_some() { 2 } else { 1 };
+        let asked = shells.len() * self.count * sides;
+        let mut out = Vec::new();
+        'all: for mirrored in [false, true] {
+            if mirrored && self.across.is_none() {
+                break;
+            }
+            for i in 0..self.count {
+                for shell in shells {
+                    if out.len() >= limit {
+                        break 'all;
+                    }
+                    let i = i as f64;
+                    out.push(
+                        shell
+                            .moved(|p| {
+                                let mut q =
+                                    add(turned(p, self.rot), add(self.at, scaled(self.step, i)));
+                                if let (true, Some(slot)) =
+                                    (mirrored, self.across.and_then(|k| q.get_mut(k)))
+                                {
+                                    *slot = -*slot;
+                                }
+                                turned(q, scaled(self.turn, i))
+                            })
+                            .outward(),
+                    );
+                }
+            }
+        }
+        (out, asked > limit)
+    }
 }
 
 /// The piece a cleaned recipe describes: a group for each material, a shell for each copy of
-/// each part. A part of an unknown shape or material is left out.
+/// each part, a part that belongs to a group of the recipe placed and repeated with it. A part
+/// of an unknown shape or material is left out, and so is what would make more than
+/// [`MOST_SHELLS`] shells; each is named in `left_out`.
 ///
 /// # Complexity
-/// O(p * log m + v) for p parts, m materials and v vertices in all.
+/// O(p * log (m + g) + v) for p parts, m materials, g groups and v vertices in all (at most
+/// [`MOST_SHELLS`] shells).
 pub fn build(recipe: &Value) -> Solid {
     let mut groups: Vec<Group> = recipe
         .get("materials")
@@ -947,26 +988,48 @@ pub fn build(recipe: &Value) -> Solid {
         .enumerate()
         .filter_map(|(i, g)| Some((g.material.get("name")?.as_str()?.to_owned(), i)))
         .collect();
-    let mut left_out = Vec::new();
+    let together: BTreeMap<&str, Placing> = recipe
+        .get("groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|g| Some((g.get("id")?.as_str()?, Placing::of(g))))
+        .collect();
+    let (mut left_out, mut made) = (Vec::new(), 0);
     for part in recipe
         .get("parts")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
+        let id = part
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("part")
+            .to_owned();
         let group = part
             .get("material")
             .and_then(Value::as_str)
             .and_then(|name| named.get(name))
             .and_then(|&i| groups.get_mut(i));
-        match (group, shell_of(part)) {
-            (Some(group), Some(shell)) => group.shells.extend(copies(part, &shell)),
-            _ => left_out.push(
-                part.get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("part")
-                    .to_owned(),
-            ),
+        let room = MOST_SHELLS - made;
+        let (Some(group), Some(shell), true) = (group, shell_of(part), room > 0) else {
+            left_out.push(id);
+            continue;
+        };
+        let (mut placed, mut cut) = Placing::of(part).place(&[shell], room);
+        if let Some(around) = part
+            .get("group")
+            .and_then(Value::as_str)
+            .and_then(|name| together.get(name))
+        {
+            let (all, more) = around.place(&placed, room);
+            (placed, cut) = (all, cut || more);
+        }
+        made += placed.len();
+        group.shells.extend(placed);
+        if cut {
+            left_out.push(id);
         }
     }
     Solid {
@@ -1833,11 +1896,7 @@ mod tests {
             json!([1.0, 1.0, 1.0]),
             "an unknown group is no group"
         );
-        let side = part(
-            "box",
-            [1.0; 3],
-            json!({"at": [5, 0, 0], "group": "legs", "mirror": "x"}),
-        );
+        let side = part("box", [1.0; 3], json!({"at": [5, 0, 0], "group": "legs"}));
         let mirrored = json!([{"id": "legs", "mirror": "x"}]);
         let solid = piece_with(mirrored, json!([side]));
         assert_eq!(measured(&solid)["parts"], 2);
