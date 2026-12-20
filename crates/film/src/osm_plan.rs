@@ -188,6 +188,33 @@ pub fn clean_direction(raw: &Value) -> Result<Value, String> {
     )
 }
 
+/// The direction an agent wrote, cleaned ([`clean_direction`]), for the place the request was
+/// read as and the kind of film it is: both were decided before the director wrote, and
+/// neither is the director's to change. Without the kind a news film would be planned as a
+/// walk through the place.
+///
+/// # Complexity
+/// O(s) for s shots.
+pub fn directed(answer: &Value, place: &str, kind: &str) -> Result<Value, String> {
+    let mut answer = answer.clone();
+    if let Some(fields) = answer.as_object_mut() {
+        fields.insert("place".to_owned(), json!(place));
+        fields.insert("kind".to_owned(), json!(kind));
+    }
+    let mut direction = clean_direction(&answer)?;
+    // What a report shows waiting at a kerb is a thing of its event: it stands with the
+    // others at the spot, once, and not along every street of the film.
+    let news = direction.get("kind").and_then(Value::as_str) == Some("news");
+    let objects = direction.get_mut("objects").and_then(Value::as_array_mut);
+    for object in objects.into_iter().flatten().filter(|_| news) {
+        let waits = object.get("place").and_then(Value::as_str) == Some("kerb");
+        if let (true, Some(fields)) = (waits, object.as_object_mut()) {
+            fields.insert("place".to_owned(), json!("scene"));
+        }
+    }
+    Ok(direction)
+}
+
 /// One shot of a direction, or `None` when it says nothing.
 ///
 /// # Complexity
@@ -533,6 +560,28 @@ fn landmark(scene: &Value, focus: &str) -> Option<(Value, String, bool)> {
     Some((camera(from, target, closer, target, 24.0), name, matched))
 }
 
+/// The farthest a camera stands from the front it shows.
+const FRONT_FAR: f64 = 120.0;
+/// A road farther than this from a building is not the street in front of it: it only says
+/// which way the building faces.
+const STREET_NEAR: f64 = 90.0;
+
+/// How far back the camera stands from a front `width` by `height` metres whose road is
+/// `far` metres away: far enough to see the whole front, across the street when the street
+/// is near, and never farther than [`FRONT_FAR`].
+///
+/// # Complexity
+/// O(1).
+fn front_back(width: f64, height: f64, far: f64) -> f64 {
+    // A 20 mm lens on an upright frame sees about as wide as it is far away.
+    let whole = width.max(height * 0.7) * 1.05;
+    if far <= STREET_NEAR {
+        whole.clamp(far + 2.0, FRONT_FAR)
+    } else {
+        whole.clamp(8.0, FRONT_FAR)
+    }
+}
+
 /// The camera that looks at the front of something `width` by `height` metres at `target`,
 /// from the side of `toward` (a point of the road in front of it), far enough back that the
 /// whole front is in the upright frame. Across a narrow street that distance is not there at
@@ -544,8 +593,7 @@ fn landmark(scene: &Value, focus: &str) -> Option<(Value, String, bool)> {
 fn front_view(scene: &Value, target: [f64; 2], toward: [f64; 2], width: f64, height: f64) -> Value {
     let (dx, dy) = (toward[0] - target[0], toward[1] - target[1]);
     let far = dx.hypot(dy).max(1.0);
-    // A 20 mm lens on an upright frame sees about as wide as it is far away.
-    let back = (width.max(height * 0.7) * 1.05).clamp(far + 2.0, 120.0);
+    let back = front_back(width, height, far);
     let spot = [target[0] + dx / far * back, target[1] + dy / far * back];
     // Over the roofs opposite as soon as it must stand behind them.
     let lifted = if back > far + 6.0 {
@@ -1062,6 +1110,92 @@ fn road_near(scene: &Value, near: [f64; 2]) -> Option<(Vec<[f64; 2]>, f64, f64)>
     best.map(|(_, pts, w, run)| (pts, w, run))
 }
 
+/// The words of a name that tell one road or place from another: in lower case, without the
+/// words every street has.
+///
+/// # Complexity
+/// O(n) in the name.
+fn telling_words(name: &str) -> Vec<String> {
+    name.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .filter(|w| !["jalan", "jln", "gang", "raya", "street", "road", "the"].contains(w))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// True when the name of a street is two or more telling words that are all among `said`,
+/// the telling words of a place.
+///
+/// # Complexity
+/// O(w * s) for the words of both.
+fn names_street(street: &str, said: &[String]) -> bool {
+    let words = telling_words(street);
+    words.len() >= 2 && words.iter().all(|word| said.contains(word))
+}
+
+/// Where the event of a report is staged, said for the person who made the film: in the
+/// street its place names, or, as the map does not hold the address, on the road nearest
+/// the middle of the place.
+///
+/// # Complexity
+/// O(R * w) for R roads of w words.
+pub fn staged_note(scene: &Value, named: &str) -> String {
+    let said = telling_words(named);
+    let street = scene["roads"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| driven(r) && r["w"].as_f64().unwrap_or(0.0) >= 3.0)
+        .filter_map(|r| r["name"].as_str())
+        .find(|name| names_street(name, &said));
+    match street {
+        Some(name) => format!("the event is staged in the street '{name}', which the place names"),
+        None => "the event is staged on the road nearest the middle of the place: the map \
+                 does not hold its exact address"
+            .to_owned(),
+    }
+}
+
+/// The street a report names: a road for cars whose name is two or more telling words that
+/// are all among the words of `named`, the place of the report ("Perumahan Pesona Khayangan
+/// Mungil, Depok" names the street "Pesona Mungil"). Of several the one nearest the middle
+/// that is long enough for a row of things, with how far along it its nearest point is. A
+/// street of one word is not taken: half the roads of a town carry the town's name.
+///
+/// # Complexity
+/// O(R * w + P) for R roads of w words and P road points.
+fn road_named(scene: &Value, named: &str) -> Option<(Vec<[f64; 2]>, f64, f64)> {
+    let said = telling_words(named);
+    let mut best: Option<(f64, Vec<[f64; 2]>, f64, f64)> = None;
+    for r in scene["roads"].as_array()?.iter().filter(|r| driven(r)) {
+        let w = r["w"].as_f64().unwrap_or(0.0);
+        if w < 3.0 || !names_street(r["name"].as_str().unwrap_or(""), &said) {
+            continue;
+        }
+        let pts = line(&r["pts"]);
+        let (mut run, mut near) = (0.0, (f64::INFINITY, 0.0));
+        for s in pts.windows(2) {
+            let (Some(a), Some(b)) = (s.first(), s.get(1)) else {
+                continue;
+            };
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let (q, u) = on_segment([0.0, 0.0], *a, *b);
+            let d = q[0].hypot(q[1]);
+            if d < near.0 {
+                near = (d, run + len * u);
+            }
+            run += len;
+        }
+        // A stub of a street has no room for the row and the cameras at its ends.
+        let d = near.0 + if run < 40.0 { 1000.0 } else { 0.0 };
+        if best.as_ref().is_none_or(|found| d < found.0) {
+            best = Some((d, pts, w, near.1));
+        }
+    }
+    best.map(|(_, pts, w, here)| (pts, w, here))
+}
+
 /// How far before the middle of an event's spot its row of things begins, in metres.
 const ROW_BACK: f64 = 8.0;
 /// The room left between two things of the row, in metres.
@@ -1103,14 +1237,15 @@ impl Spot {
     }
 }
 
-/// The spot of an event in a place: the road for cars nearest the middle of the place (the
-/// place a report names is its middle), at the kerb that has more open ground for a row of
-/// things. `None` when the place has no such road.
+/// The spot of an event in a place called `named`: the street the name itself names
+/// ([`road_named`]), else the road for cars nearest the middle of the place (the place a
+/// report names is its middle), at the kerb that has more open ground for a row of things.
+/// `None` when the place has no such road.
 ///
 /// # Complexity
-/// O(P) for P road points, then O(1) expected for the places tried.
-fn event_spot(scene: &Value, ground: &Ground) -> Option<Spot> {
-    let (road, width, here) = road_near(scene, [0.0, 0.0])?;
+/// O(R * w + P) for the roads and their points, then O(1) expected for the places tried.
+fn event_spot(scene: &Value, ground: &Ground, named: &str) -> Option<Spot> {
+    let (road, width, here) = road_named(scene, named).or_else(|| road_near(scene, [0.0, 0.0]))?;
     // The row begins before the middle and runs on past it: both ends stay on the road.
     let total: f64 = road
         .windows(2)
@@ -1453,7 +1588,11 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
     let ground = Ground::of(scene);
     // A news film is shot at the spot of its event: every street shot is a view of that spot.
     let news = direction["kind"] == "news";
-    let spot = news.then(|| event_spot(scene, &ground)).flatten();
+    let named = direction["place"].as_str().unwrap_or("");
+    let spot = news.then(|| event_spot(scene, &ground, named)).flatten();
+    if spot.is_some() {
+        notes.push(staged_note(scene, named));
+    }
     let mut wides = 0;
     let shots: Vec<Value> = direction["shots"]
         .as_array()
@@ -1593,18 +1732,24 @@ struct SceneThing {
 }
 
 /// The camera that shows one thing of an event's spot alone: from the road, far enough that
-/// it fits the upright frame ([`close_distance`]). A long thing is seen from along the road, a
-/// little toward it, a three-quarter view; a figure, a post or a thin thing that lies along
-/// the kerb (a tape, a fence: from its end it is a line) from the road in front of it.
-/// `end` is the end of the thing the camera stands at (1.0 ahead along the road, -1.0
-/// behind), and a thing shown `again` (times before) is shown a step closer, so no two shots
-/// of one thing are the same picture.
+/// it fits the upright frame ([`close_distance`]). It stands out on the road as far as the
+/// road is wide, and only then along it: the things of a row stand beside the one shown, not
+/// behind it one over the other, and the houses beyond the kerb are its background. A figure,
+/// a post or a thin thing that lies along the kerb (a tape, a fence: from its end it is a
+/// line) is seen from in front. `end` is the end of the thing the camera stands at (1.0 ahead
+/// along the road, -1.0 behind), and a thing shown `again` (times before) is shown a step
+/// closer, so no two shots of one thing are the same picture. `side` and `width` are the kerb
+/// the thing stands at and how wide the road is.
 ///
 /// # Complexity
 /// O(1).
-fn close_view(thing: &SceneThing, side: f64, (end, again): (f64, usize)) -> Value {
+fn close_view(thing: &SceneThing, (side, width): (f64, f64), (end, again): (f64, usize)) -> Value {
     let flat = thing.tall > thing.long * 1.6 || (thing.wide < 0.7 && thing.long > 1.5);
-    let (ahead, out) = if flat { (0.45, 0.9) } else { (0.93, 0.37) };
+    let far = close_distance(thing.long, thing.tall) * (1.0 - 0.18 * again.min(2) as f64);
+    // Never past the kerb opposite, where a house may stand.
+    let most = (width + 1.0).max(2.0) / far;
+    let out = if flat { 0.9_f64 } else { 0.8 }.min(most);
+    let ahead = (1.0 - out * out).max(0.0).sqrt();
     let (at, a) = (thing.at, thing.a);
     let stand = |d: f64| {
         let (along, toward) = (d * ahead * end, -side * d * out);
@@ -1614,7 +1759,6 @@ fn close_view(thing: &SceneThing, side: f64, (end, again): (f64, usize)) -> Valu
             1.5,
         ]
     };
-    let far = close_distance(thing.long, thing.tall) * (1.0 - 0.18 * again.min(2) as f64);
     let look = [at[0], at[1], thing.tall * 0.55];
     camera(stand(far), look, stand(far * 0.82), look, 32.0)
 }
@@ -1735,7 +1879,7 @@ fn frame_spot(
                 close += 1;
                 things
                     .get(which)
-                    .map(|thing| close_view(thing, spot.side, (end, again)))
+                    .map(|thing| close_view(thing, (spot.side, spot.width), (end, again)))
             }
             None => {
                 wide += 1;
@@ -1765,7 +1909,12 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
     let mut closed: Vec<usize> = Vec::new();
     // The spot of an event, the things that stand at it, and where their row runs from and
     // to along the road.
-    let spot = event_spot(scene, &ground);
+    let named = spec
+        .pointer("/areas/place/query")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let spot = event_spot(scene, &ground, &named);
     let mut things: Vec<SceneThing> = Vec::new();
     let mut row: Option<(f64, f64)> = None;
     let mut looks = picture_spots(spec);
@@ -1980,15 +2129,27 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                         taken.push(thing.at, thing.long / 2.0 + 1.5, 0);
                     }
                     // The first clear place beside the road at `d` metres along it, on `side`.
+                    // A thing that waits at the kerb lies along it and is judged by its real
+                    // footprint: close to the road, and no end of it in a wall.
+                    let (long, wide) = (size(0).max(size(1)), size(0).min(size(1)));
                     let beside = |d: f64, side: f64, taken: &mut Taken| {
                         let (p, a) = along(&road, d)?;
-                        let at = [1.2, 2.0, 3.0, 4.2]
-                            .iter()
-                            .map(|extra| {
-                                let off = side * (w / 2.0 + radius + extra);
-                                [p[0] + a.sin() * off, p[1] - a.cos() * off]
-                            })
-                            .find(|at| ground.free(taken, *at, radius))?;
+                        let stand = |gap: f64| {
+                            let off = side * (w / 2.0 + gap);
+                            [p[0] + a.sin() * off, p[1] - a.cos() * off]
+                        };
+                        let at = if place == "roadside" {
+                            [1.2, 2.0, 3.0, 4.2]
+                                .iter()
+                                .map(|extra| stand(radius + extra))
+                                .find(|at| ground.free(taken, *at, radius))?
+                        } else {
+                            let half = (long / 2.0, wide / 2.0);
+                            [0.4, 0.9, 1.6, 2.6]
+                                .iter()
+                                .map(|extra| stand(wide / 2.0 + extra))
+                                .find(|at| footprint_free(&ground, taken, *at, a, half))?
+                        };
                         taken.push(at, radius, 0);
                         Some((at, a))
                     };
@@ -2338,6 +2499,41 @@ mod tests {
     }
 
     #[test]
+    fn a_thing_waiting_at_the_kerb_has_no_end_in_a_wall() {
+        // A street with a wall right at the road on one side, and houses `gap` metres back
+        // from it on the other.
+        let street = |gap: f64| {
+            json!({
+                "buildings": [
+                    {"pts": [[-150.0, 10.5 + gap], [150.0, 10.5 + gap], [150.0, 40.0], [-150.0, 40.0]], "h": 8.0},
+                    {"pts": [[-150.0, -0.7], [150.0, -0.7], [150.0, -30.0], [-150.0, -30.0]], "h": 8.0}],
+                "roads": [{"kind": "primary", "w": 11.0, "tunnel": false, "pts": [[-150, 5], [0, 5], [150, 5]]}],
+                "landmarks": [], "parks": [], "entrances": []})
+        };
+        let direction = json!({"place": "Somewhere", "light": "noon", "title": ["t"], "objects": [],
+            "shots": [{"view": "street", "focus": "", "subject": "",
+                "narration": "Sebuah mobil menunggu di tepi jalan."}]});
+        let car = [json!({"name": "mobil", "place": "kerb", "kind": "model",
+            "file": "/lib/car/model.glb", "size_m": [1.8, 4.5, 1.5], "count": 2})];
+        let parked = |gap: f64| {
+            let s = street(gap);
+            let mut spec = plan_spec(&direction, &s, 350.0);
+            place_objects(&mut spec, &s, &car);
+            stands(&spec["shots"][0], "kerb")
+        };
+        // Three metres of pavement: the car stands in it, lengthwise, clear of road and wall.
+        let room = parked(3.0);
+        assert!(!room.is_empty());
+        assert!(
+            room.iter()
+                .all(|at| at[1] - 0.9 > 10.5 && at[1] + 0.9 < 13.5),
+            "{room:?}"
+        );
+        // Half a metre: no car at all, rather than one with its side in the wall.
+        assert!(parked(0.5).is_empty());
+    }
+
+    #[test]
     fn a_news_film_is_shot_at_the_one_spot_where_its_things_stand_together() {
         let s = scene();
         let mut spec = plan_spec(&case_direction(), &s, 350.0);
@@ -2414,6 +2610,91 @@ mod tests {
             shots.get(2).unwrap_or(&Value::Null)["camera"]["lens"],
             json!(32.0)
         );
+    }
+
+    #[test]
+    fn a_report_is_staged_in_the_street_its_place_names() {
+        // The middle of the place lies by a wide road; the estate's own street is 80 m off.
+        let mut place = scene();
+        let roads = json!([
+            {"pts": [[-100, 5], [100, 5]], "w": 9.0, "kind": "secondary", "name": "Jalan Juanda"},
+            {"pts": [[-60, 80], [60, 80]], "w": 5.5, "kind": "residential", "name": "Pesona Mungil"},
+            {"pts": [[-60, 200], [-50, 200]], "w": 5.5, "kind": "residential", "name": "Pesona Mungil"},
+            {"pts": [[-60, 40], [60, 40]], "w": 5.5, "kind": "residential", "name": "Depok"},
+            {"pts": [[-60, 60], [60, 60]], "w": 5.5, "kind": "footway", "name": "Pesona Mungil"}]);
+        if let Some(fields) = place.as_object_mut() {
+            fields.insert("roads".to_owned(), roads);
+            fields.insert("buildings".to_owned(), json!([]));
+        }
+        let ground = Ground::of(&place);
+        let on = |named: &str| {
+            event_spot(&place, &ground, named)
+                .and_then(|spot| spot.road.first().copied())
+                .unwrap_or_default()
+        };
+        // The street of two telling words, in its long stretch, not the footway of that name.
+        let named = "Perumahan Pesona Khayangan Mungil, Sukmajaya, Depok";
+        assert_eq!(on(named), [-60.0, 80.0]);
+        // A street of one word is not what a place of that word names: the nearest road is.
+        assert_eq!(on("Sukmajaya, Depok"), [-100.0, 5.0]);
+        assert_eq!(on(""), [-100.0, 5.0]);
+        assert_eq!(
+            telling_words("Jalan Raya Pesona-Mungil 2"),
+            ["pesona", "mungil"]
+        );
+        // The person is told which it was.
+        assert!(staged_note(&place, named).contains("in the street 'Pesona Mungil'"));
+        assert!(staged_note(&place, "Depok").contains("does not hold its exact address"));
+    }
+
+    #[test]
+    fn a_building_far_from_the_main_road_is_still_filmed_from_its_front() {
+        // A shophouse 165 m from the main road once asked for a camera at least 167 m and
+        // at most 120 m away, and the film stopped there.
+        assert!((front_back(12.0, 8.0, 165.0) - 12.6).abs() < 1e-9);
+        assert!((front_back(400.0, 8.0, 165.0) - FRONT_FAR).abs() < 1e-9);
+        assert!((front_back(2.0, 2.0, 500.0) - 8.0).abs() < 1e-9);
+        // A street that is near is still crossed.
+        assert!((front_back(12.0, 8.0, 20.0) - 22.0).abs() < 1e-9);
+        assert!((front_back(12.0, 8.0, STREET_NEAR) - 92.0).abs() < 1e-9);
+        let view = front_view(&scene(), [0.0, 0.0], [165.0, 0.0], 12.0, 8.0);
+        let from = view["from"].as_array().cloned().unwrap_or_default();
+        let x = from.first().and_then(Value::as_f64).unwrap_or(f64::NAN);
+        assert!((x - 12.6 * SCALE).abs() < 1e-6, "{view}");
+    }
+
+    #[test]
+    fn the_kind_of_film_decided_from_the_request_reaches_the_plan() {
+        // What the director answers has no kind, and may name another place.
+        let answer = json!({"place": "Elsewhere", "light": "noon", "title": ["t"],
+            "shots": [{"narration": "Polisi menyita sebuah mobil.", "view": "street",
+                "focus": "", "subject": ""}]});
+        let news = directed(&answer, "Depok", "news").unwrap_or_default();
+        assert_eq!(
+            (news["kind"].as_str(), news["place"].as_str()),
+            (Some("news"), Some("Depok"))
+        );
+        // A thing a report has waiting at a kerb stands at the spot of the event instead.
+        let mut with_car = answer.clone();
+        with_car["objects"] = json!([
+            {"name": "police car", "place": "kerb", "looks": "white and blue"},
+            {"name": "street lamp", "place": "roadside", "looks": "a lamp"}]);
+        let places = |kind: &str| -> Vec<String> {
+            directed(&with_car, "Depok", kind).unwrap_or_default()["objects"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|o| o["place"].as_str().map(str::to_owned))
+                .collect()
+        };
+        assert_eq!(places("news"), ["scene", "roadside"]);
+        assert_eq!(places("place"), ["kerb", "roadside"]);
+        // So the street shot of a report is a view of the spot, not a walk with traffic.
+        let shot = plan_spec(&news, &scene(), 350.0)["shots"][0].clone();
+        assert_eq!(shot["wide"], json!(0));
+        let guide = directed(&answer, "Depok", "nonsense").unwrap_or_default();
+        assert_eq!(guide["kind"], json!("place"));
+        assert!(directed(&json!({"shots": []}), "Depok", "news").is_err());
     }
 
     #[test]
@@ -2526,11 +2807,22 @@ mod tests {
             tall: 1.1,
             ..car.clone()
         };
-        let square = metres(&close_view(&tape, 1.0, (1.0, 0))["from"]).unwrap_or_default();
+        let street = (1.0, 6.0);
+        let square = metres(&close_view(&tape, street, (1.0, 0))["from"]).unwrap_or_default();
         assert!((square[1] - 0.0).abs() > (square[0] - 10.0).abs());
         let eye = |end: f64, again: usize| {
-            metres(&close_view(&car, 1.0, (end, again))["from"]).unwrap_or_default()
+            metres(&close_view(&car, street, (end, again))["from"]).unwrap_or_default()
         };
+        // On a street of usual width it stands out on the road more than along it, so the
+        // next thing of the row is beside the car and not behind it; never past the far kerb.
+        let out = eye(1.0, 0)[1];
+        assert!(
+            out > (eye(1.0, 0)[0] - 10.0).abs() && out <= 7.0 + 1e-9,
+            "{out}"
+        );
+        // In a lane it cannot stand out, and looks along the lane instead.
+        let lane = metres(&close_view(&car, (1.0, 2.5), (1.0, 0))["from"]).unwrap_or_default();
+        assert!(lane[1] <= 3.5 + 1e-9 && (lane[0] - 10.0) > lane[1]);
         assert!(eye(1.0, 0)[0] > 10.0 && eye(-1.0, 0)[0] < 10.0);
         // From the road's side of the kerb (the left of a thing at the right-hand kerb).
         assert!(eye(1.0, 0)[1] > 0.0 && eye(-1.0, 0)[1] > 0.0);

@@ -214,13 +214,13 @@ impl mcp::Remote for Lazy {
 fn direct(args: &[String]) -> Result<String, String> {
     use sanggar_app::tools::{SystemTools, Tools};
     use sanggar_film::osm_plan::{
-        PLACE_SKILL, clean_direction, direction_schema, director_skill, map_facts, place_schema,
+        PLACE_SKILL, directed, direction_schema, director_skill, map_facts, place_schema,
     };
     let word = |i: usize| {
         args.get(i)
             .ok_or("usage: film direct \"<request>\" <out> [--radius m]")
     };
-    let (request, out) = (word(1)?, PathBuf::from(word(2)?));
+    let (request, out) = (&request_read(word(1)?)?, PathBuf::from(word(2)?));
     let home = default_home().ok_or("no studio folder: set SANGGAR_HOME")?;
     let tools = SystemTools::find(&home);
     let ask = |skill: &str, topic: &str, schema: &Value| -> Result<Value, String> {
@@ -237,10 +237,26 @@ fn direct(args: &[String]) -> Result<String, String> {
         .position(|a| a == "--osm")
         .and_then(|i| args.get(i + 1))
         .map_or_else(sanggar_film::cli::default_osm, PathBuf::from);
+    let kind = first.get("kind").and_then(Value::as_str).unwrap_or("place");
+    sanggar_film::steps::say(&format!(
+        "The request is read as {}: {place}",
+        if kind == "news" {
+            "a news report, told at its place"
+        } else {
+            "a film about a place"
+        }
+    ));
     let area = serde_json::json!({"query": place, "radius": 350.0});
     let scene =
         sanggar_film::osm::area_scene(&area, &cache.join("data"), &mut sanggar_film::osm::http)?;
     let facts = map_facts(&scene);
+    let count = |key: &str| scene.get(key).and_then(Value::as_array).map_or(0, Vec::len);
+    sanggar_film::steps::say(&format!(
+        "The map of the place is read: {} buildings, {} roads, {} named places",
+        count("buildings"),
+        count("roads"),
+        count("landmarks")
+    ));
     // What the library holds is said, so a thing is asked for again by its very name.
     let library = home.join("objects");
     let held = sanggar_film::models::library_names(&library);
@@ -254,13 +270,9 @@ fn direct(args: &[String]) -> Result<String, String> {
         }
     );
     // A news report is told by the reporter at its place; anything else by the guide.
-    let kind = first.get("kind").and_then(Value::as_str).unwrap_or("place");
     let skill = director_skill(kind);
-    let mut value = ask(skill, &topic, &direction_schema())?;
-    if let Some(fields) = value.as_object_mut() {
-        fields.insert("place".to_owned(), serde_json::json!(place));
-    }
-    let mut direction = clean_direction(&value)?;
+    sanggar_film::steps::say("The director writes the shots and lists what must be built");
+    let mut direction = directed(&ask(skill, &topic, &direction_schema())?, place, kind)?;
     // The same loop as for stories: what a sentence names must be in its picture. Sentences
     // that name what this film cannot show go back to the model once, with the reason.
     // A news sentence is a fact of the report and is never rewritten to fit the picture.
@@ -275,13 +287,20 @@ fn direct(args: &[String]) -> Result<String, String> {
              the picture cannot show; say something the view does show instead:\n{}",
             unshown.join("\n")
         );
-        let mut second = ask(skill, &again, &direction_schema())?;
-        if let Some(fields) = second.as_object_mut() {
-            fields.insert("place".to_owned(), serde_json::json!(place));
-        }
-        direction = clean_direction(&second)?;
+        direction = directed(&ask(skill, &again, &direction_schema())?, place, kind)?;
     }
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let listed = |key: &str| direction.get(key).and_then(Value::as_array);
+    sanggar_film::steps::say(&format!(
+        "The director wrote {} shots and asks for: {}",
+        listed("shots").map_or(0, Vec::len),
+        listed("objects")
+            .into_iter()
+            .flatten()
+            .filter_map(|o| o.get("name").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
     // Every object the director asked for is built once and kept in the studio's library.
     for wanted in direction
         .get("objects")
@@ -297,9 +316,20 @@ fn direct(args: &[String]) -> Result<String, String> {
             .ok()
             .and_then(|card| serde_json::from_str::<Value>(&card).ok())
             .is_some_and(|card| !sanggar_film::models::is_stale(&card));
-        if fresh || text("name").trim().is_empty() {
+        if text("name").trim().is_empty() {
             continue;
         }
+        if fresh {
+            sanggar_film::steps::say(&format!(
+                "'{}': already in the studio's library",
+                text("name")
+            ));
+            continue;
+        }
+        sanggar_film::steps::say(&format!(
+            "'{}': looking for a ready-made model, on this Mac and on Sketchfab",
+            text("name")
+        ));
         let what = format!("{} ({})", text("name"), text("looks"));
         // Where a named building stands, so its street photographs can be found.
         let at = scene
@@ -337,17 +367,32 @@ fn direct(args: &[String]) -> Result<String, String> {
             at.as_deref().unwrap_or(""),
         ]
         .map(str::to_owned);
-        if let Err(why) = object(&asked) {
-            writeln!(
-                io::stderr(),
-                "object '{}' was not built: {why}",
-                text("name")
-            )
-            .map_err(|e| e.to_string())?;
+        match object(&asked) {
+            Ok(done) => {
+                let card = std::fs::read_to_string(folder.join("object.json"))
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    .unwrap_or(Value::Null);
+                sanggar_film::steps::say(&format!(
+                    "'{}': {}",
+                    text("name"),
+                    outcome_line(&done, &card)
+                ));
+            }
+            Err(why) => {
+                sanggar_film::steps::say(&format!("'{}' was not built: {why}", text("name")));
+                writeln!(
+                    io::stderr(),
+                    "object '{}' was not built: {why}",
+                    text("name")
+                )
+                .map_err(|e| e.to_string())?;
+            }
         }
     }
     let file = out.join("direction.json");
     std::fs::write(&file, direction.to_string()).map_err(|e| e.to_string())?;
+    sanggar_film::steps::say("Everything is put in its place on the map, and the layout checked");
     let mut place = vec![
         "place".to_owned(),
         file.display().to_string(),
@@ -356,7 +401,88 @@ fn direct(args: &[String]) -> Result<String, String> {
         library.display().to_string(),
     ];
     place.extend(args.iter().skip(3).cloned());
-    sanggar_film::cli::run(&place)
+    let placed = sanggar_film::cli::run(&place)?;
+    // Where a report is staged is worth a line to whoever waits.
+    let planned: Value = std::fs::read_to_string(out.join("spec.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null);
+    for note in planned
+        .get("notes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|note| note.starts_with("the event is staged"))
+    {
+        sanggar_film::steps::say(&format!("  {note}"));
+    }
+    Ok(placed)
+}
+
+/// The request as the director is given it: when it holds a link, the report at the link is
+/// read and written out under the person's own words ([`sanggar_film::report`]). A link that
+/// cannot be read stops the film, unless the person's own words say enough without it.
+///
+/// # Complexity
+/// O(n) in the page; the network dominates.
+fn request_read(request: &str) -> Result<String, String> {
+    use sanggar_film::{report, steps};
+    let Some(link) = report::link_in(request) else {
+        return Ok(request.to_owned());
+    };
+    steps::say("The link in the request is opened and the report read");
+    match report::read(link, &mut report::fetch) {
+        Ok((found, said)) => {
+            steps::say(&format!(
+                "  the report is read: \"{}\", {} paragraphs",
+                found.title,
+                found.paragraphs.len()
+            ));
+            Ok(report::with_report(request, &said).unwrap_or_else(|| request.to_owned()))
+        }
+        Err(why) if report::enough_without(request) => {
+            steps::say(&format!(
+                "  the report could not be read ({why}): the film is made from your own words"
+            ));
+            Ok(report::own_words(request))
+        }
+        Err(why) => Err(format!(
+            "the report at the link could not be read ({why}). Paste its text instead of the link."
+        )),
+    }
+}
+
+/// What became of an object, as one line for the person who waits. A thing the studio drew
+/// says whether its review passed, from its `card`; a ready-made one says the first line of
+/// what `film object` answered, with a long path shortened to the name of its file.
+///
+/// # Complexity
+/// O(n) in the answer.
+fn outcome_line(done: &str, card: &Value) -> String {
+    if card.get("source").and_then(Value::as_str) == Some("recipe") {
+        let score = card.get("score").and_then(Value::as_u64).unwrap_or(0);
+        return if card.get("good") == Some(&Value::Bool(true)) {
+            format!("drawn by the studio, and its review passed ({score} of 100)")
+        } else {
+            format!(
+                "drawn by the studio, but its review did not pass ({score} of 100, {} \
+                 needed): the film shows a rough stand-in",
+                sanggar_film::recipe::PASSES
+            )
+        };
+    }
+    let first = done.lines().next().unwrap_or("").trim();
+    match first.rsplit_once(": ") {
+        Some((what, path)) if path.starts_with('/') => {
+            let file = Path::new(path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            format!("{what} ({file})")
+        }
+        _ => first.to_owned(),
+    }
 }
 
 /// The studio's assets folder: the Kenney and Quaternius packs live in it.
@@ -557,6 +683,11 @@ fn ready_made(
             let searches = models::clean_searches(&written, what);
             match models::search_sketchfab(&key, &searches, out, 9) {
                 Ok(found) => {
+                    sanggar_film::steps::say(&format!(
+                        "  Sketchfab was searched for {}: {} models to look at",
+                        searches.join(", "),
+                        found.len()
+                    ));
                     notes.push(
                         serde_json::json!({"sketchfab_searches": searches, "found": found.len()}),
                     );
@@ -592,10 +723,19 @@ fn ready_made(
         &pictures,
         &recipe::pick_schema(),
     ))?;
-    notes.push(serde_json::json!({"models": pick, "candidates": listed}));
     let chosen = recipe::passing(&pick, shown.len())
         .filter(|_| score_of(&pick) >= models::MODEL_SCORE)
         .and_then(|n| shown.get(n));
+    sanggar_film::steps::say(&format!(
+        "  {} pictures of models were looked at: {}. {}",
+        shown.len(),
+        chosen.map_or_else(
+            || "none is the thing".to_owned(),
+            |(_, candidate)| format!("chosen, {}", candidate.label())
+        ),
+        pick.get("why").and_then(Value::as_str).unwrap_or("")
+    ));
+    notes.push(serde_json::json!({"models": pick, "candidates": listed}));
     let Some((_, candidate)) = chosen else {
         return Ok(None);
     };
@@ -802,6 +942,14 @@ fn object(args: &[String]) -> Result<String, String> {
     }
 
     // 2. The recipe, then rounds of build, look, correct.
+    sanggar_film::steps::say(&format!(
+        "  no ready-made model fits: it is drawn by the studio{}",
+        if reference.is_some() {
+            ", from a reference picture"
+        } else {
+            ""
+        }
+    ));
     let schema = recipe::recipe_schema();
     let set_in = if wanted.film.is_empty() {
         String::new()
@@ -869,6 +1017,10 @@ fn object(args: &[String]) -> Result<String, String> {
         };
         good = review.get("good").and_then(Value::as_bool) == Some(true);
         let score = recipe::review_score(&review);
+        sanggar_film::steps::say(&format!(
+            "  drawn by the studio, round {round}: scored {score} of 100{}",
+            if good { ", nothing left to fix" } else { "" }
+        ));
         notes.push(
             serde_json::json!({"round": round, "good": good, "score": score,
             "differences": review.get("differences")}),
@@ -1173,6 +1325,14 @@ fn shoot(args: &[String]) -> Result<String, String> {
             .map(with_id)
             .collect();
         log.push(serde_json::json!({"round": round, "answer": answer}));
+        sanggar_film::steps::say(&format!(
+            "  round {round}, every shot scored of 100: {}",
+            answers
+                .iter()
+                .map(|(id, said)| format!("{id} {}", camera::score_of(said)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
         // The last round only judges: a move that is not looked at again is not applied.
         let moves: Vec<(String, camera::Move)> = if round == rounds {
             Vec::new()
@@ -1284,6 +1444,20 @@ fn progress(out: &Path, state: &str, stage: usize, note: &str) {
     let _ = std::fs::write(out.join("progress.json"), line.to_string());
 }
 
+/// What to say when a stage of the film broke the program itself: that it is a fault of the
+/// studio, and what the program said as it broke.
+///
+/// # Complexity
+/// O(n) in the message.
+fn fault_words(fault: &(dyn std::any::Any + Send)) -> String {
+    let said = fault
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| fault.downcast_ref::<String>().cloned())
+        .unwrap_or_default();
+    format!("a fault in the studio's own program, not in your request: {said}")
+}
+
 /// `film make "<request>" <out>`: the whole place film in one go: direct, place, resolve (the
 /// voice of this Mac), shoot, render, grade and assemble. `<out>/progress.json` tells how far
 /// it has come and `<out>/film.mp4` is the result.
@@ -1298,8 +1472,16 @@ fn make(args: &[String]) -> Result<String, String> {
     let text = |s: &str| s.to_owned();
     let spec = out.join("spec.json").display().to_string();
     let folder = out.display().to_string();
+    // What is being done is also said line by line, for the page that waits.
+    let _ = std::fs::create_dir_all(&out);
+    sanggar_film::steps::to(&out.join("steps.log"));
     let go = |stage: usize| -> Result<String, String> {
         progress(&out, "working", stage, "");
+        sanggar_film::steps::say(&format!(
+            "Step {stage} of {}: {}",
+            STAGES.len(),
+            STAGES.get(stage.saturating_sub(1)).copied().unwrap_or("")
+        ));
         match stage {
             1 => direct(&["direct".into(), request.clone(), folder.clone()]),
             2 => sanggar_film::cli::run(&[text("resolve"), spec.clone(), folder.clone()]),
@@ -1311,17 +1493,25 @@ fn make(args: &[String]) -> Result<String, String> {
     };
     let mut said = String::new();
     for stage in 1..=STAGES.len() {
-        match go(stage) {
+        // A fault of the program itself is told like any other failure, with its reason.
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| go(stage)))
+            .unwrap_or_else(|fault| Err(fault_words(fault.as_ref())));
+        match done {
             // The gate and the colourist only advise: a film that is not perfect is still a film.
-            Err(why) if stage == 3 || stage == 5 => said = format!("{said}\n{why}"),
+            Err(why) if stage == 3 || stage == 5 => {
+                sanggar_film::steps::say(&format!("This check was skipped: {why}"));
+                said = format!("{said}\n{why}");
+            }
             Err(why) => {
                 progress(&out, "failed", stage, &why);
+                sanggar_film::steps::say(&format!("Stopped: {why}"));
                 return Err(why);
             }
             Ok(note) => said = format!("{said}\n{note}"),
         }
     }
     progress(&out, "done", STAGES.len(), "");
+    sanggar_film::steps::say("The film is ready.");
     Ok(format!("{}{said}", out.join("film.mp4").display()))
 }
 
@@ -1365,6 +1555,49 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_became_of_a_thing_is_said_in_one_line_and_a_drawing_that_failed_is_not_hidden() {
+        let pack = serde_json::json!({"source": "model pack", "good": true});
+        assert_eq!(
+            outcome_line(
+                "ready-made model from the packs: /a/b/light-curved.glb\n{}",
+                &pack
+            ),
+            "ready-made model from the packs (light-curved)"
+        );
+        assert_eq!(
+            outcome_line(
+                "ready-made model from Sketchfab: A house (https://x/y)",
+                &pack
+            ),
+            "ready-made model from Sketchfab: A house (https://x/y)"
+        );
+        let passed = serde_json::json!({"source": "recipe", "good": true, "score": 88});
+        assert_eq!(
+            outcome_line("/a/b/recipe.json", &passed),
+            "drawn by the studio, and its review passed (88 of 100)"
+        );
+        let rough = serde_json::json!({"source": "recipe", "good": false, "score": 68});
+        let said = outcome_line("/a/b/recipe.json", &rough);
+        assert!(said.contains("did not pass (68 of 100, 70 needed)") && said.contains("rough"));
+    }
+
+    #[test]
+    fn a_fault_of_the_program_is_told_as_the_studios_own_with_what_it_said() {
+        let broke = std::panic::catch_unwind(|| {
+            let (low, high) = (std::hint::black_box(9.0_f64), std::hint::black_box(1.0_f64));
+            5.0_f64.clamp(low, high)
+        });
+        let said = broke.map_or_else(|fault| fault_words(fault.as_ref()), |n| n.to_string());
+        assert!(
+            said.starts_with("a fault in the studio's own program"),
+            "{said}"
+        );
+        assert!(said.contains("min > max"), "{said}");
+        let other: Box<dyn std::any::Any + Send> = Box::new(7_u8);
+        assert!(fault_words(other.as_ref()).ends_with("request: "));
+    }
 
     #[test]
     fn progress_names_the_stage_and_what_it_is_for_whoever_waits() {

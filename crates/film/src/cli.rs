@@ -7,6 +7,7 @@
 //! film resolve  <spec.json> <out> [--osm <dir>]     narrate, real maps -> <out>/resolved.json
 //! film render   <out> [shot ids...]                 Blender draws the frames
 //! film assemble <out> [shot ids...]                 titles, subtitles, voice, final cut
+//! film report   <link>                              what the studio reads of a news report at a link
 //! ```
 
 use std::fs;
@@ -15,7 +16,9 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::{assemble, beats, mapdata, models, narrate, objects, osm, osm_plan, terrain};
+use crate::{
+    assemble, beats, mapdata, models, narrate, objects, osm, osm_plan, report, steps, terrain,
+};
 
 /// Reads a JSON file.
 ///
@@ -269,7 +272,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 .unwrap_or_else(|_| "/Applications/Blender.app/Contents/MacOS/Blender".to_owned());
             let script =
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../../helpers/film/render_spec.py");
-            let status = Command::new(blender)
+            let mut child = Command::new(blender)
                 .args(["-b", "--python"])
                 .arg(script)
                 .args([
@@ -278,13 +281,35 @@ pub fn run(args: &[String]) -> Result<String, String> {
                     &format!("{out}/frames"),
                 ])
                 .args(shot_ids(args, 2))
-                .status()
+                .stdout(std::process::Stdio::piped())
+                .spawn()
                 .map_err(|e| format!("blender: {e}"))?;
+            // What Blender says is passed on as it was, and each shot it begins is said as
+            // a step, so whoever waits sees the film grow.
+            let shots = read_json(&PathBuf::from(format!("{out}/resolved.json")))
+                .ok()
+                .and_then(|spec| Some(spec.get("shots")?.as_array()?.len()))
+                .unwrap_or(0);
+            let (mut seen, mut current) = (0, String::new());
+            if let Some(said) = child.stdout.take() {
+                use std::io::{BufRead, Write};
+                let mut pass = std::io::stdout();
+                for line in std::io::BufReader::new(said).lines().map_while(Result::ok) {
+                    let _ = writeln!(pass, "{line}");
+                    if let Some(shot) = steps::shot_of_saved(&line).filter(|s| *s != current) {
+                        seen += 1;
+                        current = shot.to_owned();
+                        steps::say(&format!("  rendering shot {seen} of {shots}: {shot}"));
+                    }
+                }
+            }
+            let status = child.wait().map_err(|e| format!("blender: {e}"))?;
             status
                 .success()
                 .then(|| format!("{out}/frames"))
                 .ok_or_else(|| "blender failed".to_owned())
         }
+        "report" => report::read(word(1)?, &mut report::fetch).map(|(_, said)| said),
         "assemble" => {
             let out = PathBuf::from(word(1)?);
             let spec = read_json(&out.join("resolved.json"))?;

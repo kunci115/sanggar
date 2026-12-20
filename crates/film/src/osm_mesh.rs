@@ -579,7 +579,9 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
         raise(&mut roofs, roof0, base);
         raise(&mut panes, pane0, base);
     }
-    let mut road = Group::new("road", [0.33, 0.34, 0.37], 0.9);
+    // A mid grey: in an upright frame the road fills the lower half of a street shot, and a
+    // near-black one reads as a hole in the picture.
+    let mut road = Group::new("road", [0.46, 0.47, 0.50], 0.9);
     let mut toll = Group::new("toll", [0.20, 0.24, 0.33], 0.9);
     let mut foot = Group::new("foot", [0.80, 0.76, 0.68], 0.9);
     for r in list("roads") {
