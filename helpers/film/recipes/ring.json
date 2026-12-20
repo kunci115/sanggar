@@ -5,7 +5,8 @@
   "inner_diameter": 16.5,
   "r": "=inner_diameter / 2",
   "cz": "=r + 1.5",
-  "top": "=cz + r"
+  "top": "=cz + r",
+  "pave_gap": 1.22
  },
  "guessed": ["inner diameter 16.5 mm (set it with the parameter inner_diameter)", "stone 5.6 x 8.0 mm", "strand heights"],
  "materials": [
@@ -22,6 +23,19 @@
    "rough": 0.03,
    "metal": 0.0,
    "glow": 0.0
+  }
+ ],
+ "groups": [
+  {
+   "id": "shoulder",
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "mirror": "",
+   "repeat": {
+    "count": 2,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 180.0]
+   }
   }
  ],
  "parts": [
@@ -66,12 +80,12 @@
    "material": "rose_gold",
    "text": "",
    "repeat": {
-    "count": 2,
+    "count": 1,
     "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
+    "turn": [0.0, 0.0, 0.0]
    },
    "mirror": "",
-   "group": "",
+   "group": "shoulder",
    "coords": "polar",
    "taper": [1.0, 1.0],
    "closed": false,
@@ -100,12 +114,12 @@
    "material": "rose_gold",
    "text": "",
    "repeat": {
-    "count": 2,
+    "count": 1,
     "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
+    "turn": [0.0, 0.0, 0.0]
    },
    "mirror": "",
-   "group": "",
+   "group": "shoulder",
    "coords": "polar",
    "taper": [1.0, 1.0],
    "closed": false,
@@ -134,12 +148,12 @@
    "material": "rose_gold",
    "text": "",
    "repeat": {
-    "count": 2,
+    "count": 1,
     "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
+    "turn": [0.0, 0.0, 0.0]
    },
    "mirror": "",
-   "group": "",
+   "group": "shoulder",
    "coords": "polar",
    "taper": [1.0, 1.0],
    "closed": false,
@@ -170,12 +184,12 @@
    "material": "rose_gold",
    "text": "",
    "repeat": {
-    "count": 2,
+    "count": 1,
     "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
+    "turn": [0.0, 0.0, 0.0]
    },
    "mirror": "",
-   "group": ""
+   "group": "shoulder"
   },
   {
    "id": "node_2",
@@ -187,12 +201,12 @@
    "material": "rose_gold",
    "text": "",
    "repeat": {
-    "count": 2,
+    "count": 1,
     "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
+    "turn": [0.0, 0.0, 0.0]
    },
    "mirror": "",
-   "group": ""
+   "group": "shoulder"
   },
   {
    "id": "node_3",
@@ -204,12 +218,12 @@
    "material": "rose_gold",
    "text": "",
    "repeat": {
-    "count": 2,
+    "count": 1,
     "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
+    "turn": [0.0, 0.0, 0.0]
    },
    "mirror": "",
-   "group": ""
+   "group": "shoulder"
   },
   {
    "id": "via",
@@ -221,12 +235,12 @@
    "material": "rose_gold",
    "text": "",
    "repeat": {
-    "count": 2,
+    "count": 1,
     "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
+    "turn": [0.0, 0.0, 0.0]
    },
    "mirror": "",
-   "group": ""
+   "group": "shoulder"
   },
   {
    "id": "upper_rail",
@@ -627,147 +641,37 @@
    "cut": "brilliant"
   },
   {
-   "id": "pave_1",
+   "id": "pave",
    "shape": "gem",
    "size": [1.12, 1.12, 0.69],
-   "at": ["=(r + 3.4849) * sin(18.858)", 0.0, "=cz + (r + 3.4849) * cos(18.858)"],
-   "rot": [0.0, 26.129, 0.0],
+   "at": [0.0, 0.0, "=cz"],
+   "rot": [0.0, 0.0, 0.0],
    "axis": "z",
    "material": "diamond",
    "text": "",
    "repeat": {
-    "count": 2,
+    "count": 1,
     "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
+    "turn": [0.0, 0.0, 0.0],
+    "along": {
+     "coords": "polar",
+     "axis": "y",
+     "closed": false,
+     "smooth": false,
+     "path": [
+      [63.6, "=r + 1.173", 0.0],
+      [60.0, "=r + 1.2", 0.0],
+      [52.0, "=r + 2", 0.0],
+      [31.0, "=r + 2.25", 0.0],
+      [24.0, "=r + 3.318", 0.0],
+      [18.86, "=r + 3.4524", 0.0]
+     ],
+     "spacing": "=pave_gap",
+     "count": 1
+    }
    },
    "mirror": "",
-   "group": "",
-   "cut": "brilliant"
-  },
-  {
-   "id": "pave_2",
-   "shape": "gem",
-   "size": [1.12, 1.12, 0.69],
-   "at": ["=(r + 3.1726) * sin(25.7193)", 0.0, "=cz + (r + 3.1726) * cos(25.7193)"],
-   "rot": [0.0, 62.768, 0.0],
-   "axis": "z",
-   "material": "diamond",
-   "text": "",
-   "repeat": {
-    "count": 2,
-    "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
-   },
-   "mirror": "",
-   "group": "",
-   "cut": "brilliant"
-  },
-  {
-   "id": "pave_3",
-   "shape": "gem",
-   "size": [1.12, 1.12, 0.69],
-   "at": ["=(r + 2.3913) * sin(30.9204)", 0.0, "=cz + (r + 2.3913) * cos(30.9204)"],
-   "rot": [0.0, 69.859, 0.0],
-   "axis": "z",
-   "material": "diamond",
-   "text": "",
-   "repeat": {
-    "count": 2,
-    "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
-   },
-   "mirror": "",
-   "group": "",
-   "cut": "brilliant"
-  },
-  {
-   "id": "pave_4",
-   "shape": "gem",
-   "size": [1.12, 1.12, 0.69],
-   "at": ["=(r + 2.217) * sin(36.3707)", 0.0, "=cz + (r + 2.217) * cos(36.3707)"],
-   "rot": [0.0, 40.099, 0.0],
-   "axis": "z",
-   "material": "diamond",
-   "text": "",
-   "repeat": {
-    "count": 2,
-    "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
-   },
-   "mirror": "",
-   "group": "",
-   "cut": "brilliant"
-  },
-  {
-   "id": "pave_5",
-   "shape": "gem",
-   "size": [1.12, 1.12, 0.69],
-   "at": ["=(r + 2.1355) * sin(43.1974)", 0.0, "=cz + (r + 2.1355) * cos(43.1974)"],
-   "rot": [0.0, 46.955, 0.0],
-   "axis": "z",
-   "material": "diamond",
-   "text": "",
-   "repeat": {
-    "count": 2,
-    "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
-   },
-   "mirror": "",
-   "group": "",
-   "cut": "brilliant"
-  },
-  {
-   "id": "pave_6",
-   "shape": "gem",
-   "size": [1.12, 1.12, 0.69],
-   "at": ["=(r + 2.0539) * sin(50.0236)", 0.0, "=cz + (r + 2.0539) * cos(50.0236)"],
-   "rot": [0.0, 53.812, 0.0],
-   "axis": "z",
-   "material": "diamond",
-   "text": "",
-   "repeat": {
-    "count": 2,
-    "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
-   },
-   "mirror": "",
-   "group": "",
-   "cut": "brilliant"
-  },
-  {
-   "id": "pave_7",
-   "shape": "gem",
-   "size": [1.12, 1.12, 0.69],
-   "at": ["=(r + 1.5442) * sin(57.3987)", 0.0, "=cz + (r + 1.5442) * cos(57.3987)"],
-   "rot": [0.0, 87.468, 0.0],
-   "axis": "z",
-   "material": "diamond",
-   "text": "",
-   "repeat": {
-    "count": 2,
-    "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
-   },
-   "mirror": "",
-   "group": "",
-   "cut": "brilliant"
-  },
-  {
-   "id": "pave_8",
-   "shape": "gem",
-   "size": [1.12, 1.12, 0.69],
-   "at": ["=(r + 1.2032) * sin(63.5949)", 0.0, "=cz + (r + 1.2032) * cos(63.5949)"],
-   "rot": [0.0, 66.197, 0.0],
-   "axis": "z",
-   "material": "diamond",
-   "text": "",
-   "repeat": {
-    "count": 2,
-    "step": [0.0, 0.0, 0.0],
-    "turn": [0.0, 0.0, 180.0]
-   },
-   "mirror": "",
-   "group": "",
+   "group": "shoulder",
    "cut": "brilliant"
   }
  ]
