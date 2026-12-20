@@ -119,6 +119,11 @@ table.parts th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;colo
 details{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:12px 16px;margin-top:12px}
 summary{cursor:pointer;font-weight:600}
 details>div{padding-top:12px;display:grid;gap:10px}
+details>.log{display:block;max-height:280px;overflow:auto;margin-top:12px;padding-top:0;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+.log div{display:grid;grid-template-columns:5ch 1fr;gap:12px;padding:2px 0}
+.log time{color:var(--dim);font-variant-numeric:tabular-nums}
+.log .in span{padding-left:18px;color:var(--dim)}
+.log div:last-child span{color:var(--ink);font-weight:600}
 .note{background:var(--soft);border-radius:10px;padding:12px 16px;margin-bottom:24px;font-size:14px}
 .note:empty{display:none}
 progress{width:100%;max-width:420px;accent-color:var(--accent)}
@@ -362,13 +367,14 @@ footer{left:var(--side)}
   <div class="create">
     <div class="composer">
       <label class="cap" for="idea">Your idea</label>
-      <textarea id="idea" maxlength="500" dir="auto" placeholder="Seorang nelayan menunggu ikan terakhir di desa yang kehabisan air"></textarea>
+      <textarea id="idea" maxlength="4000" dir="auto" placeholder="Seorang nelayan menunggu ikan terakhir di desa yang kehabisan air"></textarea>
       <span class="cap" id="kindsLabel">Kind of film</span>
       <div class="chips" id="kinds" role="group" aria-labelledby="kindsLabel">
         <button type="button" class="chip" data-kind="auto" aria-pressed="true">Guess for me</button>
         <button type="button" class="chip" data-kind="comic" aria-pressed="false">Comic</button>
         <button type="button" class="chip" data-kind="painted" aria-pressed="false">Painted story</button>
         <button type="button" class="chip" data-kind="3d" aria-pressed="false">3D explainer</button>
+        <button type="button" class="chip" data-kind="place" aria-pressed="false">Real place or news</button>
         <button type="button" class="chip" data-kind="ad" aria-pressed="false">Product ad</button>
         <button type="button" class="chip" data-kind="piece" aria-pressed="false">One picture or clip</button>
       </div>
@@ -871,6 +877,7 @@ footer{left:var(--side)}
 <section data-screen="video" hidden>
   <h2>Make a video</h2>
   <p class="lead">Say what it is about. Pick a style.</p>
+  <p class="note" id="placeHint" hidden>This reads like a news report or a real place. <button type="button" class="link" id="placeHintGo">Make it as a film of the real place</button>: the streets come from the map and the things in it are real models. The styles below draw an invented scene instead.</p>
   <div class="chips" role="group" aria-label="Style" id="videoStyle">
     <button type="button" class="chip" data-gaya="comic" aria-pressed="true">Comic · about 1 minute</button>
     <button type="button" class="chip" data-gaya="painted" aria-pressed="false">Painted · about 3 minutes a scene</button>
@@ -901,15 +908,17 @@ footer{left:var(--side)}
 <section data-screen="place" hidden>
   <h2>Film of a real place</h2>
   <p class="lead">Say which place and what the film should show, or paste the facts of a news report: it is then told at the place where it happened, with nothing added. The streets and buildings come from OpenStreetMap, landmarks and objects are found or built once and kept, and every shot is checked for what it shows and for its colour before the film is cut.</p>
-  <label for="placeAsk">Which place and what to show, or a news report with its place</label>
-  <textarea id="placeAsk" maxlength="600" dir="auto" placeholder="Malioboro, Yogyakarta, at dusk: batik shops, an ornate street lamp and a becak"></textarea>
-  <p><button type="button" class="btn primary" id="placeGo" disabled>Describe the place first</button> <span class="meta" id="placeSay" role="status"></span></p>
+  <label for="placeAsk">Which place and what to show, or a news report with its place <span class="meta">the text of the report, or a link to it</span></label>
+  <textarea id="placeAsk" maxlength="4000" dir="auto" placeholder="Malioboro, Yogyakarta, at dusk: batik shops, an ornate street lamp and a becak"></textarea>
+  <p><button type="button" class="btn primary" id="placeGo" disabled>Describe the place first</button> <button type="button" class="btn" id="placeStop" hidden>Stop</button> <span class="meta" id="placeSay" role="status"></span></p>
   <progress id="placeBar" max="6" value="0" hidden></progress>
+  <details id="placeLog" hidden><summary id="placeLogTitle">What is being done</summary><div class="log" id="placeSteps" role="log" aria-label="Steps of the film being made" tabindex="0"></div></details>
   <div class="phone" id="placePhone" hidden><video id="placeFilm" controls playsinline></video></div>
   <p><a class="btn" id="placeDownload" download="place.mp4" hidden>Download MP4</a></p>
   <img id="placeSheet" alt="One frame of every shot after the colour review" hidden style="max-width:100%">
   <details id="placeNotes" hidden><summary>What the film still lacks</summary><ul id="placeLacks"></ul><p class="meta">The checks found these in the scene itself, which no camera move or colour grade can mend.</p></details>
-  <p class="meta">Free: the narrator is the voice of this Mac. Needs Blender and ffmpeg. Only the place name goes to OpenStreetMap; the sentence you type goes to the agent chosen under Who does what, which is on this Mac unless you switched on an online one. Only one film of a place is made at a time.</p>
+  <details id="placeCredits" hidden><summary>Models made by others</summary><ul id="placeMakers"></ul><p class="meta">These makers share their models under a licence that asks for their name. The film does not show it: copy these lines beside the film where you post it.</p></details>
+  <p class="meta">Free: the narrator is the voice of this Mac. Needs Blender and ffmpeg. What leaves this Mac: the name of the place and its map square go to OpenStreetMap; the English names of the things the film needs go to Wikimedia Commons, and to Sketchfab and Mapillary if you keep a key for them; a link you paste is opened to read the report; what you type, and small pictures of the models and shots being checked, go to the agent chosen under Who does what, which is on this Mac unless you switched on an online one. Only one film of a place is made at a time.</p>
 </section>
 
 <section data-screen="scan" hidden>
@@ -1601,16 +1610,49 @@ const scanner = (() => {
   return { sync };
 })();
 
+// Words that mark a report of something that happened, and a real place called by its name:
+// such a request is a film of the real place, not an invented scene.
+const NEWS_WORDS = /https?:\/\/|\b(berita|news|breaking|kronologi|tersangka|polda|polres|liputan|siaran pers|press release)\b/i;
+const NAMED_PLACE = /\b(Jalan|Jl\.?|Pasar|Alun-alun|Stasiun|Bandara|Pelabuhan|Candi|Museum|Taman|Tugu|Monumen|Perumahan|Kelurahan|Kecamatan|Jembatan|Street|Road|Avenue|Square|Market|Station|Airport|Temple|Park|Bridge) +[A-Z]/;
+const realPlace = (text) => NEWS_WORDS.test(text) || NAMED_PLACE.test(text);
+
 // A film of a real place, from one sentence, made by the studio's own program.
 const placer = (() => {
   const KEY = "sanggar.place";
-  let watching = false;
+  // What the studio says of a film that was stopped (`STOPPED` in its places module).
+  const STOPPED = "stopped at your request";
+  // The film being made that this screen follows, else 0. Each follow has its turn, so an
+  // older one gives way when another film is opened.
+  let watching = 0;
+  let turn = 0;
+  let drawn = "";
   const sync = () => {
     const ready = $("placeAsk").value.trim().length >= 5;
-    $("placeGo").disabled = watching || !ready;
+    $("placeGo").disabled = !!watching || !ready;
     $("placeGo").textContent = watching ? "Making the film" : ready ? "Make the film" : "Describe the place first";
+    $("placeStop").hidden = !watching;
   };
-  const show = async (id) => {
+  // The steps the film said so far: "MM:SS  words", two more spaces for a step inside a step.
+  const steps = (lines) => {
+    const now = lines.length + "|" + (lines[lines.length - 1] || "");
+    if (now === drawn) return;
+    drawn = now;
+    const box = $("placeSteps");
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 32;
+    box.replaceChildren(...lines.map((line) => {
+      const [, when, inside, words] = /^(\d+:\d+) {2}( *)(.*)$/.exec(line) || [0, "", "", line];
+      const row = element("div", undefined, inside ? "in" : "");
+      row.append(element("time", when), element("span", words));
+      return row;
+    }));
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  };
+  const list = (id, lines) => $(id).replaceChildren(...lines.map((line) => element("li", line)));
+  const reveal = (id, now) => {
+    list("placeLacks", now.notes || []);
+    $("placeNotes").hidden = !(now.notes || []).length;
+    list("placeMakers", now.credits || []);
+    $("placeCredits").hidden = !(now.credits || []).length;
     // Plain addresses of this studio, never blob: ones: the content policy only lets a
     // player load from the studio itself, and a blob: film shows as a black box.
     $("placeFilm").src = $("placeDownload").href = `/api/places/${id}/video?${secret()}`;
@@ -1619,36 +1661,58 @@ const placer = (() => {
     $("placeSheet").src = `/api/places/${id}/sheet?${secret()}`;
     $("placeSheet").hidden = false;
   };
-  const follow = async (id) => {
-    watching = true;
+  // `fresh`: it was started just now. `fill`: put what was asked back in the box, for a film
+  // opened from the list of projects.
+  const follow = async (id, { fresh = false, fill = false } = {}) => {
+    const mine = ++turn;
+    watching = fresh ? id : 0;
+    drawn = "";
     sync();
-    $("placeBar").hidden = false;
-    $("placePhone").hidden = $("placeDownload").hidden = $("placeSheet").hidden = $("placeNotes").hidden = true;
+    $("placeSteps").replaceChildren();
+    $("placeSay").textContent = "";
+    $("placeLogTitle").textContent = "What is being done";
+    $("placeLog").hidden = $("placeBar").hidden = !fresh;
+    $("placeLog").open = true;
+    $("placeBar").value = 0;
+    $("placePhone").hidden = $("placeDownload").hidden = $("placeSheet").hidden = $("placeNotes").hidden = $("placeCredits").hidden = true;
     try {
-      for (;;) {
+      for (let first = true; ; first = false) {
         const now = await api("GET", "/api/places/" + id);
+        // Another film was opened while this one was asked about.
+        if (mine !== turn) return;
+        if (first && now.about?.request && (fill || !$("placeAsk").value.trim())) $("placeAsk").value = now.about.request;
+        steps(now.steps || []);
         if (now.state === "failed") throw new Error(now.error);
         if (now.state === "done") {
-          const lacks = now.notes || [];
-          $("placeLacks").replaceChildren(...lacks.map((line) => Object.assign(document.createElement("li"), { textContent: line })));
-          $("placeNotes").hidden = !lacks.length;
-          await show(id);
+          reveal(id, now);
+          $("placeLogTitle").textContent = "How this film was made";
+          $("placeLog").hidden = !(now.steps || []).length;
+          $("placeLog").open = false;
           $("placeSay").textContent = "Done.";
           break;
         }
+        watching = id;
+        sync();
+        $("placeLog").hidden = $("placeBar").hidden = false;
         $("placeBar").value = now.stage;
         $("placeSay").textContent = `Step ${now.stage} of ${now.of}: ${now.what}.`;
-        await new Promise((resolve) => setTimeout(resolve, 5000));
+        await new Promise((resolve) => setTimeout(resolve, 2000));
       }
     } catch (error) {
-      $("placeSay").textContent = "";
-      // A finished film stays the one this screen opens with; a failed one does not.
+      if (mine !== turn) return;
+      // A finished film stays the one this screen opens with; a failed or stopped one does not.
       localStorage.removeItem(KEY);
-      tell(error);
+      $("placeLogTitle").textContent = "What was done before it stopped";
+      $("placeLog").hidden = !$("placeSteps").childElementCount;
+      const stopped = error.message === STOPPED;
+      $("placeSay").textContent = stopped ? "Stopped. Change the words and make it again, or leave it." : "";
+      if (!stopped) tell(error);
     } finally {
-      watching = false;
-      $("placeBar").hidden = true;
-      sync();
+      if (mine === turn) {
+        watching = 0;
+        $("placeBar").hidden = true;
+        sync();
+      }
     }
   };
   $("placeAsk").oninput = sync;
@@ -1656,7 +1720,16 @@ const placer = (() => {
     try {
       const made = await api("POST", "/api/places", { request: $("placeAsk").value.trim() });
       localStorage.setItem(KEY, String(made.id));
-      follow(made.id);
+      follow(made.id, { fresh: true });
+    } catch (error) {
+      tell(error);
+    }
+  };
+  $("placeStop").onclick = async () => {
+    if (!watching) return;
+    $("placeSay").textContent = "Stopping.";
+    try {
+      await api("POST", `/api/places/${watching}/stop`);
     } catch (error) {
       tell(error);
     }
@@ -1667,7 +1740,53 @@ const placer = (() => {
     if (id && !watching) follow(id);
     sync();
   };
-  return { resume, sync };
+  // A film picked from the list of projects: finished, being made, or left unfinished.
+  const open = (id) => {
+    localStorage.setItem(KEY, String(id));
+    show("place");
+    if (watching !== id) follow(id, { fill: true });
+  };
+  // A request sent from another screen is started at once, unless a film is being made.
+  const ask = async (request) => {
+    try {
+      const { films } = await api("GET", "/api/places");
+      const busy = films.find((film) => film.state === "working");
+      if (busy) {
+        open(busy.id);
+        tell(new Error("A film of a place is already being made. Wait for it or stop it, then ask again."));
+        return;
+      }
+      // Whatever film the screen showed last gives way to the new one.
+      turn += 1;
+      watching = 0;
+      show("place");
+      $("placeAsk").value = request;
+      sync();
+      if (!$("placeGo").disabled) $("placeGo").click();
+    } catch (error) {
+      tell(error);
+    }
+  };
+  const card = ({ id, state, stage, of, about, thumb }) => {
+    const card = element("div", undefined, "work-card");
+    const art = element("div", undefined, "art");
+    if (thumb) {
+      const image = element("img");
+      image.src = `/api/places/${id}/thumb?${secret()}`;
+      image.alt = "";
+      image.loading = "lazy";
+      art.append(image);
+    } else {
+      art.append(element("span", state === "working" ? "Being made" : "No picture yet", "meta"));
+    }
+    const status = state === "done" ? "Ready" : state === "working" ? `Being made, step ${stage} of ${of}` : "Not finished";
+    const text = element("div", undefined, "txt");
+    text.append(element("b", about.title), element("span", `${about.kind === "news" ? "News at its place" : "Film of a place"} · ${status}`, "meta"),
+      button(state === "done" ? "Watch" : state === "working" ? "See it being made" : "Open", "btn", () => open(id)));
+    card.append(art, text);
+    return card;
+  };
+  return { resume, sync, open, ask, card };
 })();
 
 // A motion comic written, drawn and narrated from a topic.
@@ -1680,7 +1799,10 @@ const comicer = (() => {
     $("comicGo").disabled = !ready;
     $("comicGo").textContent = !ready ? "Write a topic first" : gaya === "comic" ? "Make the comic" : "Continue";
     $("comicRef").hidden = $("comicRefLabel").hidden = $("comicLines").hidden = $("comicLinesLabel").hidden = gaya !== "comic";
+    // A report or a real place is better made from the real map than as an invented scene.
+    $("placeHint").hidden = !realPlace($("comicTopic").value);
   };
+  $("placeHintGo").onclick = () => placer.ask($("comicTopic").value.trim());
   document.querySelectorAll("[data-gaya]").forEach((chip) => {
     chip.onclick = () => {
       gaya = chip.dataset.gaya;
@@ -1898,10 +2020,11 @@ document.querySelectorAll("[data-step]").forEach((node) => (node.onclick = () =>
 
 async function home(target = "home") {
   show(target);
-  const [{ ads }, { stories }, { explainers }] = await Promise.all(
-    [api("GET", "/api/ads"), api("GET", "/api/stories"), api("GET", "/api/explainers")]);
+  const [{ ads }, { stories }, { explainers }, { films }] = await Promise.all(
+    [api("GET", "/api/ads"), api("GET", "/api/stories"), api("GET", "/api/explainers"), api("GET", "/api/places")]);
   if (screen !== target) return;
-  const cards = [...explainers.slice(0, 12).map(explain.card), ...stories.slice(0, 12).map(story.card)];
+  const cards = [...films.slice(0, 12).map(placer.card), ...explainers.slice(0, 12).map(explain.card),
+    ...stories.slice(0, 12).map(story.card)];
   for (const { id, name, step, photo, working, video } of ads.slice(0, 24)) {
     const card = element("div", undefined, "work-card");
     const art = element("div", undefined, "art");
@@ -3710,6 +3833,13 @@ const KINDS = {
     `The writer (${roleOn("writer")?.name}) writes 2 to 8 lines from your topic.`,
     "Blender and code draw every frame on this Mac.",
     `The voice (${roleOn("voice")?.name}) reads it, with captions.` ] },
+  place: { name: "Film of a real place", time: "About 10 to 30 minutes",
+    leaves: ["the name of the place and of the things the film needs (to OpenStreetMap, Wikimedia Commons, and Sketchfab if you keep a key for it)"],
+    steps: () => [
+    "The agent reads which place it is, and whether it is a news report. A link to a report is opened and read.",
+    "The streets and buildings come from the real map. The things the film needs are found as ready-made models, or drawn once and kept.",
+    "Every shot is checked before Blender renders the film on this Mac.",
+    "The voice of this Mac reads it, with captions. You watch each step as it happens." ] },
   ad: { name: "Product ad", time: "About 10 minutes", steps: () => [
     "You add about 3 photos; the product is cut out and never redrawn.",
     "A model draws an empty scene; you choose where the product stands.",
@@ -3722,7 +3852,9 @@ const KINDS = {
 // A first guess from the words; the person can always pick another kind.
 function guessKind(text) {
   const said = text.toLowerCase();
+  if (NEWS_WORDS.test(text)) return "place";
   if (/\b(iklan|ads?|product|produk|jualan|promo)\b/.test(said)) return "ad";
+  if (NAMED_PLACE.test(text)) return "place";
   if (/\b(explain|how|why|what is|jelaskan|bagaimana|kenapa|mengapa|apa itu|cara)\b/.test(said)) return "3d";
   if (/\b(picture|image|photo|poster|clip|gambar|foto|klip)\b/.test(said)) return "piece";
   return "comic";
@@ -3745,12 +3877,18 @@ function planIt() {
     $("plan").hidden = true;
     return;
   }
+  // Only a film of a place takes a whole report; the other kinds take one short idea.
+  if (idea.length > 500 && !["place", "piece"].includes(kindPlanned)) {
+    $("ideaSay").textContent = "That is long for this kind of film: keep it under 500 characters, or pick Real place or news.";
+    $("plan").hidden = true;
+    return;
+  }
   $("ideaSay").textContent = "";
   const kind = KINDS[kindPlanned];
   $("planKind").textContent = kind.name;
   $("planWhy").textContent = guessed ? "A guess from your words. Pick another kind on the left if it is wrong." : "";
   $("planSteps").replaceChildren(...kind.steps().map((line) => element("li", line)));
-  const leaves = rolesNow?.leaves_your_mac || [];
+  const leaves = [...(rolesNow?.leaves_your_mac || []), ...(kind.leaves || [])];
   $("planLeaves").textContent = leaves.length ? `Leaves this Mac: ${leaves.join("; ")}.` : "Nothing leaves this Mac.";
   $("planTime").textContent = kind.time;
   $("plan").hidden = false;
@@ -3760,6 +3898,8 @@ $("planGo").onclick = async () => {
   const idea = $("idea").value.trim();
   if (kindPlanned === "ad") {
     document.querySelector('.tool[data-open="ad"]').click();
+  } else if (kindPlanned === "place") {
+    await placer.ask(idea);
   } else if (kindPlanned === "piece") {
     await go("studio");
     $("prompt").value = idea;

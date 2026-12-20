@@ -1361,10 +1361,74 @@ mod tests {
 
     #[test]
     fn the_place_screen_opens_again_with_its_last_finished_film() {
-        // Only a failed film is forgotten: the key is dropped where the error is told.
+        // Only a failed or stopped film is forgotten: the key is dropped where the failure
+        // of the film this screen follows is handled, and nowhere else.
         let forgets = PAGE.matches("localStorage.removeItem(KEY)").count();
         assert_eq!(forgets, 1);
-        assert!(PAGE.contains("localStorage.removeItem(KEY);\n      tell(error);"));
+        assert!(PAGE.contains(
+            "} catch (error) {\n      if (mine !== turn) return;\n      // A finished film stays \
+             the one this screen opens with; a failed or stopped one does not.\n      \
+             localStorage.removeItem(KEY);"
+        ));
+    }
+
+    #[test]
+    fn a_film_of_a_place_says_its_steps_can_be_stopped_and_is_kept_among_the_projects() {
+        has(&[
+            // The steps are shown as they are said, and the film can be stopped.
+            "id=\"placeSteps\" role=\"log\"",
+            "steps(now.steps || [])",
+            "id=\"placeStop\"",
+            "/api/places/${watching}/stop",
+            // The films are among the projects, with the others.
+            "api(\"GET\", \"/api/places\")",
+            "films.slice(0, 12).map(placer.card)",
+            // Who made the models is told beside the film, never in it.
+            "id=\"placeMakers\"",
+            // A whole report fits, here and in the first screen.
+            "id=\"placeAsk\" maxlength=\"4000\"",
+            "id=\"idea\" maxlength=\"4000\"",
+        ]);
+        let server = Server::new("placelist");
+        let (status, listed) = server.call("GET", "/api/places", "");
+        assert_eq!((status, &listed["films"]), (200, &serde_json::json!([])));
+        // A film that is not being made cannot be stopped, and has no picture.
+        assert_eq!(server.call("POST", "/api/places/41/stop", "").0, 409);
+        assert_eq!(server.call("POST", "/api/places/x/stop", "").0, 404);
+        assert_eq!(server.call("GET", "/api/places/41/thumb", "").0, 404);
+        // A film kept from an earlier run is listed with what is known of it.
+        let folder = server.dir.join("places/7");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("film.mp4"), "v").unwrap();
+        std::fs::write(folder.join("request.txt"), "Malioboro at dusk").unwrap();
+        std::fs::write(folder.join("steps.log"), "00:01  one\n00:02    two\n").unwrap();
+        let (_, listed) = server.call("GET", "/api/places", "");
+        assert_eq!(listed["films"][0]["id"], 7);
+        assert_eq!(listed["films"][0]["state"], "done");
+        assert_eq!(listed["films"][0]["about"]["title"], "Malioboro at dusk");
+        assert_eq!(listed["films"][0]["thumb"], false);
+        let (_, one) = server.call("GET", "/api/places/7", "");
+        assert_eq!(
+            one["steps"],
+            serde_json::json!(["00:01  one", "00:02    two"])
+        );
+        assert_eq!(one["about"]["request"], "Malioboro at dusk");
+    }
+
+    #[test]
+    fn the_first_screen_sends_a_report_or_a_real_place_to_the_film_of_the_place() {
+        has(&[
+            "data-kind=\"place\"",
+            "if (NEWS_WORDS.test(text)) return \"place\";",
+            "if (NAMED_PLACE.test(text)) return \"place\";",
+            "await placer.ask(idea);",
+            // The video screen says so too, where the same words are typed.
+            "id=\"placeHint\"",
+            "$(\"placeHint\").hidden = !realPlace($(\"comicTopic\").value);",
+        ]);
+        // The patterns are set before any screen uses them.
+        let (patterns, placer) = (PAGE.find("const NEWS_WORDS"), PAGE.find("const placer"));
+        assert!(patterns.is_some() && patterns < placer);
     }
 
     #[test]

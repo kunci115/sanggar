@@ -35,15 +35,43 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], body: &[u8]) -> Outgo
                 Err(why) => refusal(409, &why),
             }
         }
+        ("GET", []) => {
+            let films: Vec<Value> = places
+                .list()
+                .into_iter()
+                .map(|(id, state, about)| {
+                    let mut film = state_json(&state);
+                    if let Some(fields) = film.as_object_mut() {
+                        fields.insert("id".to_owned(), json!(id));
+                        fields.insert("about".to_owned(), about);
+                        fields.insert("thumb".to_owned(), json!(places.thumb(id).is_some()));
+                    }
+                    film
+                })
+                .collect();
+            reply(200, &json!({ "films": films }))
+        }
         ("GET", [id]) => match id.parse().ok().and_then(|id| Some((id, places.state(id)?))) {
             Some((id, state)) => {
                 let mut said = state_json(&state);
                 if let Some(fields) = said.as_object_mut() {
                     fields.insert("notes".to_owned(), json!(places.notes(id)));
+                    fields.insert("steps".to_owned(), json!(places.steps(id)));
+                    fields.insert("credits".to_owned(), json!(places.credits(id)));
+                    fields.insert("about".to_owned(), places.about(id));
                 }
                 reply(200, &said)
             }
             None => refusal(404, "no such film"),
+        },
+        ("POST", [id, "stop"]) => match id.parse().map_err(|_| ()).map(|id| places.stop(id)) {
+            Ok(Ok(())) => reply(200, &json!({ "stopped": true })),
+            Ok(Err(why)) => refusal(409, &why),
+            Err(()) => refusal(404, "no such film"),
+        },
+        ("GET", [id, "thumb"]) => match id.parse().ok().and_then(|id| places.thumb(id)) {
+            Some(path) => sent("image/png", path),
+            None => refusal(404, "no picture yet"),
         },
         ("GET", [id, "video"]) => match id.parse().ok().and_then(|id| places.video(id)) {
             Some(path) => sent("video/mp4", path),
