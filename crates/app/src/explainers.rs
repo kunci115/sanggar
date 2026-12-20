@@ -1020,6 +1020,16 @@ impl Explainers {
         path.is_file().then_some(path)
     }
 
+    /// When the project was last worked on, in seconds since 1970: its script or its film, whichever changed
+    /// last.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn touched(&self, id: u32) -> u64 {
+        let folder = self.folder(id);
+        crate::layout::latest_change(&[folder.join("explainer.json"), folder.join("film.mp4")])
+    }
+
     /// Where a project keeps its files.
     ///
     /// # Complexity

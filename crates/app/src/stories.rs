@@ -532,6 +532,34 @@ impl Stories {
         path.is_file().then_some(path)
     }
 
+    /// Whether the film was made before the project last changed: a scene was redone or its
+    /// words were written again since the film was put together. False when there is no film.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn film_is_old(&self, id: u32) -> bool {
+        let film = self.film_made(id);
+        film != 0 && crate::layout::latest_change(&[self.folder(id).join("story.json")]) > film
+    }
+
+    /// When the film was put together, in seconds since 1970; 0 when there is none.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn film_made(&self, id: u32) -> u64 {
+        crate::layout::latest_change(&[self.folder(id).join("film.mp4")])
+    }
+
+    /// When the project was last worked on, in seconds since 1970: its words or its film, whichever changed
+    /// last.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn touched(&self, id: u32) -> u64 {
+        let folder = self.folder(id);
+        crate::layout::latest_change(&[folder.join("story.json"), folder.join("film.mp4")])
+    }
+
     /// The picture the film starts from, when the person gave one.
     ///
     /// # Complexity

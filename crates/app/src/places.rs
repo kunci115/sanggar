@@ -123,6 +123,20 @@ impl Places {
         self.root.join(id.to_string())
     }
 
+    /// When the project was last worked on, in seconds since 1970: its request, its progress or its film, whichever changed
+    /// last.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn touched(&self, id: u32) -> u64 {
+        let folder = self.folder(id);
+        crate::layout::latest_change(&[
+            folder.join("request.txt"),
+            folder.join("progress.json"),
+            folder.join("film.mp4"),
+        ])
+    }
+
     /// The next free number, one above the highest folder.
     ///
     /// # Complexity

@@ -95,9 +95,14 @@ fn list(studio: &Studio) -> Result<Outgoing, Error> {
     let found: Vec<Value> = explainers
         .list()?
         .into_iter()
-        .map(
-            |(id, name)| json!({ "id": id, "name": name, "video": explainers.video(id).is_some() }),
-        )
+        .map(|(id, name)| {
+            json!({
+                "id": id,
+                "name": name,
+                "video": explainers.video(id).is_some(),
+                "at": explainers.touched(id),
+            })
+        })
         .collect();
     Ok(reply(200, &json!({ "explainers": found })))
 }

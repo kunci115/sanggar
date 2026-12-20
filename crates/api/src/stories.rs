@@ -175,6 +175,7 @@ fn list(studio: &Studio) -> Result<Outgoing, Error> {
                 "making": making,
                 "picture": story.anchor,
                 "video": stories.video(id).is_some(),
+                "at": stories.touched(id),
             }))
         })
         .collect();
@@ -310,6 +311,8 @@ fn describe(studio: &Studio, id: u32) -> Result<Outgoing, Error> {
             "jobs": jobs,
             "render": progress(stories.rendering(id)),
             "video": stories.video(id).is_some(),
+            "old": stories.film_is_old(id),
+            "made": stories.film_made(id),
             "tools": { "ffmpeg": tools.ffmpeg_path().is_some(), "voice": tools.voice_command().is_some() },
         }),
     ))
@@ -770,6 +773,64 @@ mod tests {
                 "scenes": [{"text": "a bridge", "moves": "riding under it"}, {"text": "a bus", "change": 88}]});
             assert_eq!(self.call("PUT", "1", &story).0, 200);
         }
+    }
+
+    #[test]
+    fn the_list_says_when_each_film_was_last_worked_on() {
+        let bench = Bench::new("touched");
+        bench.started();
+        let at = |bench: &Bench| bench.call("GET", "", &json!(null)).1["stories"][0]["at"].clone();
+        let words = at(&bench).as_u64().unwrap();
+        assert!(
+            words > 1_000_000_000,
+            "the words of a new film were written just now"
+        );
+
+        // A film made later than the words is when it was last worked on.
+        let later = std::time::UNIX_EPOCH + std::time::Duration::from_secs(words + 5_000);
+        let film = bench.1.join("stories/1/film.mp4");
+        std::fs::File::create(&film)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_eq!(at(&bench), json!(words + 5_000));
+    }
+
+    #[test]
+    fn a_film_is_old_once_the_project_changed_after_it_was_made() {
+        let bench = Bench::new("old");
+        bench.started();
+        let old = |bench: &Bench| bench.call("GET", "1", &json!(null)).1["old"].clone();
+        assert_eq!(
+            old(&bench),
+            json!(false),
+            "no film yet, so nothing is out of date"
+        );
+
+        let at = |seconds: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let (words, film) = (
+            bench.1.join("stories/1/story.json"),
+            bench.1.join("stories/1/film.mp4"),
+        );
+        let kept = |path: &std::path::Path, seconds: u64| {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .unwrap();
+            file.set_modified(at(seconds)).unwrap();
+        };
+        kept(&words, 1_000_000_000);
+        kept(&film, 1_000_000_100);
+        assert_eq!(old(&bench), json!(false), "made after the last change");
+
+        // A scene redone afterwards: the words of the project are newer than the film.
+        kept(&words, 1_000_000_200);
+        assert_eq!(old(&bench), json!(true));
+        assert_eq!(
+            bench.call("GET", "", &json!(null)).1["stories"][0]["video"],
+            json!(true)
+        );
     }
 
     #[test]

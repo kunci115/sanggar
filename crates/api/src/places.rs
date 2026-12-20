@@ -45,6 +45,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], body: &[u8]) -> Outgo
                         fields.insert("id".to_owned(), json!(id));
                         fields.insert("about".to_owned(), about);
                         fields.insert("thumb".to_owned(), json!(places.thumb(id).is_some()));
+                        fields.insert("at".to_owned(), json!(places.touched(id)));
                     }
                     film
                 })

@@ -462,6 +462,16 @@ impl Ads {
             .collect())
     }
 
+    /// When the project was last worked on, in seconds since 1970: its settings or its video, whichever changed
+    /// last.
+    ///
+    /// # Complexity
+    /// O(1).
+    pub fn touched(&self, id: u32) -> u64 {
+        let folder = self.folder(id);
+        crate::layout::latest_change(&[folder.join("ad.json"), folder.join("video.mp4")])
+    }
+
     /// The folder of a project.
     ///
     /// # Complexity

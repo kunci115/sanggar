@@ -31,6 +31,7 @@ fn summary(studio: &Studio, id: u32, name: &str) -> Option<Value> {
         "photo": ad.photos.first().map(|p| p.id),
         "working": matches!(ads.rendering(id), Some(Render::Working(..))),
         "video": ads.video(id).is_some(),
+        "at": ads.touched(id),
     }))
 }
 
@@ -421,9 +422,12 @@ mod tests {
     fn the_list_says_where_each_ad_stands() {
         let bench = Bench::new("summary");
         bench.call("POST", "", &json!({"name": "oli"}));
-        let ads = bench.call("GET", "", &json!(null)).1["ads"].clone();
+        let mut ad = bench.call("GET", "", &json!(null)).1["ads"][0].clone();
+        // When it was last worked on is the time of its own file: just now.
+        let at = ad.as_object_mut().unwrap().remove("at").unwrap();
+        assert!(at.as_u64().unwrap() > 1_000_000_000);
         assert_eq!(
-            ads[0],
+            ad,
             json!({"id": 1, "name": "oli", "step": 1, "photo": null,
                    "working": false, "video": false})
         );

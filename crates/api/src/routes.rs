@@ -883,6 +883,63 @@ mod tests {
         }
     }
 
+    /// The text between the first `from` and the next closing brace line of a function in the page.
+    fn body_of(function: &str) -> &'static str {
+        let start = PAGE
+            .find(function)
+            .unwrap_or_else(|| panic!("the page lacks `{function}`"));
+        let rest = &PAGE[start..];
+        &rest[..rest.find("\n}\n").unwrap_or(rest.len())]
+    }
+
+    #[test]
+    fn no_two_parts_of_the_page_share_an_id() {
+        // A second `id="recent"` sent the anime pictures into the first screen's list of work.
+        let mut seen = std::collections::BTreeSet::new();
+        for piece in PAGE.split(" id=\"").skip(1) {
+            let id = piece.split('"').next().unwrap_or_default();
+            assert!(seen.insert(id), "the id `{id}` is used twice in the page");
+        }
+    }
+
+    #[test]
+    fn projects_are_listed_by_kind_and_the_first_screen_by_time() {
+        let kinds = [
+            "Story videos",
+            "Films of a place",
+            "Explainers",
+            "Product ads",
+        ];
+        let places: Vec<usize> = kinds
+            .iter()
+            .map(|kind| {
+                PAGE.find(&format!("\"{kind}\"]"))
+                    .unwrap_or_else(|| panic!("no list of {kind}"))
+            })
+            .collect();
+        assert!(
+            places.windows(2).all(|two| two[0] < two[1]),
+            "the kinds keep their order"
+        );
+        let listing = body_of("async function home(");
+        assert!(
+            listing.contains("$(\"projectKinds\")"),
+            "projects are drawn one kind after the other"
+        );
+        assert!(
+            listing.contains("b[0] - a[0]"),
+            "the newest work of any kind comes first"
+        );
+    }
+
+    #[test]
+    fn a_film_that_is_playing_stops_when_its_screen_is_put_away() {
+        assert!(body_of("function pauseHidden()").contains("film.pause()"));
+        // Leaving a screen, and any panel hidden within one, ends the sound.
+        assert!(body_of("function show(name, stay)").contains("pauseHidden();"));
+        assert!(PAGE.contains("new MutationObserver(() => {\n  clearTimeout(pausing);"));
+    }
+
     #[test]
     fn the_first_screen_asks_what_to_make() {
         has(&[
@@ -891,7 +948,7 @@ mod tests {
             "Product ad",
             "Anime look",
             "Image &amp; clip",
-            "Your work",
+            "Pick up where you left off",
         ]);
         for indonesian in ["Iklan", "Buat ", "Latar", "Gerakkan", "Unduh"] {
             assert!(!PAGE.contains(indonesian), "still says `{indonesian}`");
@@ -931,7 +988,7 @@ mod tests {
     #[test]
     fn the_work_list_is_short_and_the_privacy_note_is_true() {
         has(&[
-            "Show all ${cards.length}",
+            "Show all ${items.length}",
             "only if you switch on an online writer",
         ]);
         assert!(!PAGE.contains("Nothing is sent to a cloud service to make them"));
@@ -1196,7 +1253,8 @@ mod tests {
 
     #[test]
     fn the_first_screen_asks_once_and_shows_small_pictures() {
-        has(&["/thumb?", "of ads.slice(0, 24)"]);
+        // A card is only built, and its picture only asked for, when it is shown.
+        has(&["/thumb?", "items.slice(0, SHOWN)", "every.slice(0, RECENT)"]);
         assert!(!PAGE.contains("ads.slice(0, 12).map((a) => api("));
     }
 
@@ -1382,7 +1440,7 @@ mod tests {
             "/api/places/${watching}/stop",
             // The films are among the projects, with the others.
             "api(\"GET\", \"/api/places\")",
-            "films.slice(0, 12).map(placer.card)",
+            "() => placer.card(one)",
             // Who made the models is told beside the film, never in it.
             "id=\"placeMakers\"",
             // A whole report fits, here and in the first screen.

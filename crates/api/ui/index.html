@@ -73,6 +73,9 @@ table.parts th,table.parts td{text-align:left;padding:10px 14px;border-bottom:1p
 table.parts th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
 @media (max-width:640px){table.parts thead{display:none}table.parts td{display:block;border:0;padding:4px 14px}table.parts tr{display:block;border-bottom:1px solid var(--line);padding:8px 0}}
 .work{margin-top:48px}
+#projectKinds .work{margin-top:32px} #projectKinds .work:first-child{margin-top:20px} #projectKinds h2{margin-bottom:12px}
+#projectKinds h2 .meta{margin-left:8px;font-size:.6em;font-weight:600}
+#projectKinds p:empty{display:none} #projectKinds .work>p{margin:12px 0 0}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px}
 .work-card{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
 .work-card .art{position:relative;aspect-ratio:3/4;display:grid;place-items:center;background:var(--soft)}
@@ -462,7 +465,7 @@ footer{left:var(--side)}
     <details><summary>How long does a film take?</summary><p>Each card shows a typical time. The first run is slower because parts are loaded for the first time. Objects the Explainer has already made are reused, so later films are faster.</p></details>
     <details><summary>Something says it is not installed</summary><p>Open Setup, install the part it names, then come back. The note at the top of this page lists everything missing.</p></details>
     <details><summary>Can I write in my own language?</summary><p>The Explainer and the Story video accept any language for the lines. The buttons and labels here are in English.</p></details>
-    <details><summary>Can I change something after it is made?</summary><p>Yes. Open it from Your work, change the words or pictures, and make it again. The earlier film is kept until the new one finishes.</p></details>
+    <details><summary>Can I change something after it is made?</summary><p>Yes. Open it from Projects, change the words or pictures, and make it again. The earlier film is kept until the new one finishes.</p></details>
     <details><summary>Why is my Mac slow while it works?</summary><p>The models use most of the memory. Close other heavy apps and leave the Mac plugged in. Sanggar keeps drawing even if you leave the page.</p></details>
   </section>
 </section>
@@ -480,6 +483,7 @@ footer{left:var(--side)}
     </div>
   </div>
   <p class="note" id="wsSay" role="status"></p>
+  <p class="note" id="wsOld" role="status" hidden></p>
   <ol class="ws-stages" id="wsStages" aria-label="How far this project is"></ol>
   <div class="ws-main">
     <div>
@@ -513,11 +517,7 @@ footer{left:var(--side)}
 <section data-screen="projects" hidden>
   <h1>Projects</h1>
   <p class="lead">Every film, ad and story you started. Open one to watch it or carry on.</p>
-  <div class="work" id="work" hidden>
-    <h2>Your work</h2>
-    <p class="why">Pick up where you left off. Everything you started is saved here.</p>
-    <div class="cards" id="workList"></div>
-  </div>
+  <div id="projectKinds"></div>
   <p class="meta" id="noWork" hidden>Nothing yet. Start on Create.</p>
 </section>
 
@@ -682,7 +682,7 @@ footer{left:var(--side)}
   <p class="lead">Use a photo, or something you already made here.</p>
   <label class="drop" id="animeDrop"><strong>Drop a picture here</strong><span class="meta">or click to choose · JPG, PNG</span><input id="animeFile" type="file" accept="image/png,image/jpeg"></label>
   <p class="meta" id="recentHint" hidden>Or pick from your work:</p>
-  <div class="row top" id="recent"></div>
+  <div class="row top" id="animeRecent"></div>
 </section>
 
 <section data-screen="anime2" hidden>
@@ -1131,6 +1131,19 @@ const watching = new IntersectionObserver((seen) => {
   }
 }, { rootMargin: "200px" });
 
+// A film that is playing stops when what holds it is put away. A hidden screen keeps its player
+// alive, so without this the sound goes on and there is nothing left on screen to press.
+function pauseHidden() {
+  for (const film of document.querySelectorAll("video")) {
+    if (!film.paused && !film.muted && !film.getClientRects().length) film.pause();
+  }
+}
+let pausing = 0;
+new MutationObserver(() => {
+  clearTimeout(pausing);
+  pausing = setTimeout(pauseHidden, 50);
+}).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden", "class", "style"] });
+
 function render(job) {
   const key = [job.state, job.step].join();
   let card = cards.get(job.id);
@@ -1549,6 +1562,7 @@ function show(name, stay) {
   screen = name;
   if (!stay) tell();
   document.querySelectorAll("[data-screen]").forEach((s) => (s.hidden = s.dataset.screen !== name));
+  pauseHidden();
   const flow = FLOWS[flowOf(name)];
   $("steps").hidden = !flow;
   $("close").hidden = name === "home";
@@ -2018,73 +2032,106 @@ document.querySelectorAll("[data-step]").forEach((node) => (node.onclick = () =>
 
 // ---------- home ----------
 
-// The list of projects, and whether it was opened in full. A film being made keeps the list
-// fresh, and that must not close it again.
+// What was made, one list for each kind in the order of the Create screen, each newest first.
+const PROJECT_KINDS = [
+  ["stories", "Story videos"],
+  ["films", "Films of a place"],
+  ["explainers", "Explainers"],
+  ["ads", "Product ads"],
+];
+// How many of a kind are shown before "Show all" (a row on a wide screen), and how many works
+// Create offers to pick up.
+const SHOWN = 5;
+const RECENT = 5;
+
+// A product ad as a card.
+function adCard({ id, name, step, photo, working, video }) {
+  const card = element("div", undefined, "work-card");
+  const art = element("div", undefined, "art");
+  // A small kept picture once there is a scene, before that the first cut-out.
+  const source = step === 3 ? `/api/ads/${id}/thumb?${secret()}&v=${Date.now()}`
+    : photo ? `/api/ads/${id}/photos/${photo}?${secret()}` : null;
+  if (source) {
+    const image = element("img");
+    image.src = source;
+    image.alt = "";
+    image.loading = "lazy";
+    art.append(image);
+  } else {
+    art.append(element("span", "No photo yet", "meta"));
+  }
+  const status = working ? "Making the video" : video ? "Ready" : `Step ${step} of 4 · ${FLOWS.ad[step - 1]}`;
+  const text = element("div", undefined, "txt");
+  text.append(element("b", name), element("span", "Product ad · " + status, "meta"),
+    button(video ? "Watch" : "Continue", "btn", () => {
+      adId = id;
+      ad = null;
+      go("ad" + (video || working ? 4 : step));
+    }));
+  card.append(art, text);
+  return card;
+}
+
+// The kinds opened in full. A film being made keeps the lists fresh, and that must not close
+// them again.
 let listTimer;
-let listOpen = false;
+let listOpen = new Set();
 let listRun = 0;
 async function home(target = "home", fresh = true) {
   clearTimeout(listTimer);
   const run = ++listRun;
   if (fresh) {
     show(target);
-    listOpen = false;
+    listOpen = new Set();
   }
   const [{ ads }, { stories }, { explainers }, { films }] = await Promise.all(
     [api("GET", "/api/ads"), api("GET", "/api/stories"), api("GET", "/api/explainers"), api("GET", "/api/places")]);
   // Another look at the list was asked for, or the person went elsewhere, while this one loaded.
   if (screen !== target || run !== listRun) return;
-  const cards = [...films.slice(0, 12).map(placer.card), ...explainers.slice(0, 12).map(explain.card),
-    ...stories.slice(0, 12).map(story.card)];
-  for (const { id, name, step, photo, working, video } of ads.slice(0, 24)) {
-    const card = element("div", undefined, "work-card");
-    const art = element("div", undefined, "art");
-    // A small kept picture once there is a scene, before that the first cut-out.
-    const source = step === 3 ? `/api/ads/${id}/thumb?${secret()}&v=${Date.now()}`
-      : photo ? `/api/ads/${id}/photos/${photo}?${secret()}` : null;
-    if (source) {
-      const image = element("img");
-      image.src = source;
-      image.alt = "";
-      image.loading = "lazy";
-      art.append(image);
-    } else {
-      art.append(element("span", "No photo yet", "meta"));
-    }
-    const status = working ? "Making the video" : video ? "Ready" : `Step ${step} of 4 · ${FLOWS.ad[step - 1]}`;
-    const text = element("div", undefined, "txt");
-    text.append(element("b", name), element("span", "Product ad · " + status, "meta"),
-      button(video ? "Watch" : "Continue", "btn", () => {
-        adId = id;
-        ad = null;
-        go("ad" + (video || working ? 4 : step));
-      }));
-    card.append(art, text);
-    cards.push(card);
-  }
-  // Only the first few are shown, so a long history does not bury the tools above it.
-  const SHOWN = 6;
-  const draw = (all) => {
-    listOpen = all;
-    $("workList").replaceChildren(...(all ? cards : cards.slice(0, SHOWN)));
-    $("work").querySelector(".more")?.remove();
-    if (cards.length > SHOWN && !all) {
-      const more = element("p", undefined, "more");
-      more.append(button(`Show all ${cards.length}`, "link", () => draw(true)));
-      $("work").append(more);
-    }
+  // Each work with when it last changed and how to draw it: a card is only built when shown.
+  const made = {
+    stories: stories.map((one) => [one.at, () => story.card(one)]),
+    films: films.map((one) => [one.at, () => placer.card(one)]),
+    explainers: explainers.map((one) => [one.at, () => explain.card(one)]),
+    ads: ads.map((one) => [one.at, () => adCard(one)]),
   };
   if (stories.some((s) => s.making) || films.some((f) => f.state === "working")) {
     listTimer = setTimeout(() => home(target, false).catch(() => {}), 5000);
   }
+  // Newest first: the work last changed comes first, so a film made again moves to the top.
+  for (const items of Object.values(made)) items.sort((a, b) => b[0] - a[0]);
+  const every = Object.values(made).flat();
   if (target === "home") {
-    $("recentList").replaceChildren(...cards.slice(0, 5));
-    $("recent").hidden = !cards.length;
+    // Where the person left off is the newest work of any kind.
+    every.sort((a, b) => b[0] - a[0]);
+    $("recentList").replaceChildren(...every.slice(0, RECENT).map(([, make]) => make()));
+    $("recent").hidden = !every.length;
     return;
   }
-  draw(listOpen);
-  $("work").hidden = !cards.length;
-  $("noWork").hidden = !!cards.length;
+  $("projectKinds").replaceChildren(...PROJECT_KINDS.filter(([key]) => made[key].length).map(([key, title]) => {
+    const items = made[key];
+    const section = element("div", undefined, "work");
+    const heading = element("h2", title);
+    heading.append(element("span", String(items.length), "meta"));
+    const list = element("div", undefined, "cards");
+    const more = element("p");
+    const draw = () => {
+      const full = listOpen.has(key);
+      list.replaceChildren(...(full ? items : items.slice(0, SHOWN)).map(([, make]) => make()));
+      more.replaceChildren();
+      if (items.length > SHOWN) {
+        more.append(button(full ? "Show fewer" : `Show all ${items.length}`, "link", () => {
+          if (full) listOpen.delete(key);
+          else listOpen.add(key);
+          draw();
+        }));
+      }
+    };
+    draw();
+    section.append(heading, list, more);
+    return section;
+  }));
+  $("noWork").hidden = !!every.length;
 }
 
 // ---------- product ad ----------
@@ -2711,7 +2758,7 @@ const anime = {
     const { jobs } = await api("GET", "/api/jobs?limit=40");
     const pictures = jobs.filter((j) => j.image_path && j.frames === 1).slice(0, 8);
     $("recentHint").hidden = !pictures.length;
-    $("recent").replaceChildren(...pictures.map((job) => {
+    $("animeRecent").replaceChildren(...pictures.map((job) => {
       const tile = button("", "tile small", async () => {
         const blob = await (await fetch(jobImage(job.id))).blob();
         await this.take(blob, { init_job: job.id });
@@ -4002,11 +4049,14 @@ const workspace = {
     $("wsSum").textContent = `${st.n} scene${st.n === 1 ? "" : "s"}, ${d.tall ? "vertical" : "wide"}.`
       + ` Motion: ${{ local: "this Mac", cloud: "online", off: "off (still pictures)" }[story.motion] || story.motion}.`;
     const names = ["Story", "Pictures", "Motion", "Sound", "Film"];
+    // A film made before the last change shows the old version of what was fixed.
+    const old = st.film && !!story.has.old;
     const detail = [st.n ? `${st.n} scenes written` : "Not written yet", `${st.drawn} of ${st.n} drawn`,
       story.motion === "off" ? `${st.moved} of ${st.n} held still` : `${st.moved} of ${st.n} moving`,
-      st.film ? "In the film" : "Chosen when the film is made", st.film ? "Ready to watch" : "Not made yet"];
+      st.film ? "In the film" : "Chosen when the film is made",
+      st.film ? (old ? "Out of date, make it again" : "Ready to watch") : "Not made yet"];
     $("wsStages").replaceChildren(...names.map((name, i) => {
-      const done = i < st.at || (i === 4 && st.film) || (i === 3 && st.film);
+      const done = i < st.at || (i === 4 && st.film && !old) || (i === 3 && st.film);
       const item = element("li", undefined, done ? "done" : i === st.at ? "now" : "todo");
       item.append(element("b", `${i + 1}. ${name}`), element("span", `${done ? "Done" : i === st.at ? (busy ? "Working" : "Needs you") : "Waiting"} · ${detail[i]}`));
       return item;
@@ -4022,7 +4072,11 @@ const workspace = {
     else if (left && story.motion === "cloud") act(`Make ${left} move online (uses credits)`, () => this.run("clips"));
     else if (left) act(`Make ${left} scene${left > 1 ? "s" : ""} move`, () => this.run("clips"));
     else if (!st.film) act("Choose sound and make the film", () => go("story4"));
+    else if (old) act("Make the film again", () => this.run("render"));
     else act("Watch the film", () => this.show(-1));
+    $("wsOld").hidden = busy || !old;
+    $("wsOld").textContent = "A scene changed after this film was made, so the film still shows the old version. "
+      + "Fix any other scenes first, then make the film again: only the scenes you redid are drawn or moved again.";
     $("wsSteps").onclick = () => go("story" + Math.min(4, Math.max(1, st.at + 1)));
     this.board(st);
     this.show(this.chosen);
@@ -4076,7 +4130,7 @@ const workspace = {
     const scene = d.scenes[number];
     $("wsPanel").hidden = !scene;
     if (number === -1) {
-      play(`/api/stories/${story.id}/video?${secret()}`);
+      play(`/api/stories/${story.id}/video?${secret()}&v=${story.has.made}`);
       $("wsMeta").textContent = "The whole film, with sound.";
       return;
     }
@@ -4105,6 +4159,9 @@ const workspace = {
     }
     const busy = this.working();
     $("wsDraw").disabled = busy || !story.done(d.anchor) || number === 0;
+    $("wsPanelSay").textContent = number === 0
+      ? "Scene 1 is the style picture: every other scene is drawn from it. To draw it again, open step 2 (Pictures)."
+      : "Changing one scene redoes only that scene. The others stay as they are.";
     $("wsMove").disabled = busy || !story.done(scene.still);
     $("wsMove").textContent = story.motion === "off" ? "Hold this scene again" : story.motion === "cloud" ? "Move it again online (credits)" : "Move this scene again";
     $("wsKeep").disabled = busy;
