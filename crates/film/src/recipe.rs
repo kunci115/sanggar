@@ -22,6 +22,8 @@ pub const PROFILES: [&str; 4] = ["rect", "round", "dome", "points"];
 pub const MOST_PARTS: usize = 80;
 /// The most points the path of one swept part may have.
 pub const MOST_POINTS: usize = 64;
+/// The most groups of parts a piece may have.
+pub const MOST_GROUPS: usize = 16;
 
 /// What the model is told before it writes a recipe.
 pub const RECIPE_SKILL: &str = "You design one real-world object as a recipe of simple 3D parts \
@@ -1285,6 +1287,52 @@ mod tests {
                 .is_some()
         );
         assert!(PIECE_SKILL.contains("taper"));
+    }
+
+    #[test]
+    fn parts_of_a_piece_may_belong_to_groups_that_are_cleaned_like_parts() {
+        let group = |id: Value, count: Value| {
+            json!({"id": id, "at": [0, 0, 9000], "rot": [0, 0, 720], "mirror": "z",
+                "repeat": {"count": count, "step": [1, 0, 0], "turn": [0, 0, 90]}})
+        };
+        let mut groups: Vec<Value> = (0..20)
+            .map(|i| group(json!(format!("g{i}")), json!(4)))
+            .collect();
+        groups.insert(1, group(json!("g0"), json!(9)));
+        groups.insert(0, group(json!(""), json!(4)));
+        let raw = json!({"object": "stool", "units": "mm", "groups": groups, "parts": [
+            {"id": "a", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0], "group": "g3"},
+            {"id": "b", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0], "group": "nope"},
+            {"id": "c", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0], "group": "g17"}]});
+        let clean = clean_piece(&raw).unwrap_or_default();
+        let kept = clean["groups"].as_array().cloned().unwrap_or_default();
+        assert_eq!(kept.len(), MOST_GROUPS);
+        assert_eq!(kept[0]["id"], "g0");
+        assert_eq!(
+            kept[0]["repeat"]["count"], 4,
+            "the first of two of one id is kept"
+        );
+        assert_eq!(kept[0]["at"], json!([0.0, 0.0, 500.0]));
+        assert_eq!(kept[0]["rot"], json!([0.0, 0.0, 360.0]));
+        assert_eq!(kept[0]["mirror"], "");
+        assert_eq!(kept[0]["repeat"]["turn"], json!([0.0, 0.0, 90.0]));
+        let owners: Vec<&str> = clean["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["group"].as_str())
+            .collect();
+        assert_eq!(owners, ["g3", "", ""], "g17 is past the sixteenth group");
+        let film = clean_recipe(&raw).unwrap_or_default();
+        assert!(film.get("groups").is_none() && film["parts"][0].get("group").is_none());
+        assert!(piece_schema()["properties"].get("groups").is_some());
+        assert!(
+            piece_schema()["properties"]["parts"]["items"]["properties"]
+                .get("group")
+                .is_some()
+        );
+        assert!(recipe_schema()["properties"].get("groups").is_none());
+        assert!(PIECE_SKILL.contains("group"));
     }
 
     #[test]

@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 /// A place or a direction: x, y, z.
 type Point = [f64; 3];
 
+/// The most shells a piece is built of; what would take it past this is left out.
+pub const MOST_SHELLS: usize = 2000;
 /// How many sides a round thing is drawn with.
 const SIDES: usize = 24;
 /// How many degrees of a polar path one step covers.
@@ -1796,6 +1798,76 @@ mod tests {
             wide["size"],
             json!([19.0, 2.0, 19.0]),
             "a closed sweep ignores the taper"
+        );
+    }
+
+    /// A piece of the given groups and parts: a recipe in millimetres like [`piece`]'s.
+    ///
+    /// # Complexity
+    /// O(v) for the v vertices built.
+    fn piece_with(groups: Value, parts: Value) -> Solid {
+        let raw = json!({"object": "test", "units": "mm", "groups": groups,
+            "materials": [{"name": "gold", "color": [0.9, 0.7, 0.3], "metal": 1.0, "rough": 0.2}],
+            "parts": parts});
+        build(&clean_piece(&raw).unwrap_or_default())
+    }
+
+    #[test]
+    fn a_group_places_and_repeats_its_parts_together() {
+        let legs = json!([{"id": "legs", "at": [0, 0, 10],
+            "repeat": {"count": 4, "step": [0, 0, 0], "turn": [0, 0, 90]}}]);
+        let leg = part("box", [1.0; 3], json!({"at": [5, 0, 0], "group": "legs"}));
+        let foot = part(
+            "sphere",
+            [1.0; 3],
+            json!({"at": [5, 0, -1], "group": "legs"}),
+        );
+        let facts = measured(&piece_with(legs.clone(), json!([leg, foot])));
+        assert_eq!(facts["parts"], 8);
+        assert_eq!(facts["size"], json!([11.0, 11.0, 2.0]));
+        assert_eq!(facts["lowest"], 8.5);
+        let stray = part("box", [1.0; 3], json!({"at": [5, 0, 0], "group": "arms"}));
+        let alone = measured(&piece_with(legs.clone(), json!([stray])));
+        assert_eq!(
+            alone["size"],
+            json!([1.0, 1.0, 1.0]),
+            "an unknown group is no group"
+        );
+        let side = part(
+            "box",
+            [1.0; 3],
+            json!({"at": [5, 0, 0], "group": "legs", "mirror": "x"}),
+        );
+        let mirrored = json!([{"id": "legs", "mirror": "x"}]);
+        let solid = piece_with(mirrored, json!([side]));
+        assert_eq!(measured(&solid)["parts"], 2);
+        for shell in shells(&solid) {
+            assert!(
+                shell.volume() > 0.0 && closed(&shell),
+                "a mirrored group still faces outward"
+            );
+        }
+    }
+
+    #[test]
+    fn a_piece_stops_at_two_thousand_shells_and_says_what_it_left_out() {
+        let many = json!([{"id": "g", "repeat": {"count": 40, "step": [0, 3, 0]}}]);
+        let rows: Vec<Value> = (0..3)
+            .map(|i| {
+                part(
+                    "box",
+                    [1.0; 3],
+                    json!({"id": format!("row{i}"), "group": "g",
+                    "at": [0, 0, f64::from(i) * 3.0], "repeat": {"count": 40, "step": [3, 0, 0]}}),
+                )
+            })
+            .collect();
+        let solid = piece_with(many, json!(rows));
+        assert_eq!(measured(&solid)["parts"], MOST_SHELLS);
+        assert_eq!(
+            solid.left_out,
+            ["row1", "row2"],
+            "row0 made 1600; row1 was cut short"
         );
     }
 }
