@@ -1585,4 +1585,57 @@ mod tests {
         assert_eq!(measured(&solid)["left_out"], json!(["tie"]));
         assert_eq!(measured(&solid)["parts"], 1);
     }
+
+    #[test]
+    fn a_turned_shape_holds_what_its_outline_sweeps_out() {
+        let turned = |more: Value| part("lathe", [1.0; 3], more);
+        let cases = [
+            (
+                "rod",
+                turned(json!({"outline": [[0, 0], [2, 0], [2, 5], [0, 5]]})),
+                20.0 * PI,
+            ),
+            (
+                "open ends are closed to the axis",
+                turned(json!({"outline": [[2, 0], [2, 5]]})),
+                20.0 * PI,
+            ),
+            (
+                "cone",
+                turned(json!({"outline": [[3, 0], [0, 4]]})),
+                12.0 * PI,
+            ),
+            (
+                "cup wall",
+                turned(json!({"closed": true, "outline": [[2, 0], [3, 0], [3, 5], [2, 5]]})),
+                25.0 * PI,
+            ),
+            (
+                "wrong side of the axis",
+                turned(json!({"outline": [[-1, 0], [2, 0], [2, 5], [-4, 5]]})),
+                20.0 * PI,
+            ),
+            (
+                "smooth",
+                turned(json!({"smooth": true, "outline": [[0, 0], [2, 0], [2, 5], [0, 5]]})),
+                0.0,
+            ),
+        ];
+        for (name, part, volume) in cases {
+            let shell = shells(&piece(json!([part])))
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            assert!(closed(&shell), "{name}");
+            assert!(shell.volume() > 0.0, "{name} is inside out");
+            if volume > 0.0 {
+                let got = shell.volume();
+                assert!((got - volume).abs() <= volume * 0.01, "{name}: {got}");
+            }
+        }
+        let lying = turned(json!({"axis": "x", "at": [0, 0, 3], "outline": [[3, 0], [3, 10]]}));
+        let facts = measured(&piece(json!([lying])));
+        assert_eq!(facts["size"], json!([10.0, 6.0, 6.0]));
+        assert_eq!(facts["lowest"], 0.0);
+    }
 }

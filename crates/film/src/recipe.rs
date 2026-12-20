@@ -1186,6 +1186,42 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_shape_is_kept_with_its_outline_and_a_film_has_none() {
+        let raw = |outline: Value| {
+            json!({"object": "vase", "units": "mm", "parts": [
+                {"id": "v", "shape": "lathe", "size": [1, 1, 1], "at": [0, 0, 0], "outline": outline,
+                 "closed": true},
+                {"id": "b", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0]}]})
+        };
+        assert!(PIECE_SHAPES.contains(&"lathe") && PIECE_SKILL.contains("lathe"));
+        let clean = clean_piece(&raw(json!([
+            [-2, 0],
+            [30, 9000],
+            [5, "x"],
+            [1, 2, 3],
+            [4, 10]
+        ])))
+        .unwrap_or_default();
+        assert_eq!(
+            clean["parts"][0]["outline"],
+            json!([[0.0, 0.0], [30.0, 500.0], [4.0, 10.0]])
+        );
+        assert_eq!(clean["parts"][0]["closed"], true);
+        assert_eq!(clean["parts"][0]["smooth"], false);
+        let alone = clean_piece(&raw(json!([[1, 2]]))).unwrap_or_default();
+        assert_eq!(
+            alone["parts"].as_array().map(Vec::len),
+            Some(1),
+            "one point is no outline"
+        );
+        let film = clean_recipe(&raw(json!([[1, 2], [3, 4]]))).unwrap_or_default();
+        assert_eq!(film["parts"].as_array().map(Vec::len), Some(1));
+        let part = |schema: &Value| schema["properties"]["parts"]["items"]["properties"].clone();
+        assert!(part(&piece_schema()).get("outline").is_some());
+        assert!(part(&recipe_schema()).get("outline").is_none());
+    }
+
+    #[test]
     fn found_pictures_are_photographs_in_search_order_with_their_licence() {
         let answer = json!({"query": {"pages": {
             "9": {"index": 2, "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://x/b.jpg",
