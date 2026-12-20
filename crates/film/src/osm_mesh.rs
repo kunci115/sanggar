@@ -3,10 +3,13 @@
 //! colour, so thousands of buildings stay fast) and a manifest; Blender only imports them and
 //! gives each its colour. Coordinates are z up, in scene units (`scale` units per metre).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
+
+use crate::terrain::{LIFT, Terrain};
 
 /// A point in the plane.
 type P2 = [f64; 2];
@@ -379,6 +382,124 @@ fn windows(g: &mut Group, poly: &[P2], h: f64, glass: bool, s: f64) {
     }
 }
 
+/// Lifts the vertices of a group from index `from` on by `dz`.
+///
+/// # Complexity
+/// O(V) vertices lifted.
+fn raise(g: &mut Group, from: usize, dz: f64) {
+    for v in g.verts.iter_mut().skip(from) {
+        v[2] += dz;
+    }
+}
+
+/// Lays every vertex of a group on the land: each gains the height of the ground under it
+/// and the small step that keeps paint and paving above the soil.
+///
+/// # Complexity
+/// O(V).
+fn drape(g: &mut Group, land: &Terrain, s: f64) {
+    for v in &mut g.verts {
+        v[2] += land.height(v[0] / s, v[1] / s) * s + LIFT;
+    }
+}
+
+/// The line with a point at least every `step` metres, so a long straight road bends with
+/// the land under it.
+///
+/// # Complexity
+/// O(length / step).
+fn dense(pts: &[P2], step: f64) -> Vec<P2> {
+    let mut out: Vec<P2> = Vec::with_capacity(pts.len());
+    for pair in pts.windows(2) {
+        let (Some(a), Some(b)) = (pair.first().copied(), pair.get(1).copied()) else {
+            continue;
+        };
+        let parts = ((a[0] - b[0]).hypot(a[1] - b[1]) / step)
+            .ceil()
+            .clamp(1.0, 400.0) as usize;
+        for k in 0..parts {
+            let f = k as f64 / parts as f64;
+            out.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+        }
+    }
+    out.extend(pts.last().copied());
+    out
+}
+
+/// Cuts the triangles of a group from index `from` on into four each, again and again,
+/// until none is longer than `max_edge` (at most five times, and never past 40 000
+/// triangles): a park that covers a hillside must bend with it, not cut through it.
+///
+/// # Complexity
+/// O(T * 4^levels) for T triangles, bounded by the cap.
+fn refine(g: &mut Group, from: usize, max_edge: f64) {
+    let at = |g: &Group, i: usize| g.verts.get(i).copied().unwrap_or([0.0; 3]);
+    let longest = g
+        .tris
+        .iter()
+        .skip(from)
+        .flat_map(|[a, b, c]| [(*a, *b), (*b, *c), (*c, *a)])
+        .map(|(a, b)| {
+            let (p, q) = (at(g, a), at(g, b));
+            (p[0] - q[0]).hypot(p[1] - q[1])
+        })
+        .fold(0.0, f64::max);
+    let (mut levels, mut len, mut made) = (0, longest, g.tris.len().saturating_sub(from));
+    while len > max_edge && levels < 5 && made * 4 <= 40_000 {
+        len /= 2.0;
+        made *= 4;
+        levels += 1;
+    }
+    for _ in 0..levels {
+        let old = g.tris.split_off(from.min(g.tris.len()));
+        let mut mids: HashMap<(usize, usize), usize> = HashMap::new();
+        for [a, b, c] in old {
+            let mut mid = |a: usize, b: usize| {
+                let key = (a.min(b), a.max(b));
+                if let Some(i) = mids.get(&key) {
+                    return *i;
+                }
+                let (p, q) = (at(g, a), at(g, b));
+                let i = g.vert(
+                    f64::midpoint(p[0], q[0]),
+                    f64::midpoint(p[1], q[1]),
+                    f64::midpoint(p[2], q[2]),
+                );
+                mids.insert(key, i);
+                i
+            };
+            let (ab, bc, ca) = (mid(a, b), mid(b, c), mid(c, a));
+            g.tris
+                .extend([[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]);
+        }
+    }
+}
+
+/// The ground of a place with relief: the grid of the land, each square as the same two
+/// triangles [`Terrain::height`] reads, with a flat rim far past the film area.
+///
+/// # Complexity
+/// O(n^2) in the grid side.
+fn land_ground(g: &mut Group, land: &Terrain, s: f64) {
+    let far = 2000.0_f64.max(land.half + 1.0);
+    let mut lines = vec![-far];
+    lines.extend((0..land.n).map(|i| land.line(i)));
+    lines.push(far);
+    let side = lines.len();
+    for y in &lines {
+        for x in &lines {
+            g.vert(x * s, y * s, land.height(*x, *y) * s - 0.005);
+        }
+    }
+    for row in 0..side.saturating_sub(1) {
+        for col in 0..side.saturating_sub(1) {
+            let i = row * side + col;
+            g.tris.push([i, i + 1, i + side + 1]);
+            g.tris.push([i, i + side + 1, i + side]);
+        }
+    }
+}
+
 /// The wall colours (steady per building) and the glass tints of towers.
 const WALLS: [[f64; 3]; 6] = [
     [0.93, 0.84, 0.70],
@@ -416,6 +537,17 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
         .collect();
     let mut roofs = Group::new("roof", [0.72, 0.45, 0.36], 0.85);
     let mut panes = Group::new("window", [0.16, 0.20, 0.27], 0.2);
+    // With relief, everything stands on the land: a building on the lowest ground under its
+    // outline, a pole or a tree on the ground at its foot, roads and parks laid over it.
+    let land = Terrain::of(scene);
+    let ground_at = |p: P2| land.as_ref().map_or(0.0, |l| l.height(p[0], p[1]) * s);
+    let follow = |pts: Vec<P2>| {
+        if land.is_some() {
+            dense(&pts, 3.0)
+        } else {
+            pts
+        }
+    };
     for (i, b) in list("buildings").iter().enumerate() {
         let h = b.get("h").and_then(Value::as_f64).unwrap_or(10.0);
         let poly = pts_of(b.get("pts").unwrap_or(&Value::Null));
@@ -423,19 +555,29 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             continue;
         }
         let tall = h >= 45.0;
+        let base = poly
+            .iter()
+            .map(|p| ground_at(*p))
+            .fold(f64::INFINITY, f64::min);
+        let base = if base.is_finite() { base } else { 0.0 };
+        let (roof0, pane0) = (roofs.verts.len(), panes.verts.len());
         let pool = if tall { &mut glass } else { &mut walls };
         let n = pool.len();
         if let Some(g) = pool.get_mut(i % n) {
+            let wall0 = g.verts.len();
             prism(g, &mut roofs, &poly, 0.0, h * s, s);
             if tall {
                 prism(g, &mut roofs, &shrink(&poly, 0.6), h * s, h * 0.07 * s, s);
             }
+            raise(g, wall0, base);
         }
         windows(&mut panes, &poly, h, tall, s);
         if area2(&poly) > 300.0 {
             let c = shrink(&poly, 0.0).first().copied().unwrap_or([0.0, 0.0]);
             boxm(&mut roofs, c, 0.0, [3.0, 3.0, 1.8], h * s / s, s);
         }
+        raise(&mut roofs, roof0, base);
+        raise(&mut panes, pane0, base);
     }
     let mut road = Group::new("road", [0.33, 0.34, 0.37], 0.9);
     let mut toll = Group::new("toll", [0.20, 0.24, 0.33], 0.9);
@@ -443,7 +585,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
     for r in list("roads") {
         let hidden = field(&r, "tunnel") == true && !tunnels;
         let layer = field(&r, "layer").as_i64().unwrap_or(0).max(0) as f64;
-        let pts = pts_of(r.get("pts").unwrap_or(&Value::Null));
+        let pts = follow(pts_of(r.get("pts").unwrap_or(&Value::Null)));
         let w = field(&r, "w").as_f64().unwrap_or(5.0);
         let on_foot = matches!(
             field(&r, "kind").as_str(),
@@ -454,8 +596,16 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             (_, true) => (&mut foot, 0.002),
             _ => (&mut road, 0.0),
         };
-        if !hidden {
-            ribbon(group, &pts, w, 0.004 + lift + layer * 5.0 * s, s);
+        let z = 0.004 + lift + layer * 5.0 * s;
+        if hidden {
+            continue;
+        }
+        if land.is_some() && w > 4.0 {
+            // Two halves, so a wide road also bends across its width.
+            ribbon(group, &offset_line(&pts, -w / 4.0), w / 2.0, z, s);
+            ribbon(group, &offset_line(&pts, w / 4.0), w / 2.0, z, s);
+        } else {
+            ribbon(group, &pts, w, z, s);
         }
     }
     let mut rail = Group::new("rail", [0.45, 0.40, 0.35], 0.9);
@@ -464,7 +614,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             let layer = field(&r, "layer").as_i64().unwrap_or(0).max(0) as f64;
             ribbon(
                 &mut rail,
-                &pts_of(r.get("pts").unwrap_or(&Value::Null)),
+                &follow(pts_of(r.get("pts").unwrap_or(&Value::Null))),
                 3.0,
                 0.006 + layer * 5.0 * s,
                 s,
@@ -476,6 +626,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
         let pts = pts_of(w.get("pts").unwrap_or(&Value::Null));
         if field(&w, "area") == true && pts.len() > 3 {
             let ring: Vec<P2> = pts.iter().take(pts.len() - 1).copied().collect();
+            let tri0 = water.tris.len();
             let base: Vec<usize> = ring
                 .iter()
                 .map(|p| water.vert(p[0] * s, p[1] * s, 0.003))
@@ -484,10 +635,13 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
                 let i = |k: usize| base.get(k).copied().unwrap_or(0);
                 water.tris.push([i(a), i(b), i(c)]);
             }
+            if land.is_some() {
+                refine(&mut water, tri0, 6.0 * s);
+            }
         } else {
             ribbon(
                 &mut water,
-                &pts,
+                &follow(pts),
                 field(&w, "w").as_f64().unwrap_or(6.0),
                 0.003,
                 s,
@@ -498,6 +652,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
     for p in list("parks") {
         let pts = pts_of(field(&p, "pts"));
         if pts.len() >= 3 {
+            let tri0 = park.tris.len();
             let base: Vec<usize> = pts
                 .iter()
                 .map(|q| park.vert(q[0] * s, q[1] * s, 0.002))
@@ -505,6 +660,9 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             for [a, b, c] in triangulate(&pts) {
                 let i = |k: usize| base.get(k).copied().unwrap_or(0);
                 park.tris.push([i(a), i(b), i(c)]);
+            }
+            if land.is_some() {
+                refine(&mut park, tri0, 6.0 * s);
             }
         }
     }
@@ -514,7 +672,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
         if lanes < 2 || field(&r, "tunnel") == true {
             continue;
         }
-        let pts = pts_of(field(&r, "pts"));
+        let pts = follow(pts_of(field(&r, "pts")));
         let w = field(&r, "w").as_f64().unwrap_or(6.0);
         let z = 0.008 + field(&r, "layer").as_i64().unwrap_or(0).max(0) as f64 * 5.0 * s;
         for k in 1..lanes {
@@ -560,21 +718,26 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             .first()
             .copied()
             .unwrap_or([0.0, 0.0]);
+        let from = poles.verts.len();
         boxm(&mut poles, at, 0.0, [0.25, 0.25, 5.5], 0.0, s);
         boxm(&mut poles, [at[0], at[1]], 0.0, [0.5, 0.5, 1.1], 5.0, s);
+        raise(&mut poles, from, ground_at(at));
     }
     for l in list("lamps") {
         let at = pts_of(&json!([field(&l, "at")]))
             .first()
             .copied()
             .unwrap_or([0.0, 0.0]);
+        let from = poles.verts.len();
         boxm(&mut poles, at, 0.0, [0.2, 0.2, 7.0], 0.0, s);
+        raise(&mut poles, from, ground_at(at));
     }
     for b in list("stops") {
         let at = pts_of(&json!([field(&b, "at")]))
             .first()
             .copied()
             .unwrap_or([0.0, 0.0]);
+        let from = shelter.verts.len();
         boxm(
             &mut shelter,
             at,
@@ -583,28 +746,43 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             0.0,
             s,
         );
+        raise(&mut shelter, from, ground_at(at));
     }
     for e in list("entrances") {
         let at = pts_of(&json!([field(&e, "at")]))
             .first()
             .copied()
             .unwrap_or([0.0, 0.0]);
+        let from = metro.verts.len();
         boxm(&mut metro, at, 0.0, [4.0, 3.0, 3.2], 0.0, s);
+        raise(&mut metro, from, ground_at(at));
     }
     for t in list("trees") {
         let at = pts_of(&json!([field(&t, "at")]))
             .first()
             .copied()
             .unwrap_or([0.0, 0.0]);
+        let (trunk0, crown0) = (trunks.verts.len(), crowns.verts.len());
         boxm(&mut trunks, at, 0.0, [0.4, 0.4, 2.4], 0.0, s);
         cone(&mut crowns, at, 2.2, 2.0, 5.0, 6, s);
+        raise(&mut trunks, trunk0, ground_at(at));
+        raise(&mut crowns, crown0, ground_at(at));
     }
     let mut ground = Group::new("ground", [0.70, 0.71, 0.60], 0.95);
-    let e = 2000.0 * s;
-    let [c0, c1, c2, c3] =
-        [(-e, -e), (e, -e), (e, e), (-e, e)].map(|(x, y)| ground.vert(x, y, -0.005));
-    ground.tris.push([c0, c1, c2]);
-    ground.tris.push([c0, c2, c3]);
+    if let Some(l) = &land {
+        land_ground(&mut ground, l, s);
+        for g in [
+            &mut road, &mut toll, &mut foot, &mut rail, &mut water, &mut park, &mut paint,
+        ] {
+            drape(g, l, s);
+        }
+    } else {
+        let e = 2000.0 * s;
+        let [c0, c1, c2, c3] =
+            [(-e, -e), (e, -e), (e, e), (-e, e)].map(|(x, y)| ground.vert(x, y, -0.005));
+        ground.tris.push([c0, c1, c2]);
+        ground.tris.push([c0, c2, c3]);
+    }
     let mut all = walls;
     all.extend(glass);
     all.push(roofs);
@@ -690,6 +868,93 @@ mod tests {
         let tris = triangulate(&sq);
         assert_eq!(tris.len(), 2);
         assert!((covered(&sq, &tris) - 4.0).abs() < 1e-9);
+    }
+
+    /// A scene on a slope that rises one metre every ten metres east.
+    fn hillside() -> Value {
+        let land = Terrain {
+            half: 200.0,
+            n: 5,
+            h: (0..25)
+                .map(|i| ((i % 5) as f64 * 100.0 - 200.0) / 10.0)
+                .collect(),
+        };
+        json!({"terrain": land.to_json(),
+            "buildings": [{"pts": [[100, 0], [120, 0], [120, 20], [100, 20]], "h": 10.0}],
+            "roads": [{"pts": [[-150, 50], [150, 50]], "w": 9.0, "kind": "primary"}],
+            "parks": [{"pts": [[-100, -100], [0, -100], [0, -20], [-100, -20]]}],
+            "trees": [{"at": [-50, 0]}]})
+    }
+
+    #[test]
+    fn on_a_slope_everything_stands_on_the_land() {
+        let s = 1.0;
+        let groups = build_meshes(&hillside(), s, false);
+        let named = |n: &str| {
+            groups
+                .iter()
+                .find(|g| g.name == n)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let on_land = |g: &Group, lift: f64| {
+            g.verts
+                .iter()
+                .all(|v| (v[2] - (v[0] / 10.0 + lift)).abs() < 1e-6)
+        };
+        let road = named("road");
+        assert!(
+            road.verts.len() > 40,
+            "the road has a point every few metres"
+        );
+        assert!(on_land(&road, 0.004 + LIFT), "the road follows the slope");
+        let park = named("park");
+        assert!(
+            park.tris.len() > 2,
+            "the park is cut finer than its outline"
+        );
+        assert!(on_land(&park, 0.002 + LIFT));
+        // The building's foot is the lowest ground under it (x = 100 -> 10 m), its roof flat.
+        let low = |g: &Group| g.verts.iter().map(|v| v[2]).fold(f64::INFINITY, f64::min);
+        let wall = groups
+            .iter()
+            .find(|g| g.name.starts_with("wall"))
+            .cloned()
+            .unwrap_or_default();
+        assert!((low(&wall) - 10.0).abs() < 1e-6, "{}", low(&wall));
+        assert!(
+            (low(&named("trunk")) + 5.0).abs() < 1e-6,
+            "the tree at x = -50 stands 5 m down"
+        );
+        let ground = named("ground");
+        assert!(ground.tris.len() > 2);
+        assert!(
+            ground
+                .verts
+                .iter()
+                .any(|v| (v[2] - (20.0 - 0.005)).abs() < 1e-6)
+        );
+    }
+
+    #[test]
+    fn flat_land_is_built_exactly_as_without_terrain() {
+        let mut scene = hillside();
+        let flat = scene.clone();
+        if let Some(h) = scene.pointer_mut("/terrain/h") {
+            *h = json!(vec![0.3; 25]);
+        }
+        let mut bare = flat;
+        if let Some(fields) = bare.as_object_mut() {
+            fields.remove("terrain");
+        }
+        let (a, b) = (
+            build_meshes(&scene, 1.0, false),
+            build_meshes(&bare, 1.0, false),
+        );
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.verts, y.verts, "{}", x.name);
+        }
     }
 
     #[test]

@@ -546,6 +546,23 @@ pub fn area_scene(area: &Value, cache: &Path, get: &mut Fetch<'_>) -> Result<Val
     Ok(build_scene(elements, lat, lon))
 }
 
+/// The land under the scene of an area (see [`crate::terrain`]), from the cache or the
+/// height tiles.
+///
+/// # Complexity
+/// O(grid), plus at most four tile downloads the first time.
+pub fn area_land(scene: &Value, area: &Value, cache: &Path) -> Result<Value, String> {
+    let part = |key: &str| scene.pointer(key).and_then(Value::as_f64);
+    let (Some(lat), Some(lon)) = (part("/origin/lat"), part("/origin/lon")) else {
+        return Err("the scene has no origin".to_owned());
+    };
+    let radius = area["radius"]
+        .as_f64()
+        .unwrap_or(300.0)
+        .clamp(100.0, 1500.0);
+    crate::terrain::fetch(lat, lon, radius, cache, &mut crate::terrain::http_bytes)
+}
+
 /// Makes the scene file of every area in `spec["areas"]` under `out/osm/` and tells each
 /// `osm` prop where its file is (`args.data`).
 ///
@@ -563,7 +580,14 @@ pub fn resolve_areas(
     let dir = out.join("osm");
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for (key, area) in &areas {
-        let scene = area_scene(area, cache, get)?;
+        let mut scene = area_scene(area, cache, get)?;
+        // A spec whose cameras and things were put on the land gets its meshes on that land.
+        if area["terrain"] == true {
+            let land = area_land(&scene, area, cache)?;
+            if let Some(fields) = scene.as_object_mut() {
+                fields.insert("terrain".to_owned(), land);
+            }
+        }
         let file = dir.join(format!("{key}.json"));
         fs::write(&file, scene.to_string()).map_err(|e| format!("{}: {e}", file.display()))?;
         let path = file.display().to_string();

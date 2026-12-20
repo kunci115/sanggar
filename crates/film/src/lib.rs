@@ -18,3 +18,4 @@ pub mod overlay;
 pub mod recipe;
 mod sha1;
 pub mod shoot;
+pub mod terrain;

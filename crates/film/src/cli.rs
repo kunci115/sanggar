@@ -15,7 +15,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::{assemble, beats, mapdata, narrate, objects, osm, osm_plan};
+use crate::{assemble, beats, mapdata, narrate, objects, osm, osm_plan, terrain};
 
 /// Reads a JSON file.
 ///
@@ -122,7 +122,20 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 .unwrap_or(350.0);
             let place = direction.get("place").cloned().unwrap_or_default();
             let area = json!({"query": place, "radius": radius});
-            let scene = osm::area_scene(&area, &cache.join("data"), &mut osm::http)?;
+            let mut scene = osm::area_scene(&area, &cache.join("data"), &mut osm::http)?;
+            // The shape of the land, unless `--flat`: a place with relief is built on it. A
+            // failed download is not a failed film; the land is then flat, and said so.
+            let mut land_note = None;
+            if !args.iter().any(|a| a == "--flat") {
+                match osm::area_land(&scene, &area, &cache.join("data")) {
+                    Ok(land) => {
+                        if let Some(fields) = scene.as_object_mut() {
+                            fields.insert("terrain".to_owned(), land);
+                        }
+                    }
+                    Err(e) => land_note = Some(format!("no terrain ({e}); the land is flat")),
+                }
+            }
             let mut spec = osm_plan::plan_spec(&direction, &scene, radius);
             // Objects built from recipes: every folder of the library with an `object.json`.
             let mut placed: Vec<String> = Vec::new();
@@ -150,6 +163,18 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let faults = osm_plan::layout_faults(&spec, &scene);
             if let Some(fields) = spec.as_object_mut() {
                 fields.insert("faults".to_owned(), json!(faults));
+            }
+            if terrain::drape_spec(&mut spec, &scene) {
+                let relief = terrain::Terrain::of(&scene).map_or(0.0, |l| l.relief());
+                land_note = Some(format!(
+                    "the land rises {relief:.0} m across the place; everything stands on it"
+                ));
+            }
+            if let (Some(note), Some(notes)) = (
+                land_note,
+                spec.get_mut("notes").and_then(Value::as_array_mut),
+            ) {
+                notes.push(json!(note));
             }
             fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
             let file = out.join("spec.json");
