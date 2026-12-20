@@ -137,7 +137,9 @@ thing that is only similar (a bus for a becak).";
 pub const MODEL_PICK_SKILL: &str = "You choose a ready-made 3D model for a film from numbered \
 thumbnails. Pick the one that shows that very thing, alone, in a simple low-poly or stylised \
 look that sits next to plain box buildings. Reject realistic scans, scenes of many objects, \
-characters holding it, and anything that is only similar. Score 0 to 100: 100 is exactly the \
+characters holding it, and anything that is only similar. Reject a model that carries \
+readable words, a logo or the badge of a named organisation, city or country (a barrier \
+lettered with a foreign police force): the film may be of another country. Score 0 to 100: 100 is exactly the \
 thing in the right style, 60 is usable, below that is a guess. Answer -1 with score 0 when \
 none is usable.";
 
@@ -452,6 +454,12 @@ pub fn card(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_lettered_for_another_country_is_not_picked() {
+        assert!(MODEL_PICK_SKILL.contains("readable words"));
+        assert!(MODEL_PICK_SKILL.contains("another country"));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir =

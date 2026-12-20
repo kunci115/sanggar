@@ -586,16 +586,26 @@ fn street_front(scene: &Value, at: [f64; 2], h: f64) -> Option<Value> {
 /// # Complexity
 /// O(P) for the park points.
 fn park(scene: &Value) -> Option<Value> {
+    let middle = |pts: &[[f64; 2]]| {
+        let n = pts.len().max(1) as f64;
+        [
+            pts.iter().map(|p| p[0]).sum::<f64>() / n,
+            pts.iter().map(|p| p[1]).sum::<f64>() / n,
+        ]
+    };
+    // Only a park of this place: a forest or a golf course that merely touches the map
+    // has its middle kilometres away, and a camera there films nothing.
+    let reach = extent(scene) * 1.5;
     let biggest = scene["parks"]
         .as_array()?
         .iter()
         .map(|p| line(&p["pts"]))
+        .filter(|pts| {
+            let c = middle(pts);
+            c[0].hypot(c[1]) <= reach
+        })
         .max_by_key(Vec::len)?;
-    let n = biggest.len().max(1) as f64;
-    let c = [
-        biggest.iter().map(|p| p[0]).sum::<f64>() / n,
-        biggest.iter().map(|p| p[1]).sum::<f64>() / n,
-    ];
+    let c = middle(&biggest);
     let size = biggest
         .iter()
         .map(|p| (p[0] - c[0]).hypot(p[1] - c[1]))
@@ -1333,7 +1343,8 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
                     props.extend(things);
                     json!({
                         "id": format!("s{:02}_{}", i + 1, used),
-                        "narration": s["narration"], "light": light, "ground": false,
+                        "narration": s["narration"], "subject": s["subject"],
+                        "light": light, "ground": false,
                         "props": props, "unshown": unshown, "tag": shown.unwrap_or(""),
                         "camera": cam, "view_used": used, "view_asked": s["view"], "landmark": name,
                     })
@@ -1398,6 +1409,8 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
     let mut notes = Vec::new();
     let ground = Ground::of(scene);
     let mut replaced: Vec<Value> = Vec::new();
+    // The shots a kerb object already took the camera of.
+    let mut closed: Vec<usize> = Vec::new();
     let looks: Vec<Option<[f64; 2]>> = spec["shots"]
         .as_array()
         .into_iter()
@@ -1589,7 +1602,7 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                     } else {
                         // Waiting at the kerb, off the lanes, so that traffic passes it.
                         let mut put = 0;
-                        let mut first: Option<([f64; 2], f64)> = None;
+                        let mut first: Option<([f64; 2], f64, f64)> = None;
                         for i in 0..count * 8 {
                             if put >= count {
                                 break;
@@ -1607,24 +1620,40 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                                     radius,
                                 ));
                                 put += 1;
-                                first = first.or(Some((at, a)));
+                                first = first.or(Some((at, a, side)));
                             }
                         }
-                        // A street shot whose sentence names it goes close to the first one.
-                        let named = !name.is_empty()
-                            && shot["narration"]
+                        // A street shot whose sentence names it, or whose director put it in
+                        // the picture (a report never names its props), goes close to the
+                        // first one: the first object so named keeps the shot.
+                        let says = |key: &str| {
+                            shot[key]
                                 .as_str()
-                                .is_some_and(|n| n.to_lowercase().contains(&name.to_lowercase()));
-                        if let (true, "street", Some((at, a))) =
-                            (named, shot["view_used"].as_str().unwrap_or(""), first)
+                                .is_some_and(|n| n.to_lowercase().contains(&name.to_lowercase()))
+                        };
+                        let named = !name.is_empty() && (says("narration") || says("subject"));
+                        let open =
+                            !views.iter().any(|(i, _)| *i == index) && !closed.contains(&index);
+                        if let (true, true, "street", Some((at, a, side))) =
+                            (named, open, shot["view_used"].as_str().unwrap_or(""), first)
                         {
-                            let stand = |d: f64| [at[0] + a.cos() * d, at[1] + a.sin() * d, 1.5];
+                            // From along the road and a little toward it, still off the
+                            // lanes: a three-quarter view, not a flat front.
+                            let stand = |d: f64| {
+                                let toward = -side * d * 0.4;
+                                [
+                                    at[0] + a.cos() * d + a.sin() * toward,
+                                    at[1] + a.sin() * d - a.cos() * toward,
+                                    1.5,
+                                ]
+                            };
                             let look = [at[0], at[1], size(2) * 0.55];
                             views.push((index, camera(stand(6.5), look, stand(5.0), look, 32.0)));
                         }
                     }
                 }
                 for (index, view) in views {
+                    closed.push(index);
                     if let Some(fields) =
                         spec["shots"].get_mut(index).and_then(Value::as_object_mut)
                     {
@@ -1856,6 +1885,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_park_far_outside_the_place_is_not_filmed() {
+        let mut s = scene();
+        if let Some(fields) = s.as_object_mut() {
+            fields.insert(
+                "parks".to_owned(),
+                json!([{"pts": [[4000, 4000], [4100, 4000], [4100, 4100], [4000, 4100], [4050, 4150]]}]),
+            );
+        }
+        assert!(
+            park(&s).is_none(),
+            "its middle is kilometres from the place"
+        );
+    }
+
+    #[test]
     fn traffic_leaves_the_road_under_a_building_empty() {
         // A gate is mapped as a building across the road at x = 0..12.
         let mut s = scene();
@@ -1978,6 +2022,32 @@ mod tests {
             kept["buildings"].as_array().map(Vec::len),
             Some(1),
             "its plain box is left out"
+        );
+
+        // A report does not name its props: the director's subject brings the camera close.
+        let report = clean_direction(
+            &json!({"place": "X", "light": "noon", "title": [], "shots": [
+            {"narration": "Polisi menetapkan tersangka.", "view": "street", "focus": "",
+             "subject": "A police patrol car parked at the kerb"},
+            {"narration": "Kasus masih didalami.", "view": "street", "focus": "",
+             "subject": "Quiet street"}]}),
+        )
+        .unwrap_or_default();
+        let mut news = plan_spec(&report, &s, 350.0);
+        let far = news["shots"][0]["camera"].clone();
+        let car = [
+            json!({"name": "police patrol car", "place": "kerb", "file": "c.json",
+            "size_m": [1.8, 4.5, 1.5], "count": 1}),
+        ];
+        place_objects(&mut news, &s, &car);
+        assert_ne!(
+            news["shots"][0]["camera"], far,
+            "the camera went to the car"
+        );
+        assert_eq!(news["shots"][0]["camera"]["lens"], 32.0);
+        assert_ne!(
+            news["shots"][1]["camera"]["lens"], 32.0,
+            "not named, not moved"
         );
 
         let told = json!({"place": "X", "light": "noon", "title": [], "shots": [

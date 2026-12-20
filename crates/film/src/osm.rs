@@ -102,6 +102,20 @@ pub fn geocode_url(query: &str) -> String {
 /// # Complexity
 /// O(w^2) for w words.
 pub fn query_variants(query: &str) -> Vec<String> {
+    const GENERIC: [&str; 12] = [
+        "perumahan",
+        "perum",
+        "komplek",
+        "kompleks",
+        "jalan",
+        "jl",
+        "gang",
+        "pasar",
+        "desa",
+        "kampung",
+        "taman",
+        "gedung",
+    ];
     const FILLER: [&str; 6] = ["mrt", "lrt", "stasiun", "station", "kota", "jakarta"];
     let head = query.split(',').next().unwrap_or(query).trim();
     let words: Vec<&str> = head.split_whitespace().collect();
@@ -113,14 +127,28 @@ pub fn query_variants(query: &str) -> Vec<String> {
     let mut all = vec![query.trim().to_owned()];
     // With the city kept: shorter from the end, then without the leading word or two (a
     // generic one such as "Perumahan" often is not in the map's name).
-    if let Some(city) = city_of(query) {
+    // The district goes along first ("Sukmajaya, Depok"): a city name alone can be a
+    // district elsewhere, as Depok is in Sleman.
+    let parts = parts_of(query);
+    let mut tails = vec![parts.join(", ")];
+    tails.extend(parts.last().cloned());
+    tails.dedup();
+    for tail in tails.iter().filter(|t| !t.is_empty()) {
         let joined = |from: usize, to: usize| {
             let part: Vec<&str> = core.iter().skip(from).take(to - from).copied().collect();
-            format!("{}, {city}", part.join(" "))
+            format!("{}, {tail}", part.join(" "))
         };
-        for from in 0..core.len().min(3) {
-            for to in ((from + 1)..=core.len()).rev() {
-                all.push(joined(from, to));
+        // Longest first; a generic first word ("Perumahan") is dropped before it is kept,
+        // and never stands alone: "Perumahan, Depok" is any estate of the city.
+        let generic = core
+            .first()
+            .is_some_and(|w| GENERIC.contains(&w.to_lowercase().as_str()));
+        let starts: &[usize] = if generic { &[1, 2, 0] } else { &[0, 1, 2] };
+        for len in (1..=core.len()).rev() {
+            for from in starts.iter().copied().filter(|f| f + len <= core.len()) {
+                if len > 1 || core.len() == 1 || (from > 0 && !generic) {
+                    all.push(joined(from, from + len));
+                }
             }
         }
     }
@@ -146,6 +174,33 @@ pub fn city_of(query: &str) -> Option<String> {
     let mut parts = query.split(',').map(str::trim).filter(|p| !p.is_empty());
     let (first, last) = (parts.next()?, parts.next_back()?);
     (first != last).then(|| last.to_owned())
+}
+
+/// The parts of a place name after its first: "place, district, city" gives the district
+/// and the city.
+///
+/// # Complexity
+/// O(n).
+pub fn parts_of(query: &str) -> Vec<String> {
+    query
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .skip(1)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// How many of the asked parts (district, city) a found place names.
+///
+/// # Complexity
+/// O(p * n).
+pub fn parts_named(found: &str, parts: &[String]) -> usize {
+    let found = found.to_lowercase();
+    parts
+        .iter()
+        .filter(|p| found.contains(&p.to_lowercase()))
+        .count()
 }
 
 /// True when a found place is in the city that was asked for (or none was): a shortened name
@@ -546,7 +601,10 @@ pub fn area_scene(area: &Value, cache: &Path, get: &mut Fetch<'_>) -> Result<Val
             let query = area["query"]
                 .as_str()
                 .ok_or("an area needs a query or lat/lon")?;
-            let mut found = None;
+            // The first hit that names every part asked for; failing that, the one in the
+            // right city that names the most of them.
+            let parts = parts_of(query);
+            let mut found: Option<(usize, (f64, f64))> = None;
             for variant in query_variants(query) {
                 let url = geocode_url(&variant);
                 let text = cached(&url, &mut || get(&url, None))?;
@@ -555,11 +613,20 @@ pub fn area_scene(area: &Value, cache: &Path, get: &mut Fetch<'_>) -> Result<Val
                 if let Ok((lat, lon, name)) = pick_place(&hits)
                     && in_city(&name, city_of(query).as_deref())
                 {
-                    found = Some((lat, lon));
-                    break;
+                    let named = parts_named(&name, &parts);
+                    if found.is_none_or(|(best, _)| named > best) {
+                        found = Some((named, (lat, lon)));
+                    }
+                    // Asked with its district, the geocoder has already kept to it, even
+                    // when the answer does not spell the district out.
+                    if named == parts.len() || variant.ends_with(&parts.join(", ")) {
+                        break;
+                    }
                 }
             }
-            found.ok_or_else(|| format!("the place was not found: {query}"))?
+            found
+                .map(|(_, at)| at)
+                .ok_or_else(|| format!("the place was not found: {query}"))?
         }
     };
     let ql = overpass_ql(lat, lon, radius);
@@ -767,6 +834,31 @@ mod tests {
             Some("depok")
         ));
         assert!(in_city(surabaya, None));
+    }
+
+    #[test]
+    fn a_city_name_that_is_a_district_elsewhere_does_not_win() {
+        let ask = "Perumahan Pesona Khayangan Mungil, Sukmajaya, Depok";
+        let parts = parts_of(ask);
+        assert_eq!(parts, ["Sukmajaya", "Depok"]);
+        let sleman = "Perumahan Pesona, Caturtunggal, Depok, Sleman, Yogyakarta";
+        let depok = "Pesona Khayangan, Mekar Jaya, Sukmajaya, Depok, Jawa Barat";
+        assert!(parts_named(depok, &parts) > parts_named(sleman, &parts));
+        let v = query_variants(ask);
+        let district = v
+            .iter()
+            .position(|q| q == "Pesona Khayangan, Sukmajaya, Depok");
+        let city = v.iter().position(|q| q == "Pesona Khayangan, Depok");
+        assert!(district.is_some() && district < city, "{v:?}");
+        // The estate's own name is asked before any name that starts with "Perumahan".
+        let bare = v
+            .iter()
+            .position(|q| q == "Perumahan Pesona, Sukmajaya, Depok");
+        assert!(district < bare, "{v:?}");
+        assert!(
+            !v.contains(&"Perumahan, Sukmajaya, Depok".to_owned()),
+            "{v:?}"
+        );
     }
 
     #[test]

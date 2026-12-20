@@ -1360,6 +1360,14 @@ mod tests {
     }
 
     #[test]
+    fn the_place_screen_opens_again_with_its_last_finished_film() {
+        // Only a failed film is forgotten: the key is dropped where the error is told.
+        let forgets = PAGE.matches("localStorage.removeItem(KEY)").count();
+        assert_eq!(forgets, 1);
+        assert!(PAGE.contains("localStorage.removeItem(KEY);\n      tell(error);"));
+    }
+
+    #[test]
     fn every_player_loads_its_film_from_the_studio_itself() {
         // A `blob:` film does not play under the content policy: the player stays black.
         assert!(!PAGE.contains("createObjectURL"));

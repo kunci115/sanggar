@@ -1642,10 +1642,11 @@ const placer = (() => {
       }
     } catch (error) {
       $("placeSay").textContent = "";
+      // A finished film stays the one this screen opens with; a failed one does not.
+      localStorage.removeItem(KEY);
       tell(error);
     } finally {
       watching = false;
-      localStorage.removeItem(KEY);
       $("placeBar").hidden = true;
       sync();
     }
