@@ -54,7 +54,9 @@ groups, 200 copies along a path and 2000 shells.
 7. **Checks from the mesh.** A part floating clear of the rest, or piercing another, is not found; the review
    from three pictures could pass it.
 8. Smaller: stones are not let into the metal (no seats), a torus is always round, a gem has one cut, text is
-   not a shape of a piece, no rounded edges, no clear material, a group cannot hold a group.
+   not a shape of a piece, no rounded edges, no clear material, a group cannot hold a group. A sweep along a path
+   with a sharp corner is not mitred: the section there is square to the bisector, so the part is thinner at the
+   corner (a right angle keeps cos 45 degrees of its width). Use `smooth` or a polar arc for a tight turn.
 
 Plan of the work after item 1: `docs/superpowers/plans/2026-12-20-piece-shapes-and-assembly.md` (done);
 the next plans are one body of metal (item 1), the model writing recipes (items 2, 4, 6, 7) and the finish

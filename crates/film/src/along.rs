@@ -44,14 +44,15 @@ pub fn stations(
 /// Stations an equal distance apart along the stations of a path, found by the distance
 /// walked along their places. With a `spacing` above nothing, as many as fit (one when the path
 /// is shorter than the spacing, at most [`MOST_COPIES`]), centred so that the margins at the
-/// two ends are equal. Otherwise `count` of them from the first end to the last, ends
+/// two ends are equal; on a `closed` path (its last station is its first again) as many as
+/// fit once round, the first at the start and none at the seam twice. Otherwise `count` of them from the first end to the last, ends
 /// included (one: the middle). Places and directions are interpolated between the stations
 /// either side. Empty when there are fewer than two stations to walk along.
 ///
 /// # Complexity
 /// O(s + c) for s stations and c copies asked (at most [`MOST_COPIES`]): the distance walked
 /// only ever goes forward through the stations.
-pub fn spaced(stations: &[Station], spacing: f64, count: usize, _closed: bool) -> Vec<Station> {
+pub fn spaced(stations: &[Station], spacing: f64, count: usize, closed: bool) -> Vec<Station> {
     let walked: Vec<f64> = stations
         .iter()
         .scan(None::<Point>, |last, &(at, _, _)| {
@@ -68,7 +69,15 @@ pub fn spaced(stations: &[Station], spacing: f64, count: usize, _closed: bool) -
     if stations.len() < 2 {
         return Vec::new();
     }
-    let distances: Vec<f64> = if spacing > 0.0 {
+    let distances: Vec<f64> = if closed {
+        // The last station is the first again: the copies go once round, none at the seam twice.
+        let n = if spacing > 0.0 {
+            ((length / spacing).floor() as usize).clamp(1, MOST_COPIES)
+        } else {
+            count.clamp(1, MOST_COPIES)
+        };
+        (0..n).map(|i| length * i as f64 / n as f64).collect()
+    } else if spacing > 0.0 {
         let n = (((length / spacing).floor() as usize) + 1).clamp(1, MOST_COPIES);
         let margin = (length - spacing * (n - 1) as f64) / 2.0;
         (0..n).map(|i| margin + spacing * i as f64).collect()
@@ -188,16 +197,35 @@ pub fn rounded(points: &[Point], closed: bool) -> Vec<Point> {
     out
 }
 
+/// `v` carried round with the turn that takes the direction `from` to the direction `to`
+/// (Rodrigues' rotation); `None` when the two are opposite or equal, where no turn is named.
+///
+/// # Complexity
+/// O(1).
+fn carried(v: Point, from: Point, to: Point) -> Option<Point> {
+    let (c, axis) = (dot(from, to), cross(from, to));
+    let s = dot(axis, axis).sqrt();
+    if s < 1e-9 {
+        return None;
+    }
+    let k = scaled(axis, 1.0 / s);
+    Some(add(
+        add(scaled(v, c), scaled(cross(k, v), s)),
+        scaled(k, dot(k, v) * (1.0 - c)),
+    ))
+}
+
 /// The stations of a path of points: the outline starts level (facing x when the path starts
-/// straight up) and is carried along, so that it does not twist.
+/// straight up) and is carried along, so that it does not twist. A turn that leaves the
+/// carried side along the new direction (a right angle) carries it round the turn instead; a
+/// point given twice takes the direction of its neighbour.
 ///
 /// # Complexity
 /// O(p) for p points.
 fn straight_stations(points: &[Point], closed: bool) -> Vec<Station> {
     let n = points.len();
     let at = |i: usize| points.get(i).copied().unwrap_or_default();
-    let mut across: Option<Point> = None;
-    (0..n)
+    let raw: Vec<Point> = (0..n)
         .map(|i| {
             let before = if closed || i > 0 {
                 at((i + n - 1) % n)
@@ -209,17 +237,45 @@ fn straight_stations(points: &[Point], closed: bool) -> Vec<Station> {
             } else {
                 at(i)
             };
-            let tangent = unit(sub(after, before));
-            let seed = across.unwrap_or_else(|| {
-                let lift = if tangent[2].abs() < 0.9 {
-                    [0.0, 0.0, 1.0]
-                } else {
-                    [1.0, 0.0, 0.0]
-                };
-                cross(tangent, lift)
-            });
-            let side = unit(sub(seed, scaled(tangent, dot(seed, tangent))));
-            across = Some(side);
+            unit(sub(after, before))
+        })
+        .collect();
+    let live = |t: &Point| dot(*t, *t) > 0.5;
+    let mut tangents: Vec<Point> = Vec::with_capacity(n);
+    let mut last = raw
+        .iter()
+        .find(|t| live(t))
+        .copied()
+        .unwrap_or([0.0, 0.0, 1.0]);
+    for t in &raw {
+        if live(t) {
+            last = *t;
+        }
+        tangents.push(last);
+    }
+    let mut across: Option<(Point, Point)> = None;
+    tangents
+        .iter()
+        .enumerate()
+        .map(|(i, &tangent)| {
+            let lift = if tangent[2].abs() < 0.9 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
+            let fresh = cross(tangent, lift);
+            let seed = across.map_or(fresh, |(side, _)| side);
+            let flat = |v: Point| sub(v, scaled(tangent, dot(v, tangent)));
+            let mut side = flat(seed);
+            if dot(side, side) < 1e-12 {
+                let turned = across.and_then(|(s, t)| carried(s, t, tangent));
+                side = flat(turned.unwrap_or(fresh));
+                if dot(side, side) < 1e-12 {
+                    side = flat(fresh);
+                }
+            }
+            let side = unit(side);
+            across = Some((side, tangent));
             (at(i), side, cross(side, tangent))
         })
         .collect()

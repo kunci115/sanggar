@@ -59,7 +59,7 @@ torus is a ring about `axis`: its size along the axis is the thickness of the ri
 two its outer diameter. A sweep draws a `profile` (rect, round or dome, with a width and a \
 height; a dome is flat on the inside and rounded on the outside, as a ring's band; or \
 `points` with a list of [across, up] points that go round an outline that does not cross \
-itself, for a bracket or a plate) along a \
+itself, without repeating the first point at the end, for a bracket or a plate) along a \
 `path` of points measured from `at`; `closed` joins the last point to the first and `smooth` \
 rounds the corners; `taper` is [start, end], the factors the profile is scaled by at the \
 first and the last point (a leg that thins is [1, 0.6]), and a closed sweep has none. With `coords` \"polar\" every point is an angle in degrees about `axis`, \
@@ -387,6 +387,11 @@ fn clean_profile(profile: Option<&Value>, limits: &Limits) -> Value {
     } else {
         Vec::new()
     };
+    let mut points = points;
+    points.dedup();
+    if points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
     if kind == "points" && points.len() < 3 {
         return json!({"kind": "round", "width": side("width"), "height": side("height")});
     }
@@ -401,7 +406,7 @@ fn clean_profile(profile: Option<&Value>, limits: &Limits) -> Value {
 /// sweep whose path has fewer than two points, which cannot be drawn.
 ///
 /// # Complexity
-/// O(p) for the p points of a sweep's path, O(1) for any other shape.
+/// O(p) for the p points of a sweep's path or of a lathe's outline, O(1) for any other shape.
 fn shape_fields(part: &Value, shape: &str, limits: &Limits) -> Option<Value> {
     match shape {
         "sweep" => {
@@ -458,10 +463,11 @@ fn shape_fields(part: &Value, shape: &str, limits: &Limits) -> Option<Value> {
 }
 
 /// The `repeat` of a part or a group: a count made whole and held to 1 to 40, the step between
-/// copies and, for a piece, the `turn` about the piece at every step.
+/// copies and, for a piece, the `turn` about the piece at every step and the path it may be set
+/// along.
 ///
 /// # Complexity
-/// O(1).
+/// O(p) for the p points of an `along` path given, O(1) without one.
 fn repeat_of(holder: &Value, limits: &Limits) -> Value {
     let count = holder
         .pointer("/repeat/count")
@@ -549,7 +555,8 @@ fn clean_groups(raw: &Value, limits: &Limits) -> Vec<Value> {
 /// a sweep without a path. In a piece, its `group` is kept when it is one of `groups`.
 ///
 /// # Complexity
-/// O(p) for the p points of a swept part's path, O(1) for any other shape.
+/// O(p + g) for the p points of a part's path, outline or `along` path, and the g groups its
+/// `group` is looked for among.
 fn clean_part(
     part: &Value,
     materials: &[String],

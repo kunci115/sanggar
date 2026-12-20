@@ -9,7 +9,7 @@ use std::f64::consts::PI;
 
 use serde_json::{Value, json};
 
-use crate::along::{Point, Station, rounded, spaced, stations};
+use crate::along::{Point, SPAN_STEPS, Station, rounded, spaced, stations};
 
 /// The most shells a piece is built of; what would take it past this is left out.
 pub const MOST_SHELLS: usize = 2000;
@@ -556,7 +556,30 @@ fn lathe(part: &Value) -> Shell {
         })
         .collect();
     let curve = if flag("smooth") {
-        rounded(&given, closed)
+        // The curve may overshoot a corner; each of its points is held between the two outline
+        // points its span runs between, so a thin stem next to a wide bowl stays a stem.
+        let count = given.len();
+        let held: Vec<Point> = rounded(&given, closed)
+            .into_iter()
+            .enumerate()
+            .map(|(k, p)| {
+                let span = k / SPAN_STEPS;
+                let a = given.get(span.min(count.saturating_sub(1))).copied();
+                let b = given.get((span + 1) % count.max(1)).copied().or(a);
+                match (a, b) {
+                    (Some(a), Some(b)) => {
+                        let b = if closed || span + 1 < count { b } else { a };
+                        [
+                            p[0].clamp(a[0].min(b[0]), a[0].max(b[0])),
+                            p[1].clamp(a[1].min(b[1]), a[1].max(b[1])),
+                            0.0,
+                        ]
+                    }
+                    _ => p,
+                }
+            })
+            .collect();
+        held
     } else {
         given
     };
@@ -745,7 +768,7 @@ fn shell_of(part: &Value) -> Option<Shell> {
         "gem" => gem(part),
         _ => return None,
     };
-    (!shell.triangles.is_empty()).then_some(shell)
+    (!shell.triangles.is_empty() && shell.volume().abs() > 1e-9).then_some(shell)
 }
 
 /// How a part or a group is placed: turned by `rot`, moved to `at + step * i`, mirrored across
@@ -773,7 +796,8 @@ impl Placing {
     /// The placing a part or a group of the recipe asks for.
     ///
     /// # Complexity
-    /// O(1).
+    /// O(1) without `repeat.along`; with it O(s + c) for s stations of the path (a polar path of
+    /// 64 points may turn ten times over) and c copies (at most 200).
     fn of(holder: &Value) -> Self {
         Self {
             rot: point(holder.get("rot")),
@@ -886,8 +910,8 @@ impl Placing {
 /// [`MOST_SHELLS`] shells; each is named in `left_out`.
 ///
 /// # Complexity
-/// O(p * log (m + g) + v) for p parts, m materials, g groups and v vertices in all (at most
-/// [`MOST_SHELLS`] shells).
+/// O(p * log (m + g) + s + v) for p parts, m materials, g groups, s stations along paths and v
+/// vertices in all (at most [`MOST_SHELLS`] shells).
 pub fn build(recipe: &Value) -> Solid {
     let mut groups: Vec<Group> = recipe
         .get("materials")
@@ -1116,7 +1140,8 @@ pub fn stl(solid: &Solid) -> Vec<u8> {
 /// of it, the glTF binary with its materials and the STL in the recipe's unit. The recipe's
 /// parameters are settled first, `set` taking the place of what it says (see
 /// [`crate::formula::resolved`]); the recipe that is written has them as plain numbers. The
-/// recipe is refused when a formula cannot be worked out or it has nothing that can be built.
+/// recipe is refused when a formula cannot be worked out or no part of it can be built (the
+/// error names the parts left out).
 ///
 /// # Complexity
 /// O(v * c * log p + t * d) for v values in the recipe, formulas of c characters, p
@@ -1128,6 +1153,12 @@ pub fn files(raw: &Value, set: &[(String, f64)]) -> Result<Vec<(&'static str, Ve
         fields.insert("params".to_owned(), params.clone());
     }
     let built = build(&clean);
+    if built.groups.iter().all(|g| g.shells.is_empty()) {
+        return Err(format!(
+            "no part of the recipe could be built; left out: {}",
+            built.left_out.join(", ")
+        ));
+    }
     let pretty = |value: &Value| {
         serde_json::to_vec_pretty(value).map_err(|e| format!("the piece cannot be written: {e}"))
     };
@@ -2131,8 +2162,10 @@ mod tests {
         let volume = shells(&piece(json!([frame])))
             .first()
             .map_or(0.0, Shell::volume);
+        // A corner is not mitred: the section at it is square to the bisector, so the frame
+        // is thinner there (here 40 * cos 45 degrees) but whole, not collapsed.
         assert!(
-            (35.0..45.0).contains(&volume),
+            (20.0..45.0).contains(&volume),
             "a square frame of 40 round: {volume}"
         );
         let twice = part(

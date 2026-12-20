@@ -68,8 +68,9 @@ fn crosses(points: &[[f64; 2]]) -> bool {
 /// crosses itself. Ear clipping.
 ///
 /// # Complexity
-/// O(n^2) for n points: each of the n ears is looked for among the n corners that are left,
-/// each checked against the n corners for one inside it. n is at most 64.
+/// O(n^3) for n points: each of the n ears is looked for among the n corners that are left, each
+/// checked against the n corners for one inside it, and removing it from the list is O(n).
+/// n is at most 64, so no better method is worth a dependency.
 pub fn triangulated(points: &[[f64; 2]]) -> Option<Vec<[usize; 3]>> {
     let whole = area(points);
     if points.len() < 3 || whole.abs() < NEARLY_NOTHING || crosses(points) {
