@@ -816,7 +816,7 @@ impl Placing {
         }
         let spacing = along.get("spacing").and_then(Value::as_f64).unwrap_or(0.0);
         let count = along.get("count").and_then(Value::as_u64).unwrap_or(1) as usize;
-        spaced(&all, spacing, count)
+        spaced(&all, spacing, count, flag("closed"))
     }
 
     /// Every copy of every shell in `shells`, placed. Stops at `limit` copies; the answer says
@@ -2062,5 +2062,169 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The centre of a shell: the mean of its vertices.
+    ///
+    /// # Complexity
+    /// O(v) for v vertices.
+    fn centre(shell: &Shell) -> Point {
+        let sum = shell.positions.iter().fold([0.0; 3], |a, p| add(a, *p));
+        scaled(sum, 1.0 / shell.positions.len().max(1) as f64)
+    }
+
+    /// The smallest distance between the centres of any two of `shells`.
+    ///
+    /// # Complexity
+    /// O(n^2 + v) for n shells of v vertices in all: every pair is compared, n is a few dozen
+    /// here.
+    fn nearest_pair(shells: &[Shell]) -> f64 {
+        let centres: Vec<Point> = shells.iter().map(centre).collect();
+        let mut least = f64::INFINITY;
+        for (i, a) in centres.iter().enumerate() {
+            for b in centres.iter().skip(i + 1) {
+                least = least.min(dot(sub(*a, *b), sub(*a, *b)).sqrt());
+            }
+        }
+        least
+    }
+
+    #[test]
+    fn copies_round_a_closed_path_do_not_double_up_at_the_seam() {
+        let ring = |more: Value| {
+            let mut along = json!({"coords": "polar", "axis": "z", "closed": true,
+                "path": [[0, 10.0, 0], [120, 10.0, 0], [240, 10.0, 0]]});
+            if let (Some(a), Some(m)) = (along.as_object_mut(), more.as_object()) {
+                a.extend(m.clone());
+            }
+            part(
+                "sphere",
+                [1.0; 3],
+                json!({"repeat": {"count": 1, "step": [0, 0, 0], "along": along}}),
+            )
+        };
+        let counted = shells(&piece(json!([ring(json!({"count": 12}))])));
+        assert_eq!(counted.len(), 12);
+        assert!(nearest_pair(&counted) > 5.0, "{}", nearest_pair(&counted));
+        let spaced = shells(&piece(json!([ring(json!({"spacing": 7.0}))])));
+        assert_eq!(spaced.len(), 8, "62.8 round, 7 apart: eight fit");
+        assert!(nearest_pair(&spaced) > 7.0, "{}", nearest_pair(&spaced));
+    }
+
+    #[test]
+    fn a_path_that_turns_a_right_angle_or_repeats_a_point_keeps_its_stations() {
+        let square = json!([[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0]]);
+        let at_corners = part(
+            "box",
+            [1.0; 3],
+            json!({"repeat": {"count": 1, "step": [0, 0, 0],
+                "along": {"closed": true, "path": square, "count": 4}}}),
+        );
+        for shell in shells(&piece(json!([at_corners]))) {
+            assert!((shell.volume() - 1.0).abs() < 1e-9, "{}", shell.volume());
+        }
+        let frame = part(
+            "sweep",
+            [1.0; 3],
+            json!({"closed": true, "path": square, "profile": {"kind": "rect", "width": 1.0, "height": 1.0}}),
+        );
+        let volume = shells(&piece(json!([frame])))
+            .first()
+            .map_or(0.0, Shell::volume);
+        assert!(
+            (35.0..45.0).contains(&volume),
+            "a square frame of 40 round: {volume}"
+        );
+        let twice = part(
+            "sweep",
+            [1.0; 3],
+            json!({"path": [[0, 0, 0], [0, 0, 0], [10, 0, 0]], "profile": {"kind": "rect", "width": 1.0, "height": 1.0}}),
+        );
+        let volume = shells(&piece(json!([twice])))
+            .first()
+            .map_or(0.0, Shell::volume);
+        assert!(
+            (volume - 10.0).abs() < 1e-6,
+            "a doubled first point: {volume}"
+        );
+        let dot_only = part(
+            "sweep",
+            [1.0; 3],
+            json!({"id": "dot", "path": [[1, 1, 1], [1, 1, 1]]}),
+        );
+        assert_eq!(
+            piece(json!([dot_only])).left_out,
+            ["dot"],
+            "a sweep of no length is named"
+        );
+    }
+
+    #[test]
+    fn a_smooth_turned_shape_stays_in_one_piece_and_inside_its_outline() {
+        let vase = part(
+            "lathe",
+            [1.0; 3],
+            json!({"smooth": true, "outline": [[0, 0], [35, 0], [35, 3], [3, 8], [3, 50], [35, 90]]}),
+        );
+        let solid = piece(json!([vase]));
+        let shell = shells(&solid).into_iter().next().unwrap_or_default();
+        assert!(closed(&shell) && shell.volume() > 0.0);
+        for p in shell.positions.iter().filter(|p| p[0].hypot(p[1]) < 1e-6) {
+            assert!(
+                p[2].abs() < 1e-6 || (p[2] - 90.0).abs() < 1e-6,
+                "a pole in the stem: {p:?}"
+            );
+        }
+        let size = measured(&solid)["size"].clone();
+        assert!(
+            (size[0].as_f64().unwrap_or(0.0) - 70.0).abs() < 0.5,
+            "{size}"
+        );
+        assert!(
+            (size[2].as_f64().unwrap_or(0.0) - 90.0).abs() < 0.5,
+            "{size}"
+        );
+    }
+
+    #[test]
+    fn an_outline_that_repeats_a_point_is_still_built() {
+        let bar = |points: Value| {
+            part(
+                "sweep",
+                [1.0; 3],
+                json!({"path": [[0, 0, 0], [0, 0, 2]], "profile": {"kind": "points", "points": points}}),
+            )
+        };
+        let closing = piece(json!([bar(json!([
+            [0, 0],
+            [4, 0],
+            [4, 3],
+            [0, 3],
+            [0, 0]
+        ]))]));
+        let twice = piece(json!([bar(json!([
+            [0, 0],
+            [4, 0],
+            [4, 0],
+            [4, 3],
+            [0, 3]
+        ]))]));
+        for solid in [closing, twice] {
+            assert!(solid.left_out.is_empty(), "{:?}", solid.left_out);
+            let volume = shells(&solid).first().map_or(0.0, Shell::volume);
+            assert!((volume - 24.0).abs() < 1e-6, "{volume}");
+        }
+    }
+
+    #[test]
+    fn a_piece_with_nothing_built_is_refused_and_says_what_was_left_out() {
+        let tie = json!({"object": "tie", "units": "mm", "materials": [{"name": "m", "color": [1, 1, 1]}],
+            "parts": [{"id": "tie", "shape": "sweep", "size": [1, 1, 1], "at": [0, 0, 0], "path": [[0, 0, 0], [0, 0, 2]],
+                "profile": {"kind": "points", "points": [[0, 0], [2, 2], [2, 0], [0, 2]]}}]});
+        let refused = files(&tie, &[]);
+        assert!(
+            refused.is_err_and(|e| e.contains("tie")),
+            "an empty piece is not a result"
+        );
     }
 }

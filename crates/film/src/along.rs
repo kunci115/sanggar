@@ -51,7 +51,7 @@ pub fn stations(
 /// # Complexity
 /// O(s + c) for s stations and c copies asked (at most [`MOST_COPIES`]): the distance walked
 /// only ever goes forward through the stations.
-pub fn spaced(stations: &[Station], spacing: f64, count: usize) -> Vec<Station> {
+pub fn spaced(stations: &[Station], spacing: f64, count: usize, _closed: bool) -> Vec<Station> {
     let walked: Vec<f64> = stations
         .iter()
         .scan(None::<Point>, |last, &(at, _, _)| {
@@ -241,11 +241,11 @@ mod tests {
                 "{got:?}"
             );
         };
-        near(heights(spaced(&path, 4.0, 1)), &[1.0, 5.0, 9.0]);
-        near(heights(spaced(&path, 100.0, 1)), &[5.0]);
-        near(heights(spaced(&path, 0.0, 3)), &[0.0, 5.0, 10.0]);
-        near(heights(spaced(&path, 0.0, 1)), &[5.0]);
-        assert_eq!(spaced(&path, 0.001, 1).len(), 200);
-        assert!(spaced(&[], 1.0, 1).is_empty());
+        near(heights(spaced(&path, 4.0, 1, false)), &[1.0, 5.0, 9.0]);
+        near(heights(spaced(&path, 100.0, 1, false)), &[5.0]);
+        near(heights(spaced(&path, 0.0, 3, false)), &[0.0, 5.0, 10.0]);
+        near(heights(spaced(&path, 0.0, 1, false)), &[5.0]);
+        assert_eq!(spaced(&path, 0.001, 1, false).len(), 200);
+        assert!(spaced(&[], 1.0, 1, false).is_empty());
     }
 }

@@ -1508,6 +1508,33 @@ mod tests {
     }
 
     #[test]
+    fn a_free_outline_has_no_repeated_points() {
+        let kept = |points: Value| {
+            let raw = json!({"object": "bar", "units": "mm", "parts": [{"id": "b", "shape": "sweep",
+                "size": [1, 1, 1], "at": [0, 0, 0], "path": [[0, 0, 0], [0, 0, 5]],
+                "profile": {"kind": "points", "points": points}}]});
+            clean_piece(&raw).unwrap_or_default()["parts"][0]["profile"].clone()
+        };
+        let square = json!([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]);
+        assert_eq!(
+            kept(json!([[0, 0], [4, 0], [4, 3], [0, 3], [0, 0]]))["points"],
+            square,
+            "closed by repeating the first"
+        );
+        assert_eq!(
+            kept(json!([[0, 0], [4, 0], [4, 0], [4, 3], [0, 3]]))["points"],
+            square,
+            "a point twice running"
+        );
+        assert_eq!(
+            kept(json!([[0, 0], [4, 0], [0, 0]]))["kind"],
+            "round",
+            "two different points are no outline"
+        );
+        assert!(PIECE_SKILL.contains("first point"));
+    }
+
+    #[test]
     fn found_pictures_are_photographs_in_search_order_with_their_licence() {
         let answer = json!({"query": {"pages": {
             "9": {"index": 2, "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://x/b.jpg",
