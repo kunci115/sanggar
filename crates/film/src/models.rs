@@ -15,8 +15,17 @@ pub const MODEL_SCORE: u64 = 60;
 /// The score from which a model chosen by its file name alone is used. Higher, because a name
 /// says little: a street lamp of the pack is a modern one, not a Javanese cast-iron one.
 pub const PACK_SCORE: u64 = 85;
-/// The most faces a downloaded model may have: a street holds many copies of it.
-pub const MOST_FACES: u64 = 80_000;
+/// The score from which a pack model that was only named, not chosen, is kept as a spare: the
+/// right kind of thing, used when the thing drawn in its place does not pass its review.
+pub const SPARE_SCORE: u64 = 60;
+/// The most faces a downloaded model may have: a street holds many copies of it, and a model
+/// of few faces is the one that sits well next to box buildings.
+pub const MOST_FACES: u64 = 40_000;
+/// The most bytes the archive of a downloaded model may have.
+pub const MOST_BYTES: u64 = 60_000_000;
+/// How many times the rules of this ladder were made better. A card in the library names the
+/// count it was made under, so a thing that was not good under older rules is tried once more.
+pub const LADDER: u64 = 2;
 
 /// Which rungs of the ladder may be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,27 +80,68 @@ impl Source {
     }
 }
 
-/// The folder in the studio library that already holds the thing `what` names: its
-/// `object.json` has a name equal to, or inside, the words of the request (or the other way
-/// round).
+/// The folder in the studio library that holds the thing named `what`: the one whose name in
+/// plain letters ([`crate::cli::object_slug`]) is the same, as a folder name or as the name on
+/// its card. A thing that is only like it (a Malioboro street lamp for a street lamp) is
+/// another thing: the director is told what the library holds and asks for it by its name.
 ///
 /// # Complexity
 /// O(f) for f folders of the library.
 pub fn library_find(library: &Path, what: &str) -> Option<PathBuf> {
-    let want = crate::recipe::search_words(what).to_lowercase();
+    let want = crate::cli::object_slug(&crate::recipe::search_words(what));
+    if want.is_empty() {
+        return None;
+    }
+    let card = |folder: &Path| -> Option<Value> {
+        serde_json::from_str(&std::fs::read_to_string(folder.join("object.json")).ok()?).ok()
+    };
+    let own = library.join(&want);
+    if card(&own).is_some() {
+        return Some(own);
+    }
     std::fs::read_dir(library)
         .ok()?
         .flatten()
         .map(|entry| entry.path())
         .find(|folder| {
-            let name = std::fs::read_to_string(folder.join("object.json"))
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .and_then(|v| v.get("name")?.as_str().map(str::to_lowercase));
-            name.is_some_and(|n| {
-                !n.is_empty() && !want.is_empty() && (want.contains(&n) || n.contains(&want))
-            })
+            card(folder)
+                .and_then(|c| c.get("name")?.as_str().map(crate::cli::object_slug))
+                .is_some_and(|name| name == want)
         })
+}
+
+/// What the library holds, for the director: the name of every thing with a card, where it
+/// stands and whether it is a ready-made model or a drawn one, in name order.
+///
+/// # Complexity
+/// O(f log f) for f folders of the library.
+pub fn library_names(library: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(library)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let text = std::fs::read_to_string(entry.path().join("object.json")).ok()?;
+            let card: Value = serde_json::from_str(&text).ok()?;
+            let name = card.get("name")?.as_str()?.trim();
+            let place = card.get("place").and_then(Value::as_str).unwrap_or("kerb");
+            (!name.is_empty() && !is_stale(&card)).then(|| format!("{name} ({place})"))
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// Whether a card of the library should be made again: it was not judged good, and it was
+/// made under older rules of the ladder than today's. A ready-made model is never stale.
+///
+/// # Complexity
+/// O(1).
+pub fn is_stale(card: &Value) -> bool {
+    let made_under = card.get("ladder").and_then(Value::as_u64).unwrap_or(1);
+    let good = card.get("good").and_then(Value::as_bool) == Some(true)
+        || card.get("kind").and_then(Value::as_str) == Some("model");
+    !good && made_under < LADDER
 }
 
 /// Every model file of the packs under `assets` (Kenney and Quaternius), one per file name, in
@@ -131,17 +181,127 @@ pub const PACK_SKILL: &str = "You choose a ready-made 3D model for a film from a
 list of file names. Pick the one that is the thing asked for (a taxi for a taxi; a tree for a \
 tree), or answer -1 when no name is that thing. Score 0 to 100 for how well it fits: 100 is \
 exactly the thing, 60 is the right kind of thing, anything less is a guess. Never pick a \
-thing that is only similar (a bus for a becak).";
+thing that is only similar (a bus for a becak). In `others` give up to three more numbers of \
+names that could also be the thing, best first; they are looked at as pictures afterwards.";
+
+/// The JSON schema of the choice among the names of the packs.
+///
+/// # Complexity
+/// O(1).
+pub fn pack_schema() -> Value {
+    json!({"type": "object", "additionalProperties": false, "required": ["best", "score", "why", "others"],
+        "properties": {"best": {"type": "integer"}, "score": {"type": "integer"}, "why": {"type": "string"},
+            "others": {"type": "array", "items": {"type": "integer"}}}})
+}
+
+/// The numbers an agent named among `files` pack models: its best first, then its others,
+/// each once, only numbers that exist, four at most.
+///
+/// # Complexity
+/// O(1): at most four numbers are kept.
+pub fn pack_candidates(pick: &Value, files: usize) -> Vec<usize> {
+    let mut numbers: Vec<usize> = Vec::new();
+    let named = pick.get("best").into_iter().chain(
+        pick.get("others")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten(),
+    );
+    for number in named.filter_map(|n| usize::try_from(n.as_i64()?).ok()) {
+        if number < files && !numbers.contains(&number) && numbers.len() < 4 {
+            numbers.push(number);
+        }
+    }
+    numbers
+}
+
+/// The picture a pack keeps of one of its models: `Previews/<name>.png` beside the folder of
+/// models, or `Isometric/<name>_NE.png` for the packs drawn from four sides.
+///
+/// # Complexity
+/// O(1): a fixed number of folders are looked in.
+pub fn pack_preview(file: &Path) -> Option<PathBuf> {
+    let stem = file.file_stem()?.to_str()?;
+    file.ancestors().skip(1).take(4).find_map(|up| {
+        [
+            up.join("Previews").join(format!("{stem}.png")),
+            up.join("Isometric").join(format!("{stem}_NE.png")),
+        ]
+        .into_iter()
+        .find(|picture| picture.is_file())
+    })
+}
 
 /// The words that ask an agent that can see to choose among model thumbnails.
 pub const MODEL_PICK_SKILL: &str = "You choose a ready-made 3D model for a film from numbered \
 thumbnails. Pick the one that shows that very thing, alone, in a simple low-poly or stylised \
 look that sits next to plain box buildings. Reject realistic scans, scenes of many objects, \
-characters holding it, and anything that is only similar. Reject a model that carries \
-readable words, a logo or the badge of a named organisation, city or country (a barrier \
-lettered with a foreign police force): the film may be of another country. Score 0 to 100: 100 is exactly the \
-thing in the right style, 60 is usable, below that is a guess. Answer -1 with score 0 when \
-none is usable.";
+characters holding it, and anything that is only similar. Words that fit anywhere (POLICE, \
+TAXI, STOP, POLICE LINE DO NOT CROSS) are fine. Reject a model lettered or badged for a named \
+force, company, city or country that is not the film's own (N.O.P.D., NYPD, a foreign flag or \
+number plate): the film is set where `Film place` says. Between two that fit equally, pick the \
+plainer one. Score 0 to 100: 100 is exactly the thing in the right style, 60 is usable, below \
+that is a guess. Answer -1 with score 0 when none is usable.";
+
+/// The words that ask an agent what to type into a search for 3D models.
+pub const SEARCH_SKILL: &str = "You write what to type into a search for free 3D models. You \
+are given a thing a film needs and how it looks. Answer with two or three searches in English \
+of one to three words each, the most exact first. Name the thing itself by its common English \
+name, not its state, its owner or its place: for 'victim's parked car, dark grey, empty' \
+search 'sedan car', then 'car'; for 'police line barrier with yellow tape' search 'police \
+tape', then 'police barrier'. Keep a local name that has no English word (becak, andong, \
+angkringan) as the first search and give its nearest English name as the second ('cycle \
+rickshaw'). Do not write style words such as 'low poly': they are added for you.";
+
+/// The JSON schema of the searches.
+///
+/// # Complexity
+/// O(1).
+pub fn search_schema() -> Value {
+    json!({"type": "object", "additionalProperties": false, "required": ["queries"],
+        "properties": {"queries": {"type": "array", "items": {"type": "string"}}}})
+}
+
+/// The searches an agent wrote, made safe to send: lower case, letters, digits and spaces
+/// only, no style words, four words at most, each once, three at most. When none is left the
+/// last words of the thing's own name are searched instead ([`search_phrases`]).
+///
+/// # Complexity
+/// O(n) in the text of the answer.
+pub fn clean_searches(answer: &Value, what: &str) -> Vec<String> {
+    let mut searches: Vec<String> = Vec::new();
+    for query in answer
+        .get("queries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let plain: String = query
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+            .collect();
+        let words: Vec<&str> = plain
+            .split_whitespace()
+            .filter(|w| {
+                !matches!(
+                    *w,
+                    "low" | "poly" | "lowpoly" | "stylized" | "stylised" | "3d" | "model"
+                )
+            })
+            .take(4)
+            .collect();
+        let search = words.join(" ");
+        if !search.is_empty() && !searches.contains(&search) && searches.len() < 3 {
+            searches.push(search);
+        }
+    }
+    if searches.is_empty() {
+        searches = search_phrases(what);
+    }
+    searches
+}
 
 /// The words that ask for the size of a thing.
 pub const SIZE_SKILL: &str = "Give the typical real size of the thing in metres: its \
@@ -187,6 +347,43 @@ pub struct Model {
     pub licence: String,
     /// How many faces it has.
     pub faces: u64,
+    /// Who made it, as the source names them.
+    pub author: String,
+    /// The size of its glTF archive in bytes, 0 when the source does not say.
+    pub bytes: u64,
+}
+
+/// Whether a film may use a model under the licence the source names: the public domain, plain
+/// attribution, or the source's own free licence. Not a licence that forbids selling or changing
+/// (a film is both), not one that binds the film to itself (ShareAlike), not an unnamed one.
+///
+/// # Complexity
+/// O(n) in the label.
+pub fn licence_allows(label: &str) -> bool {
+    let label = label.trim().to_lowercase();
+    label.contains("cc0") || label == "cc attribution" || label.ends_with("standard")
+}
+
+/// The line that credits a ready-made model of the library, `None` for a thing that needs
+/// no credit (drawn by the studio, or from a public-domain pack).
+///
+/// # Complexity
+/// O(1).
+pub fn credit(card: &Value) -> Option<String> {
+    let text = |key: &str| card.get(key).and_then(Value::as_str).unwrap_or("").trim();
+    (text("source") == "sketchfab" && !text("page").is_empty()).then(|| {
+        format!(
+            "{}: model by {}, {}, {}",
+            text("name"),
+            if text("author").is_empty() {
+                "its author"
+            } else {
+                text("author")
+            },
+            text("licence"),
+            text("page")
+        )
+    })
 }
 
 /// The models in an answer of the Sketchfab search that may be downloaded and are light enough.
@@ -215,26 +412,51 @@ pub fn models_found(answer: &Value) -> Vec<Model> {
                 .get("url")?
                 .as_str()?;
             let uid = m.get("uid")?.as_str()?;
-            (m.get("isDownloadable") != Some(&Value::Bool(false)) && faces <= MOST_FACES).then(
-                || Model {
-                    uid: uid.to_owned(),
-                    name: m
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                    thumb: thumb.to_owned(),
-                    page: format!("https://sketchfab.com/3d-models/{uid}"),
-                    licence: m
-                        .pointer("/license/label")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned(),
-                    faces,
-                },
-            )
+            let text = |at: &str| m.pointer(at).and_then(Value::as_str).unwrap_or("");
+            let licence = text("/license/label");
+            let bytes = m
+                .pointer("/archives/gltf/size")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let usable = m.get("isDownloadable") != Some(&Value::Bool(false))
+                && m.get("isAgeRestricted") != Some(&Value::Bool(true))
+                && faces <= MOST_FACES
+                && bytes <= MOST_BYTES
+                && licence_allows(licence);
+            usable.then(|| Model {
+                uid: uid.to_owned(),
+                name: text("/name").to_owned(),
+                thumb: thumb.to_owned(),
+                page: format!("https://sketchfab.com/3d-models/{uid}"),
+                licence: licence.to_owned(),
+                faces,
+                author: [text("/user/displayName"), text("/user/username")]
+                    .into_iter()
+                    .find(|name| !name.trim().is_empty())
+                    .unwrap_or("")
+                    .to_owned(),
+                bytes,
+            })
         })
         .collect()
+}
+
+/// One list of the models of several searches, the first of each search before the second of
+/// any, each model once, `most` at most: every search gets its best ones seen.
+///
+/// # Complexity
+/// O(n · most) for n models found.
+pub fn merged(lists: Vec<Vec<Model>>, most: usize) -> Vec<Model> {
+    let mut all: Vec<Model> = Vec::new();
+    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+    for rank in 0..longest {
+        for model in lists.iter().filter_map(|list| list.get(rank)) {
+            if all.len() < most && !all.iter().any(|kept| kept.uid == model.uid) {
+                all.push(model.clone());
+            }
+        }
+    }
+    all
 }
 
 /// The HTTP client of the ladder.
@@ -276,28 +498,46 @@ pub fn search_phrases(what: &str) -> Vec<String> {
     phrases
 }
 
-/// Searches Sketchfab for downloadable models of `what` and saves the thumbnail of each as
-/// `model_<n>.jpg` in `folder`, returning the models with their thumbnail files, in order.
+/// What one Sketchfab search is asked: the words with `low poly` before them, only models that
+/// may be downloaded and have few faces, the most liked first, since the default order puts
+/// realistic scans on top and the well-liked low-poly ones are the well-made ones.
 ///
 /// # Complexity
-/// O(r + most): one search of r results and up to `most` thumbnail downloads.
+/// O(n) in the words.
+pub fn sketchfab_query(search: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("type", "models".to_owned()),
+        ("q", format!("low poly {}", search.trim())),
+        ("downloadable", "true".to_owned()),
+        ("count", "24".to_owned()),
+        ("max_face_count", MOST_FACES.to_string()),
+        ("sort_by", "-likeCount".to_owned()),
+    ]
+}
+
+/// Searches Sketchfab for downloadable low-poly models, once for each of `searches`, and saves
+/// the thumbnail of up to `most` of them as `model_<n>.jpg` in `folder`, returning the models
+/// with their thumbnail files, in order ([`merged`]).
+///
+/// # Complexity
+/// O(s · r + most): s searches of r results each and up to `most` thumbnail downloads.
 pub fn search_sketchfab(
     key: &str,
-    what: &str,
+    searches: &[String],
     folder: &Path,
     most: usize,
 ) -> Result<Vec<(Model, PathBuf)>, String> {
     let agent = agent();
-    let mut found = Vec::new();
-    for phrase in search_phrases(what) {
-        let mut got = agent
+    let mut lists: Vec<Vec<Model>> = Vec::new();
+    for search in searches {
+        let mut asked = agent
             .get("https://api.sketchfab.com/v3/search")
             .header("Authorization", format!("Token {key}"))
-            .header("User-Agent", CLIENT)
-            .query("type", "models")
-            .query("q", phrase)
-            .query("downloadable", "true")
-            .query("count", "12")
+            .header("User-Agent", CLIENT);
+        for (name, value) in sketchfab_query(search) {
+            asked = asked.query(name, value);
+        }
+        let mut got = asked
             .call()
             .map_err(|e| format!("Sketchfab could not be reached: {e}"))?;
         let text = got.body_mut().read_to_string().map_err(|e| e.to_string())?;
@@ -306,13 +546,10 @@ pub fn search_sketchfab(
         if let Some(why) = answer.get("detail").and_then(Value::as_str) {
             return Err(format!("Sketchfab refused: {why}"));
         }
-        found = models_found(&answer);
-        if !found.is_empty() {
-            break;
-        }
+        lists.push(models_found(&answer));
     }
     let mut saved = Vec::new();
-    for model in found {
+    for model in merged(lists, most * 2) {
         if saved.len() >= most {
             break;
         }
@@ -436,19 +673,28 @@ pub fn copy_pack_model(file: &Path, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The card of a ready-made model in the library: what the film needs to place it.
+/// Where a ready-made model came from, for its card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Origin<'a> {
+    /// The source: `model pack` or `sketchfab`.
+    pub source: &'a str,
+    /// The page that shows it, empty for a pack.
+    pub page: &'a str,
+    /// Its licence, as the source names it.
+    pub licence: &'a str,
+    /// Who made it, empty for a pack.
+    pub author: &'a str,
+}
+
+/// The card of a ready-made model in the library: what the film needs to place it, where it
+/// came from, and the count of the ladder's rules it was chosen under.
 ///
 /// # Complexity
 /// O(1).
-pub fn card(
-    name: &str,
-    place: &str,
-    file: &str,
-    size: [f64; 3],
-    from: (&str, &str, &str),
-) -> Value {
+pub fn card(name: &str, place: &str, file: &str, size: [f64; 3], from: Origin) -> Value {
     json!({"name": name, "place": place, "kind": "model", "file": file, "size_m": size,
-        "every_m": 22, "count": 2, "source": from.0, "page": from.1, "licence": from.2})
+        "every_m": 22, "count": 2, "source": from.source, "page": from.page,
+        "licence": from.licence, "author": from.author, "good": true, "ladder": LADDER})
 }
 
 #[cfg(test)]
@@ -457,8 +703,169 @@ mod tests {
 
     #[test]
     fn a_model_lettered_for_another_country_is_not_picked() {
-        assert!(MODEL_PICK_SKILL.contains("readable words"));
-        assert!(MODEL_PICK_SKILL.contains("another country"));
+        assert!(MODEL_PICK_SKILL.contains("N.O.P.D."));
+        assert!(MODEL_PICK_SKILL.contains("not the film's own"));
+        // Words that fit anywhere do not cost a model its place.
+        assert!(MODEL_PICK_SKILL.contains("POLICE LINE DO NOT CROSS) are fine"));
+    }
+
+    fn model(uid: &str) -> Model {
+        Model {
+            uid: uid.to_owned(),
+            name: uid.to_uppercase(),
+            thumb: format!("https://x/{uid}.jpg"),
+            page: String::new(),
+            licence: "CC Attribution".to_owned(),
+            faces: 100,
+            author: "someone".to_owned(),
+            bytes: 0,
+        }
+    }
+
+    #[test]
+    fn every_search_gets_its_best_models_seen_and_none_twice() {
+        let lists = vec![
+            vec![model("a"), model("b"), model("c")],
+            vec![model("b"), model("x")],
+            vec![],
+        ];
+        let uids: Vec<String> = merged(lists.clone(), 10)
+            .into_iter()
+            .map(|m| m.uid)
+            .collect();
+        assert_eq!(uids, ["a", "b", "x", "c"]);
+        assert_eq!(merged(lists, 2).len(), 2);
+        assert!(merged(Vec::new(), 5).is_empty());
+    }
+
+    #[test]
+    fn a_search_asks_for_light_low_poly_models_the_most_liked_first() {
+        let asked = sketchfab_query(" police car ");
+        let value = |name: &str| {
+            asked
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(value("q"), Some("low poly police car"));
+        assert_eq!(value("sort_by"), Some("-likeCount"));
+        assert_eq!(value("max_face_count"), Some("40000"));
+        assert_eq!(value("downloadable"), Some("true"));
+    }
+
+    #[test]
+    fn the_searches_an_agent_writes_are_cleaned_and_fall_back_to_the_name() {
+        let answer = json!({"queries": ["Low-Poly Sedan Car!", "sedan car", "car", "a b c d e f", "fourth"]});
+        assert_eq!(
+            clean_searches(&answer, "victim's parked car"),
+            ["sedan car", "car", "a b c d"]
+        );
+        assert_eq!(
+            clean_searches(&json!({"queries": ["low poly"]}), "old street lamp post"),
+            ["street lamp post", "lamp post"]
+        );
+        assert_eq!(
+            clean_searches(&json!({}), "becak (red, three wheels)"),
+            ["becak"]
+        );
+    }
+
+    #[test]
+    fn only_a_licence_a_film_may_use_passes() {
+        for fine in [
+            "CC Attribution",
+            "CC0 Public Domain",
+            "Free Standard",
+            " standard ",
+        ] {
+            assert!(licence_allows(fine), "{fine}");
+        }
+        for not in [
+            "CC Attribution-NonCommercial",
+            "CC Attribution-NoDerivs",
+            "CC Attribution-ShareAlike",
+            "CC Attribution-NonCommercial-ShareAlike",
+            "Editorial",
+            "",
+        ] {
+            assert!(!licence_allows(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn a_downloaded_model_is_credited_and_a_pack_model_needs_none() {
+        let from = Origin {
+            source: "sketchfab",
+            page: "https://sketchfab.com/3d-models/a1",
+            licence: "CC Attribution",
+            author: "Ana",
+        };
+        let made = card(
+            "Police car",
+            "kerb",
+            "model/scene.gltf",
+            [4.5, 1.8, 1.5],
+            from,
+        );
+        assert_eq!(
+            credit(&made).as_deref(),
+            Some("Police car: model by Ana, CC Attribution, https://sketchfab.com/3d-models/a1")
+        );
+        assert_eq!(made["ladder"], json!(LADDER));
+        let pack = Origin {
+            source: "model pack",
+            page: "",
+            licence: "CC0",
+            author: "",
+        };
+        assert_eq!(
+            credit(&card("Taxi", "kerb", "model.glb", [4.0, 1.8, 1.5], pack)),
+            None
+        );
+        assert_eq!(credit(&json!({"name": "drawn thing"})), None);
+    }
+
+    #[test]
+    fn a_thing_that_was_not_good_under_older_rules_is_made_again() {
+        // A drawn thing never judged good, made before the rules were counted.
+        assert!(is_stale(&json!({"name": "parked car", "place": "kerb"})));
+        assert!(is_stale(
+            &json!({"name": "x", "good": false, "ladder": LADDER - 1})
+        ));
+        // Made under today's rules, good or not: not tried again for every film.
+        assert!(!is_stale(
+            &json!({"name": "x", "good": false, "ladder": LADDER})
+        ));
+        assert!(!is_stale(&json!({"name": "x", "good": true})));
+        // A ready-made model is never made again.
+        assert!(!is_stale(&json!({"name": "x", "kind": "model"})));
+    }
+
+    #[test]
+    fn the_names_an_agent_gives_among_the_packs_are_kept_in_order_and_in_range() {
+        let pick = json!({"best": 7, "score": 80, "others": [3, 7, 99, -1, 2, 5, 6]});
+        assert_eq!(pack_candidates(&pick, 10), [7, 3, 2, 5]);
+        assert_eq!(
+            pack_candidates(&json!({"best": -1, "others": []}), 10),
+            Vec::<usize>::new()
+        );
+        assert_eq!(pack_candidates(&json!({"best": 1}), 1), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_pack_model_has_its_picture_beside_the_folder_of_models() {
+        let kit = scratch("previews").join("kit");
+        let models = kit.join("Models/GLB format");
+        let _ = std::fs::create_dir_all(&models);
+        let _ = std::fs::create_dir_all(kit.join("Previews"));
+        let _ = std::fs::write(models.join("sedan.glb"), "x");
+        let _ = std::fs::write(models.join("van.glb"), "x");
+        let _ = std::fs::write(kit.join("Previews/sedan.png"), "p");
+        assert_eq!(
+            pack_preview(&models.join("sedan.glb")),
+            Some(kit.join("Previews/sedan.png"))
+        );
+        assert_eq!(pack_preview(&models.join("van.glb")), None);
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -494,17 +901,35 @@ mod tests {
     }
 
     #[test]
-    fn the_library_answers_for_a_name_inside_the_request_and_not_for_a_stranger() {
+    fn a_thing_of_the_library_is_found_by_its_own_name_only() {
         let dir = scratch("library");
-        let lamp = dir.join("lamp");
-        let _ = std::fs::create_dir_all(&lamp);
-        let _ = std::fs::write(lamp.join("object.json"), r#"{"name": "Street Lamp"}"#);
-        assert_eq!(
-            library_find(&dir, "street lamp (green cast iron)"),
-            Some(lamp)
+        let card = |folder: &str, text: &str| {
+            let _ = std::fs::create_dir_all(dir.join(folder));
+            let _ = std::fs::write(dir.join(folder).join("object.json"), text);
+        };
+        card("street-lamp", r#"{"name": "Street Lamp", "kind": "model"}"#);
+        card(
+            "malioboro-street-lamp",
+            r#"{"name": "Malioboro street lamp", "good": true}"#,
         );
-        assert_eq!(library_find(&dir, "becak"), None);
+        card("old-folder", r#"{"name": "Becak", "good": false}"#);
+        // The same name, however it is written, and whatever is said of its looks.
+        assert_eq!(
+            library_find(&dir, " street lamp (green cast iron)"),
+            Some(dir.join("street-lamp"))
+        );
+        // A thing kept under another folder name is found by the name on its card.
+        assert_eq!(library_find(&dir, "becak"), Some(dir.join("old-folder")));
+        // A thing that is only like it is another thing.
+        assert_eq!(library_find(&dir, "lamp"), None);
+        assert_eq!(library_find(&dir, "Jakarta street lamp"), None);
         assert_eq!(library_find(&dir.join("missing"), "street lamp"), None);
+        assert_eq!(library_find(&dir, " ( ) "), None);
+        // The director is told what there is, without what is due to be made again.
+        assert_eq!(
+            library_names(&dir),
+            ["Malioboro street lamp (kerb)", "Street Lamp (kerb)"]
+        );
     }
 
     #[test]
@@ -531,27 +956,24 @@ mod tests {
     fn sketchfab_results_keep_light_downloadable_models_with_a_usable_thumbnail() {
         let answer = json!({"results": [
             {"uid": "a1", "name": "Street lamp", "faceCount": 3000, "isDownloadable": true,
-             "license": {"label": "CC Attribution"},
+             "license": {"label": "CC Attribution"}, "user": {"username": "ana", "displayName": "Ana"},
              "thumbnails": {"images": [{"width": 1024, "url": "https://x/big.jpg"}, {"width": 500, "url": "https://x/mid.jpg"}, {"width": 100, "url": "https://x/s.jpg"}]}},
             {"uid": "b2", "name": "Heavy scan", "faceCount": 900000, "thumbnails": {"images": [{"width": 500, "url": "https://x/h.jpg"}]}},
             {"uid": "c3", "name": "Locked", "faceCount": 10, "isDownloadable": false, "thumbnails": {"images": [{"width": 500, "url": "https://x/l.jpg"}]}},
-            {"uid": "d4", "name": "No picture", "faceCount": 10}
+            {"uid": "d4", "name": "No picture", "faceCount": 10},
+            {"uid": "e5", "name": "Not for sale", "faceCount": 10, "license": {"label": "CC Attribution-NonCommercial"}, "thumbnails": {"images": [{"width": 500, "url": "https://x/n.jpg"}]}},
+            {"uid": "f6", "name": "Huge archive", "faceCount": 10, "license": {"label": "CC Attribution"}, "archives": {"gltf": {"size": 900000000}}, "thumbnails": {"images": [{"width": 500, "url": "https://x/a.jpg"}]}},
+            {"uid": "g7", "name": "No licence named", "faceCount": 10, "thumbnails": {"images": [{"width": 500, "url": "https://x/u.jpg"}]}}
         ]});
         let found = models_found(&answer);
         assert_eq!(found.len(), 1);
-        let lamp = found.first().cloned().unwrap_or_else(|| Model {
-            uid: String::new(),
-            name: String::new(),
-            thumb: String::new(),
-            page: String::new(),
-            licence: String::new(),
-            faces: 0,
-        });
+        let lamp = found.first().cloned().unwrap_or_else(|| model(""));
         assert_eq!(
             (lamp.uid.as_str(), lamp.thumb.as_str()),
             ("a1", "https://x/mid.jpg")
         );
         assert_eq!(lamp.licence, "CC Attribution");
+        assert_eq!(lamp.author, "Ana");
         assert!(models_found(&json!({})).is_empty());
     }
 

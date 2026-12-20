@@ -241,7 +241,18 @@ fn direct(args: &[String]) -> Result<String, String> {
     let scene =
         sanggar_film::osm::area_scene(&area, &cache.join("data"), &mut sanggar_film::osm::http)?;
     let facts = map_facts(&scene);
-    let topic = format!("Request: {request}\nPlace: {place}\nWhat the map holds: {facts}");
+    // What the library holds is said, so a thing is asked for again by its very name.
+    let library = home.join("objects");
+    let held = sanggar_film::models::library_names(&library);
+    let topic = format!(
+        "Request: {request}\nPlace: {place}\nWhat the map holds: {facts}\nWhat the studio's \
+         library already holds: {}",
+        if held.is_empty() {
+            "nothing yet".to_owned()
+        } else {
+            held.join("; ")
+        }
+    );
     // A news report is told by the reporter at its place; anything else by the guide.
     let kind = first.get("kind").and_then(Value::as_str).unwrap_or("place");
     let skill = director_skill(kind);
@@ -272,7 +283,6 @@ fn direct(args: &[String]) -> Result<String, String> {
     }
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     // Every object the director asked for is built once and kept in the studio's library.
-    let library = home.join("objects");
     for wanted in direction
         .get("objects")
         .and_then(Value::as_array)
@@ -280,13 +290,14 @@ fn direct(args: &[String]) -> Result<String, String> {
         .flatten()
     {
         let text = |key: &str| wanted.get(key).and_then(Value::as_str).unwrap_or("");
-        let slug: String = text("name")
-            .to_lowercase()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
-        let folder = library.join(slug.trim_matches('-'));
-        if folder.join("object.json").is_file() {
+        // Held already under that name, unless its card is due to be made again.
+        let folder = sanggar_film::models::library_find(&library, text("name"))
+            .unwrap_or_else(|| library.join(sanggar_film::cli::object_slug(text("name"))));
+        let fresh = std::fs::read_to_string(folder.join("object.json"))
+            .ok()
+            .and_then(|card| serde_json::from_str::<Value>(&card).ok())
+            .is_some_and(|card| !sanggar_film::models::is_stale(&card));
+        if fresh || text("name").trim().is_empty() {
             continue;
         }
         let what = format!("{} ({})", text("name"), text("looks"));
@@ -320,6 +331,8 @@ fn direct(args: &[String]) -> Result<String, String> {
             text("place"),
             "--name",
             text("name"),
+            "--where",
+            place,
             if at.is_some() { "--at" } else { "--no-place" },
             at.as_deref().unwrap_or(""),
         ]
@@ -360,41 +373,132 @@ fn assets_folder() -> PathBuf {
     )
 }
 
-/// Looks for a ready-made model of `what`: first among the model packs on this Mac by file name,
-/// then on Sketchfab by thumbnail. A model that scores well enough is copied into `out` with
-/// its card (`object.json`); `None` when nothing fits.
+/// The thing an object is made for: what it is and how it looks, the name it is kept under,
+/// where it stands, and the place the film is set in.
+struct Wanted<'a> {
+    /// The thing and its looks, as the director wrote them.
+    what: &'a str,
+    /// The name on its card.
+    called: &'a str,
+    /// Where it stands: `landmark`, `roadside` or `kerb`.
+    place: &'a str,
+    /// The place the film is set in, empty when not known.
+    film: &'a str,
+}
+
+/// A ready-made model that may be chosen: one of the packs on this Mac, or one on Sketchfab.
+enum Candidate {
+    /// A model file of the Kenney and Quaternius packs.
+    Pack(PathBuf),
+    /// A model that can be downloaded.
+    Sketchfab(sanggar_film::models::Model),
+}
+
+impl Candidate {
+    /// What the agent is told beside the picture: where the model is from and what it is
+    /// called there, in plain letters only, since a title is written by a stranger.
+    ///
+    /// # Complexity
+    /// O(n) in the name.
+    fn label(&self) -> String {
+        let plain = |name: &str| -> String {
+            name.chars()
+                .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+                .take(60)
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        match self {
+            Self::Pack(file) => format!(
+                "from the packs on this Mac: {}",
+                plain(file.file_stem().and_then(|s| s.to_str()).unwrap_or(""))
+            ),
+            Self::Sketchfab(model) => {
+                format!(
+                    "from Sketchfab: {}, {} faces",
+                    plain(&model.name),
+                    model.faces
+                )
+            }
+        }
+    }
+}
+
+/// The size of a thing in metres as the agent knows it, `None` when it gave none.
 ///
 /// # Complexity
-/// O(n + t): one question over n file names, one search of t thumbnails and at most one download.
+/// O(1) besides the model call.
+fn size_of(
+    tools: &sanggar_app::tools::SystemTools,
+    what: &str,
+) -> Result<Option<[f64; 3]>, String> {
+    use sanggar_app::tools::Tools;
+    use sanggar_film::models;
+    let raw = tools.write(
+        models::SIZE_SKILL,
+        &format!("Thing: {what}"),
+        &models::size_schema(),
+    )?;
+    let said: Value = serde_json::from_str(&raw).map_err(|e| format!("the agent's answer: {e}"))?;
+    Ok(models::clean_size(&said))
+}
+
+/// Puts a model of the packs into `out` with its card. `fit` says how sure the choice is: a
+/// model that was only the closest of its kind is marked so on its card.
+///
+/// # Complexity
+/// O(t) for the t files of the pack's textures.
+fn keep_pack_model(
+    file: &Path,
+    out: &Path,
+    wanted: &Wanted,
+    size: [f64; 3],
+    fit: Option<&str>,
+) -> Result<(), String> {
+    use sanggar_film::models;
+    models::copy_pack_model(file, out)?;
+    let from = models::Origin {
+        source: "model pack",
+        page: "",
+        licence: "CC0",
+        author: "",
+    };
+    let mut card = models::card(wanted.called, wanted.place, "model.glb", size, from);
+    if let (Some(fit), Some(fields)) = (fit, card.as_object_mut()) {
+        fields.insert("fit".to_owned(), serde_json::json!(fit));
+    }
+    std::fs::write(out.join("object.json"), card.to_string()).map_err(|e| e.to_string())
+}
+
+/// Looks for a ready-made model of the thing. The packs on this Mac are asked first, by file
+/// name: a name that is exactly the thing is used at once. Otherwise the pictures of the packs'
+/// nearest models and the thumbnails of what Sketchfab finds (searched in English, in words the
+/// agent writes) are looked at together, and the one that is the thing, in the film's look, is
+/// copied into `out` with its card (`object.json`). `None` when nothing fits; a pack model of
+/// the right kind is then left in `spare` for the case that drawing the thing fails too.
+///
+/// # Complexity
+/// O(n + s · r + t): one question over n file names, s searches of r results, one look at t
+/// pictures and at most one download.
 fn ready_made(
     tools: &sanggar_app::tools::SystemTools,
     home: &Path,
-    what: &str,
+    wanted: &Wanted,
     out: &Path,
-    (called, place): (&str, &str),
     notes: &mut Vec<Value>,
+    spare: &mut Option<PathBuf>,
 ) -> Result<Option<String>, String> {
     use sanggar_app::tools::Tools;
     use sanggar_film::{models, recipe};
+    let what = wanted.what;
     let ask = |raw: Result<String, String>| -> Result<Value, String> {
         serde_json::from_str(&raw?).map_err(|e| format!("the agent's answer: {e}"))
     };
-    let size_of = || -> Result<Option<[f64; 3]>, String> {
-        let said = ask(tools.write(
-            models::SIZE_SKILL,
-            &format!("Thing: {what}"),
-            &models::size_schema(),
-        ))?;
-        Ok(models::clean_size(&said))
-    };
-    let enough = |pick: &Value, of: usize, least: u64| {
-        recipe::passing(pick, of)
-            .filter(|_| pick.get("score").and_then(Value::as_u64).unwrap_or(0) >= least)
-    };
-    let save = |card: &Value| {
-        std::fs::write(out.join("object.json"), card.to_string()).map_err(|e| e.to_string())
-    };
+    let score_of = |pick: &Value| pick.get("score").and_then(Value::as_u64).unwrap_or(0);
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let mut shown: Vec<(PathBuf, Candidate)> = Vec::new();
 
     // The packs: a text question over the file names.
     let files = models::pack_files(&assets_folder());
@@ -410,82 +514,141 @@ fn ready_made(
             })
             .collect();
         let topic = format!("Thing: {what}\nModels:\n{}", names.join("\n"));
-        let pick = ask(tools.write(models::PACK_SKILL, &topic, &recipe::pick_schema()))?;
-        if let Some(file) =
-            enough(&pick, files.len(), models::PACK_SCORE).and_then(|n| files.get(n))
-            && let Some(size) = size_of()?
+        let pick = ask(tools.write(models::PACK_SKILL, &topic, &models::pack_schema()))?;
+        let named = models::pack_candidates(&pick, files.len());
+        let best = named.first().and_then(|n| files.get(*n));
+        if let Some(file) = best.filter(|_| score_of(&pick) >= models::PACK_SCORE)
+            && let Some(size) = size_of(tools, what)?
         {
-            models::copy_pack_model(file, out)?;
-            save(&models::card(
-                called,
-                place,
-                "model.glb",
-                size,
-                ("model pack", "", "CC0"),
-            ))?;
+            keep_pack_model(file, out, wanted, size, None)?;
             return Ok(Some(format!(
                 "ready-made model from the packs: {}",
                 file.display()
             )));
         }
+        if score_of(&pick) >= models::SPARE_SCORE {
+            *spare = best.cloned();
+        }
         notes.push(serde_json::json!({"packs": pick}));
+        // What the packs show of the models that were named, for the look below.
+        shown.extend(
+            named
+                .iter()
+                .filter_map(|n| files.get(*n))
+                .filter_map(|file| {
+                    Some((models::pack_preview(file)?, Candidate::Pack(file.clone())))
+                })
+                .take(3),
+        );
     }
 
-    // Sketchfab: a look at the thumbnails.
-    let key = ["SKETCHFAB_TOKEN", "sketchfab_key"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()));
-    let Some(key) = key else {
-        notes.push(
+    // Sketchfab: searched in the words the agent writes, in English.
+    match sanggar_film::keys::secret_at(home, &["SKETCHFAB_TOKEN", "sketchfab_key"]) {
+        None => notes.push(
             serde_json::json!({"sketchfab": "no token: put one in cloud.env as SKETCHFAB_TOKEN"}),
-        );
-        return Ok(None);
-    };
-    let found = models::search_sketchfab(&key, what, out, 8)?;
-    if found.is_empty() {
+        ),
+        Some(key) => {
+            let written = ask(tools.write(
+                models::SEARCH_SKILL,
+                &format!("Thing: {what}"),
+                &models::search_schema(),
+            ))
+            .unwrap_or(Value::Null);
+            let searches = models::clean_searches(&written, what);
+            match models::search_sketchfab(&key, &searches, out, 9) {
+                Ok(found) => {
+                    notes.push(
+                        serde_json::json!({"sketchfab_searches": searches, "found": found.len()}),
+                    );
+                    shown.extend(
+                        found
+                            .into_iter()
+                            .map(|(model, file)| (file, Candidate::Sketchfab(model))),
+                    );
+                }
+                Err(why) => notes.push(serde_json::json!({"sketchfab": why})),
+            }
+        }
+    }
+    if shown.is_empty() {
         return Ok(None);
     }
-    let thumbs: Vec<PathBuf> = found.iter().map(|(_, f)| f.clone()).collect();
-    let topic = format!("Thing: {what}\nCandidates: {}", thumbs.len());
+
+    // One look at all of them, the packs' own pictures beside the thumbnails.
+    let pictures: Vec<PathBuf> = shown.iter().map(|(file, _)| file.clone()).collect();
+    let listed: Vec<String> = shown
+        .iter()
+        .enumerate()
+        .map(|(i, (_, candidate))| format!("{i} {}", candidate.label()))
+        .collect();
+    let topic = format!(
+        "Thing: {what}\nFilm place: {}\nCandidates:\n{}",
+        wanted.film,
+        listed.join("\n")
+    );
     let pick = ask(tools.look(
         models::MODEL_PICK_SKILL,
         &topic,
-        &thumbs,
+        &pictures,
         &recipe::pick_schema(),
     ))?;
-    notes.push(serde_json::json!({"sketchfab": pick}));
-    let Some((model, _)) =
-        enough(&pick, found.len(), models::MODEL_SCORE).and_then(|n| found.get(n))
-    else {
+    notes.push(serde_json::json!({"models": pick, "candidates": listed}));
+    let chosen = recipe::passing(&pick, shown.len())
+        .filter(|_| score_of(&pick) >= models::MODEL_SCORE)
+        .and_then(|n| shown.get(n));
+    let Some((_, candidate)) = chosen else {
         return Ok(None);
     };
-    let Some(size) = size_of()? else {
+    let Some(size) = size_of(tools, what)? else {
         return Ok(None);
     };
-    let file = models::download_sketchfab(&key, &model.uid, out)?;
-    let relative = file
-        .strip_prefix(out)
-        .unwrap_or(&file)
-        .display()
-        .to_string();
-    save(&models::card(
-        called,
-        place,
-        &relative,
-        size,
-        ("sketchfab", &model.page, &model.licence),
-    ))?;
-    let _ = home;
-    Ok(Some(format!(
-        "ready-made model from Sketchfab: {} ({})",
-        model.name, model.page
-    )))
+    match candidate {
+        Candidate::Pack(file) => {
+            keep_pack_model(file, out, wanted, size, None)?;
+            Ok(Some(format!(
+                "ready-made model from the packs, chosen by its picture: {}",
+                file.display()
+            )))
+        }
+        Candidate::Sketchfab(model) => {
+            let file = models::download_sketchfab(&key_for_download(home)?, &model.uid, out)?;
+            let relative = file
+                .strip_prefix(out)
+                .unwrap_or(&file)
+                .display()
+                .to_string();
+            let from = models::Origin {
+                source: "sketchfab",
+                page: &model.page,
+                licence: &model.licence,
+                author: &model.author,
+            };
+            let card = models::card(wanted.called, wanted.place, &relative, size, from);
+            std::fs::write(out.join("object.json"), card.to_string()).map_err(|e| e.to_string())?;
+            Ok(Some(format!(
+                "ready-made model from Sketchfab: {} ({})",
+                model.name, model.page
+            )))
+        }
+    }
 }
 
-/// Makes one object from a reference, the way a ring is made by hand: find a picture of it
-/// (searched first; drawn by the studio when none found is good enough; or given with `--ref`),
-/// have the agent write its recipe, build and render it, then let the agent look at the renders
-/// beside the reference and correct the recipe, a few rounds at most.
+/// The Sketchfab key, for the download of a model that was found with it.
+///
+/// # Complexity
+/// O(l) for l lines of `cloud.env`.
+fn key_for_download(home: &Path) -> Result<String, String> {
+    sanggar_film::keys::secret_at(home, &["SKETCHFAB_TOKEN", "sketchfab_key"])
+        .ok_or_else(|| "no Sketchfab token".to_owned())
+}
+
+/// Gets one object for a film, cheapest source first: the studio's library, a ready-made model
+/// ([`ready_made`]), and only then a thing drawn by hand, the way a ring is made: find a picture
+/// of it (searched first; drawn by the studio when none found is good enough; or given with
+/// `--ref`), have the agent write its recipe, build and render it, then let the agent look at
+/// the renders beside the reference and correct the recipe, a few rounds at most. The best
+/// round is kept, and when even that one does not pass its review a pack model of the right
+/// kind takes its place, if the packs have one.
 ///
 /// # Complexity
 /// O(r) rounds of one model call and one Blender run each.
@@ -509,7 +672,6 @@ fn object(args: &[String]) -> Result<String, String> {
         .min(6);
     let home = default_home().ok_or("no studio folder: set SANGGAR_HOME")?;
     let tools = SystemTools::find(&home);
-    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let mut notes: Vec<Value> = Vec::new();
     let ask = |raw: Result<String, String>| -> Result<Value, String> {
         serde_json::from_str(&raw?).map_err(|e| format!("the agent's answer: {e}"))
@@ -525,21 +687,42 @@ fn object(args: &[String]) -> Result<String, String> {
     let called = after("--name")
         .cloned()
         .unwrap_or_else(|| recipe::search_words(what));
+    let wanted = Wanted {
+        what,
+        called: &called,
+        place: place_as,
+        film: after("--where").map_or("", String::as_str),
+    };
+    // The library answers for a thing of that very name, unless its card is due to be made
+    // again: not judged good, and made under older rules than today's.
     if source.library()
-        && let Some(held) = sanggar_film::models::library_find(&home.join("objects"), what)
+        && let Some(held) = sanggar_film::models::library_find(&home.join("objects"), &called)
+        && std::fs::read_to_string(held.join("object.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|card| !sanggar_film::models::is_stale(&card))
     {
         return Ok(format!("already in the library: {}", held.display()));
     }
     if source == sanggar_film::models::Source::Library {
-        return Err("nothing like it in the library".to_owned());
+        return Err("nothing of that name in the library".to_owned());
     }
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let mut spare: Option<PathBuf> = None;
     if source.ready_made() {
-        match ready_made(&tools, &home, what, &out, (&called, place_as), &mut notes) {
+        match ready_made(&tools, &home, &wanted, &out, &mut notes, &mut spare) {
             Ok(Some(done)) => return Ok(done),
             Ok(None) => notes.push(serde_json::json!({"ready_made": "none good enough"})),
             Err(why) => notes.push(serde_json::json!({"ready_made": why})),
         }
         if !source.recipe() {
+            // Only ready-made models were asked for: the closest of the packs, if any.
+            if let Some(file) = &spare
+                && let Some(size) = size_of(&tools, what)?
+            {
+                keep_pack_model(file, &out, &wanted, size, Some(CLOSEST))?;
+                return Ok(format!("{CLOSEST}: {}", file.display()));
+            }
             let text = serde_json::to_string(&notes).unwrap_or_default();
             return Err(format!("no ready-made model fits: {text}"));
         }
@@ -559,9 +742,7 @@ fn object(args: &[String]) -> Result<String, String> {
                 lon.trim().parse::<f64>().ok()?,
             ))
         });
-        let key = ["MAPILLARY_TOKEN", "mappiliary_key"]
-            .iter()
-            .find_map(|name| std::env::var(name).ok());
+        let key = sanggar_film::keys::secret_at(&home, &["MAPILLARY_TOKEN", "mappiliary_key"]);
         let mut found = match (spot, key) {
             (Some(spot), Some(key)) => recipe::find_street_photos(&key, spot, &out, 6)
                 .unwrap_or_else(|why| {
@@ -586,9 +767,15 @@ fn object(args: &[String]) -> Result<String, String> {
             if let Ok(pick) =
                 ask(tools.look(recipe::PICK_SKILL, &topic, &files, &recipe::pick_schema()))
             {
-                let chosen = recipe::passing(&pick, files.len()).and_then(|n| found.get(n));
-                notes.push(serde_json::json!({"reference": match (chosen.is_some(), pick.get("score").and_then(Value::as_u64)) {
-                        (true, Some(score)) if score >= recipe::GOOD_ENOUGH => "found",
+                // A partial view of a named place is still that place. A partial view of
+                // anything else is another thing of its kind, with its own country's words on
+                // it, and is not built from.
+                let score = pick.get("score").and_then(Value::as_u64).unwrap_or(0);
+                let chosen = recipe::passing(&pick, files.len())
+                    .filter(|_| recipe::reference_serves(score, place_as == "landmark"))
+                    .and_then(|n| found.get(n));
+                notes.push(serde_json::json!({"reference": match (chosen.is_some(), score) {
+                        (true, score) if score >= recipe::GOOD_ENOUGH => "found",
                         (true, _) => "found, a partial view",
                         _ => "none found good enough",
                     },
@@ -616,7 +803,12 @@ fn object(args: &[String]) -> Result<String, String> {
 
     // 2. The recipe, then rounds of build, look, correct.
     let schema = recipe::recipe_schema();
-    let topic = format!("Object: {what}");
+    let set_in = if wanted.film.is_empty() {
+        String::new()
+    } else {
+        format!("\nThe film is set in: {}", wanted.film)
+    };
+    let topic = format!("Object: {what}{set_in}");
     let first = match &reference {
         Some(picture) => tools
             .look(
@@ -634,6 +826,8 @@ fn object(args: &[String]) -> Result<String, String> {
     let blender = std::env::var("BLENDER")
         .unwrap_or_else(|_| "/Applications/Blender.app/Contents/MacOS/Blender".to_owned());
     let file = out.join("recipe.json");
+    // The rounds as they were judged: (score, recipe, the folder of its renders).
+    let mut judged: Vec<(u64, Value, PathBuf)> = Vec::new();
     let mut good = false;
     for round in 1..=rounds.max(1) {
         let text = serde_json::to_string_pretty(&current).map_err(|e| e.to_string())?;
@@ -658,7 +852,7 @@ fn object(args: &[String]) -> Result<String, String> {
         pictures.extend(["front", "side", "above"].map(|v| views.join(format!("{v}.png"))));
         let measured = std::fs::read_to_string(views.join("measured.json")).unwrap_or_default();
         let topic = format!(
-            "Object: {what}\nReference picture given: {}\nMeasured as built: {measured}\nRecipe: {current}",
+            "Object: {what}{set_in}\nReference picture given: {}\nMeasured as built: {measured}\nRecipe: {current}",
             reference.is_some()
         );
         let Ok(review) = ask(tools.look(
@@ -670,10 +864,16 @@ fn object(args: &[String]) -> Result<String, String> {
             notes.push(
                 serde_json::json!({"round": round, "review": "no agent that can see: not checked"}),
             );
+            judged.push((0, current.clone(), views));
             break;
         };
         good = review.get("good").and_then(Value::as_bool) == Some(true);
-        notes.push(serde_json::json!({"round": round, "good": good, "differences": review.get("differences")}));
+        let score = recipe::review_score(&review);
+        notes.push(
+            serde_json::json!({"round": round, "good": good, "score": score,
+            "differences": review.get("differences")}),
+        );
+        judged.push((score, current.clone(), views));
         if good || round == rounds {
             break;
         }
@@ -684,31 +884,49 @@ fn object(args: &[String]) -> Result<String, String> {
             current = better;
         }
     }
+    // The round that was judged best is the one kept: a correction can make a thing worse.
+    let kept = recipe::best_round(
+        &judged
+            .iter()
+            .map(|(score, _, _)| *score)
+            .collect::<Vec<_>>(),
+    )
+    .and_then(|n| judged.get(n));
+    let score = kept.map_or(0, |(score, _, _)| *score);
+    if let Some((_, best, _)) = kept {
+        let text = serde_json::to_string_pretty(best).map_err(|e| e.to_string())?;
+        std::fs::write(&file, text).map_err(|e| e.to_string())?;
+    }
+    good = good && kept.is_some_and(|(kept_score, _, _)| *kept_score >= recipe::PASSES);
+    // When the thing drawn did not pass, a pack model of the right kind is the better picture.
+    if !good
+        && let Some(spare) = &spare
+        && let Some(size) = size_of(&tools, what)?
+    {
+        keep_pack_model(spare, &out, &wanted, size, Some(CLOSEST))?;
+        notes.push(serde_json::json!({"used": CLOSEST, "model": spare.display().to_string()}));
+        let report = serde_json::json!({"object": what, "good": false, "notes": notes});
+        std::fs::write(out.join("notes.json"), report.to_string()).map_err(|e| e.to_string())?;
+        return Ok(format!("{CLOSEST}: {}\n{report}", spare.display()));
+    }
     // What the library needs to know to place it: its name, where it stands, its size.
-    let place = after("--as").map_or("kerb", String::as_str);
-    let name = after("--name")
-        .cloned()
-        .unwrap_or_else(|| recipe::search_words(what));
-    let mut rounds_made: Vec<PathBuf> = std::fs::read_dir(&out)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path().join("measured.json"))
-        .filter(|p| p.is_file())
-        .collect();
-    rounds_made.sort();
-    let size = rounds_made
-        .last()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+    let size = kept
+        .and_then(|(_, _, views)| std::fs::read_to_string(views.join("measured.json")).ok())
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|m| m.get("size_m").cloned())
         .unwrap_or(Value::Null);
-    let card = serde_json::json!({"name": name, "place": place, "size_m": size, "every_m": 22, "count": 2});
+    let card = serde_json::json!({"name": called, "place": place_as, "size_m": size,
+        "every_m": 22, "count": 2, "source": "recipe", "good": good, "score": score,
+        "ladder": sanggar_film::models::LADDER});
     std::fs::write(out.join("object.json"), card.to_string()).map_err(|e| e.to_string())?;
     let report = serde_json::json!({"object": what, "good": good, "notes": notes});
     std::fs::write(out.join("notes.json"), report.to_string()).map_err(|e| e.to_string())?;
     Ok(format!("{}\n{report}", file.display()))
 }
+
+/// What a card says of a pack model that was not chosen as the thing itself but kept because
+/// the thing drawn in its place did not pass its review.
+const CLOSEST: &str = "the closest ready-made model of its kind";
 
 /// Reviews and mends the colour of a rendered film: one frame of every shot is put in a contact
 /// sheet, an agent that can see names what is wrong with the colour and gives a new grade, the

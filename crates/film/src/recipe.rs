@@ -28,8 +28,11 @@ is the letter height. Name every visible part of the reference; 8 to 40 parts is
 are red, green, blue from 0 to 1. Build only the object itself: no people, vehicles, trees, \
 street furniture, ground or neighbouring buildings, even when the picture shows them. For a \
 building, model its street front (walls, roof shape, entrance, awnings, windows) and its signs, \
-each with the exact words that can be read. If you are given a reference picture, follow its shapes, \
-proportions, colours and any writing on it; do not copy logos you cannot read.";
+each with the exact words that can be read. If you are given a reference picture, follow its \
+shapes, proportions and colours. Write on the object only what its description asks for or, \
+for a named building, the words of its own signs. Never copy from the picture the name, \
+initials, flag or badge of a force, company, city or country the description does not name: \
+the picture may be of another country than the film's. Do not copy logos you cannot read.";
 
 /// What the model is told when it compares renders with the reference.
 pub const REVIEW_SKILL: &str = "You are checking a 3D object built from a recipe. The first \
@@ -37,9 +40,56 @@ picture is the reference (when there is one); the others are renders of the obje
 from the front-left, the side and above. List the visible differences that matter to someone \
 recognising the object: missing parts, wrong proportions, wrong colours, parts floating or \
 intersecting, text unreadable, and anything that is not part of the object itself (people, \
-vehicles, trees, neighbouring buildings), which must be removed. Set `good` to true only when \
-you list no missing part, no wrong proportion and nothing to remove. Otherwise set it to false \
-and return the whole corrected recipe: change the recipe, keep what was right.";
+vehicles, trees, neighbouring buildings), which must be removed. The object must be what \
+`Object` describes, for a film set in the place given: words, initials, a flag or a badge its \
+description does not ask for (those of another country's police, say) are wrong even when the \
+reference shows them, and must be removed or replaced by what the description says. Score 0 \
+to 100 how well a viewer would recognise the thing asked for at a glance: 90 or more when \
+there is nothing to fix, 70 when it is clearly the thing with small flaws, 50 when it is the \
+right kind of shape but crude or wrong in places, below 40 when a viewer would not know what \
+it is. Set `good` to true only when you list no missing part, no wrong proportion and nothing \
+to remove. Otherwise set it to false and return the whole corrected recipe: change the \
+recipe, keep what was right.";
+
+/// The score from which a drawn object passes its review: clearly the thing, small flaws.
+pub const PASSES: u64 = 70;
+
+/// The score of a review, 0 to 100. A review that gives none is read from its verdict: one
+/// that found nothing to fix stands for 90, one that found something for 40.
+///
+/// # Complexity
+/// O(1).
+pub fn review_score(review: &Value) -> u64 {
+    let good = review.get("good").and_then(Value::as_bool) == Some(true);
+    review
+        .get("score")
+        .and_then(Value::as_u64)
+        .map_or(if good { 90 } else { 40 }, |score| score.min(100))
+}
+
+/// Which of the rounds, given by their scores in order, is kept: the highest, and of equal
+/// ones the later, which has the earlier one's faults mended. `None` when there was no round.
+///
+/// # Complexity
+/// O(r) for r rounds.
+pub fn best_round(scores: &[u64]) -> Option<usize> {
+    scores
+        .iter()
+        .enumerate()
+        .max_by_key(|(round, score)| (**score, *round))
+        .map(|(round, _)| round)
+}
+
+/// Whether a found picture that scored `score` is built from. A partial view of a named place
+/// is still that place and truer than a drawn one. A partial view of anything else is another
+/// thing of its kind (a barricade of another country's police for a police line), so only a
+/// good one serves.
+///
+/// # Complexity
+/// O(1).
+pub fn reference_serves(score: u64, named_place: bool) -> bool {
+    score >= if named_place { USABLE } else { GOOD_ENOUGH }
+}
 
 /// The JSON schema of a recipe.
 ///
@@ -74,8 +124,8 @@ pub fn recipe_schema() -> Value {
 /// O(1).
 pub fn review_schema() -> Value {
     json!({"type": "object", "additionalProperties": false,
-        "required": ["good", "differences", "recipe"],
-        "properties": {"good": {"type": "boolean"},
+        "required": ["good", "score", "differences", "recipe"],
+        "properties": {"good": {"type": "boolean"}, "score": {"type": "integer"},
             "differences": {"type": "array", "items": {"type": "string"}},
             "recipe": recipe_schema()}})
 }
@@ -579,6 +629,32 @@ pub fn draw_reference(server: &str, token: &str, what: &str, out: &Path) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_weak_picture_serves_a_named_place_but_not_a_thing() {
+        // The barricade of another country's police, a partial view scored 35.
+        assert!(!reference_serves(35, false));
+        assert!(reference_serves(35, true));
+        assert!(reference_serves(GOOD_ENOUGH, false));
+        assert!(!reference_serves(USABLE - 1, true));
+        assert!(RECIPE_SKILL.contains("Never copy from the picture the name"));
+        assert!(REVIEW_SKILL.contains("even when the reference shows them"));
+    }
+
+    #[test]
+    fn the_best_round_of_a_drawn_thing_is_the_one_kept() {
+        // A correction made it worse: the earlier round stays.
+        assert_eq!(best_round(&[55, 40, 30]), Some(0));
+        // Equal scores: the later round has the earlier one's faults mended.
+        assert_eq!(best_round(&[55, 72, 72]), Some(2));
+        assert_eq!(best_round(&[]), None);
+        assert_eq!(review_score(&json!({"good": false, "score": 55})), 55);
+        assert_eq!(review_score(&json!({"good": true, "score": 400})), 100);
+        assert_eq!(review_score(&json!({"good": true})), 90);
+        assert_eq!(review_score(&json!({"good": false})), 40);
+        assert!(review_score(&json!({"good": false})) < PASSES);
+        assert_eq!(review_schema()["required"][1], json!("score"));
+    }
 
     #[test]
     fn a_recipe_is_cleaned_to_parts_the_builder_can_make() {

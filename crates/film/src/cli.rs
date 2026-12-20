@@ -15,7 +15,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
-use crate::{assemble, beats, mapdata, narrate, objects, osm, osm_plan, terrain};
+use crate::{assemble, beats, mapdata, models, narrate, objects, osm, osm_plan, terrain};
 
 /// Reads a JSON file.
 ///
@@ -152,42 +152,14 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 }
             }
             let mut spec = osm_plan::plan_spec(&direction, &scene, radius);
-            // Objects built from recipes: every folder of the library with an `object.json`.
+            // The objects of this film: what its director asked for, from the library.
             let mut placed: Vec<String> = Vec::new();
+            let mut held = FilmObjects::default();
             if let Some(library) = after(args, "--objects") {
-                let mut items: Vec<Value> = Vec::new();
-                // Only what this film's director asked for: the library also keeps the
-                // things of every other film, and a Malioboro lamp has no place in Depok.
-                let wanted: Vec<String> = direction
-                    .get("objects")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|o| o.get("name").and_then(Value::as_str))
-                    .map(object_slug)
-                    .collect();
-                for entry in fs::read_dir(library)
-                    .map_err(|e| format!("{library}: {e}"))?
-                    .flatten()
-                {
-                    let folder = entry.path();
-                    let own_name = folder.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    if !wanted.iter().any(|w| w == own_name) {
-                        continue;
-                    }
-                    let Ok(mut item) = read_json(&folder.join("object.json")) else {
-                        continue;
-                    };
-                    // A recipe is its folder's recipe.json; a ready-made model names its own file.
-                    let own = item.get("file").and_then(Value::as_str).map(str::to_owned);
-                    let file = own.map_or_else(|| folder.join("recipe.json"), |f| folder.join(f));
-                    if let Some(fields) = item.as_object_mut() {
-                        fields.insert("file".to_owned(), json!(file.display().to_string()));
-                    }
-                    items.push(item);
-                }
-                placed = osm_plan::place_objects(&mut spec, &scene, &items);
+                held = film_objects(&direction, Path::new(library));
+                placed = osm_plan::place_objects(&mut spec, &scene, &held.items);
             }
+            let (object_notes, credits) = (held.notes, held.credits);
             // The guard rail: nothing is rendered with a person on the road or a bus through a becak.
             let faults = osm_plan::layout_faults(&spec, &scene);
             if let Some(fields) = spec.as_object_mut() {
@@ -207,7 +179,17 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 place.insert("overture".to_owned(), json!(true));
             }
             if let Some(notes) = spec.get_mut("notes").and_then(Value::as_array_mut) {
-                notes.extend(fill_note.into_iter().chain(land_note).map(Value::from));
+                notes.extend(
+                    fill_note
+                        .into_iter()
+                        .chain(land_note)
+                        .chain(object_notes)
+                        .map(Value::from),
+                );
+            }
+            // Who made the models that were downloaded: kept beside the film, not shown in it.
+            if let (false, Some(fields)) = (credits.is_empty(), spec.as_object_mut()) {
+                fields.insert("credits".to_owned(), json!(credits));
             }
             fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
             let file = out.join("spec.json");
@@ -323,6 +305,67 @@ pub fn default_osm() -> PathBuf {
     PathBuf::from(home).join("Documents/Projects_/sanggar-assets/osm")
 }
 
+/// What the library gives a film: the cards of its objects, what must be said of them, and
+/// who is to be credited.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct FilmObjects {
+    /// The card of every object found, its `file` made a full path.
+    pub items: Vec<Value>,
+    /// What the film lacks or shows only roughly, for the person who made it.
+    pub notes: Vec<String>,
+    /// The makers of downloaded models: kept beside the film, not shown in it.
+    pub credits: Vec<String>,
+}
+
+/// The objects a film's director asked for, each found in the library by its name
+/// ([`models::library_find`]). The library also keeps the things of every other film, and a
+/// Malioboro lamp has no place in Depok, so nothing is taken that was not asked for. A thing
+/// that is missing, or that did not pass its review, is said so in the notes.
+///
+/// # Complexity
+/// O(w · f) for w wanted objects and f folders of the library.
+pub fn film_objects(direction: &Value, library: &Path) -> FilmObjects {
+    let mut held = FilmObjects::default();
+    for wanted in direction
+        .get("objects")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(name) = wanted.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let found = models::library_find(library, name)
+            .and_then(|folder| Some((read_json(&folder.join("object.json")).ok()?, folder)));
+        let Some((mut item, folder)) = found else {
+            held.notes.push(format!(
+                "the film has no '{name}': it could not be found or built"
+            ));
+            continue;
+        };
+        if item.get("good") == Some(&Value::Bool(false)) {
+            held.notes.push(format!(
+                "'{name}' is a rough stand-in: no ready-made model fitted and the one drawn \
+                 for it did not pass its review"
+            ));
+        }
+        held.credits.extend(models::credit(&item));
+        // A recipe is its folder's recipe.json; a ready-made model names its own file.
+        let own = item.get("file").and_then(Value::as_str).map(str::to_owned);
+        let file = own.map_or_else(|| folder.join("recipe.json"), |f| folder.join(f));
+        if let Some(fields) = item.as_object_mut() {
+            fields.insert("file".to_owned(), json!(file.display().to_string()));
+            // Where it stands is this film's choice: the same car waits at every kerb of one
+            // film and stands once at the spot of the event in another.
+            if let Some(place) = wanted.get("place").and_then(Value::as_str) {
+                fields.insert("place".to_owned(), json!(place));
+            }
+        }
+        held.items.push(item);
+    }
+    held
+}
+
 /// The folder name of an object in the library: its name in lower case, with a dash for
 /// every character that is not a letter or a digit, none at the ends.
 ///
@@ -340,6 +383,83 @@ pub fn object_slug(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_takes_from_the_library_only_what_its_director_asked_for() {
+        let library =
+            std::env::temp_dir().join(format!("sanggar_film_objects_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&library);
+        let card = |folder: &str, text: &str| {
+            let _ = fs::create_dir_all(library.join(folder));
+            let _ = fs::write(library.join(folder).join("object.json"), text);
+        };
+        card(
+            "street-lamp",
+            r#"{"name": "Street lamp", "kind": "model", "file": "model.glb"}"#,
+        );
+        card(
+            "malioboro-street-lamp",
+            r#"{"name": "Malioboro street lamp", "good": true}"#,
+        );
+        card(
+            "parked-car",
+            r#"{"name": "parked car", "good": false, "ladder": 2}"#,
+        );
+        card(
+            "police-tape",
+            r#"{"name": "Police tape", "kind": "model", "file": "model/scene.gltf",
+                "source": "sketchfab", "page": "https://sketchfab.com/3d-models/t1",
+                "licence": "CC Attribution", "author": "Ana"}"#,
+        );
+        let direction = serde_json::json!({"objects": [
+            {"name": "Street lamp"}, {"name": "Parked car", "place": "scene"},
+            {"name": "Police tape"}, {"name": "Evidence table"}]});
+        let held = film_objects(&direction, &library);
+        let files: Vec<&str> = held
+            .items
+            .iter()
+            .filter_map(|i| i.get("file")?.as_str())
+            .collect();
+        // The lamp asked for, not the lamp of another city that the library also keeps.
+        assert_eq!(files.len(), 3);
+        assert!(
+            files
+                .first()
+                .is_some_and(|f| f.ends_with("street-lamp/model.glb"))
+        );
+        assert!(!files.iter().any(|f| f.contains("malioboro")));
+        assert!(
+            files
+                .get(1)
+                .is_some_and(|f| f.ends_with("parked-car/recipe.json"))
+        );
+        // Where a thing stands is this film's choice, not the card's.
+        assert_eq!(
+            held.items.get(1).map(|i| i["place"].clone()),
+            Some(serde_json::json!("scene"))
+        );
+        // What is rough or missing is said, and the maker of a downloaded model is kept.
+        assert_eq!(held.notes.len(), 2);
+        assert!(
+            held.notes
+                .first()
+                .is_some_and(|n| n.contains("'Parked car' is a rough stand-in"))
+        );
+        assert!(
+            held.notes
+                .get(1)
+                .is_some_and(|n| n.contains("no 'Evidence table'"))
+        );
+        assert_eq!(
+            held.credits,
+            ["Police tape: model by Ana, CC Attribution, https://sketchfab.com/3d-models/t1"]
+        );
+        assert_eq!(
+            film_objects(&serde_json::json!({}), &library),
+            FilmObjects::default()
+        );
+        let _ = fs::remove_dir_all(&library);
+    }
 
     #[test]
     fn an_object_is_kept_under_its_name_in_plain_letters() {

@@ -80,6 +80,14 @@ def build(file=None, recipe=None, at=(0, 0, 0), rot=0.0, scale=1.0):
     return root
 
 
+def lies_across(x, y, size_m):
+    """Whether a model of extents `x` and `y` is a long thing lying along x: clearly longer than
+    wide by its real size, and its long side on x. A square thing (a lamp, a table) is left as it is."""
+    real = sorted(float(v) for v in size_m[:2])
+    long_thing = real[0] > 0 and real[1] / real[0] >= 1.3
+    return long_thing and x > y * 1.15
+
+
 def build_model(file=None, at=(0, 0, 0), rot=0.0, scale=1.0, size_m=(1.0, 1.0, 1.0)):
     """A ready-made glTF model fitted to a size in metres, centred and standing on z = 0, as one root empty.
     A tall thing (a lamp) is fitted by its height, anything else by its longest horizontal side."""
@@ -98,7 +106,14 @@ def build_model(file=None, at=(0, 0, 0), rot=0.0, scale=1.0, size_m=(1.0, 1.0, 1
     pivot.parent = root
     for o in top:
         o.parent = pivot
-    pivot.location = (-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, -lo.z)
+    cx, cy = -(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2
+    if lies_across(size.x, size.y, size_m):
+        # A long thing (a car) lies along y here, as the packs' models and the recipes do. A
+        # downloaded model may lie along x: it is turned a quarter, about its own middle.
+        pivot.rotation_euler = (0, 0, math.pi / 2)
+        pivot.location = (-cy, cx, -lo.z)
+    else:
+        pivot.location = (cx, cy, -lo.z)
     k = fit * scale
     root.location, root.rotation_euler, root.scale = at, (0, 0, math.radians(rot)), (k, k, k)
     return root

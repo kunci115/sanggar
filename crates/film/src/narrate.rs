@@ -36,22 +36,13 @@ pub fn request(voice: &str, text: &str) -> (String, Value) {
     (url, json!({"text": text, "model_id": MODEL}))
 }
 
-/// The ElevenLabs key: the environment first, then `cloud.env` in the studio's folder.
+/// The ElevenLabs key: the environment first, then `cloud.env` in the studio's folder
+/// ([`crate::keys`]).
 ///
 /// # Complexity
 /// O(l) for l lines of the file.
 pub fn api_key() -> Result<String, String> {
-    if let Ok(k) = std::env::var("ELEVENLABS_API_KEY")
-        && !k.trim().is_empty()
-    {
-        return Ok(k.trim().to_owned());
-    }
-    let home = std::env::var("SANGGAR_HOME").unwrap_or_default();
-    let text = fs::read_to_string(Path::new(&home).join("cloud.env")).unwrap_or_default();
-    text.lines()
-        .find_map(|l| l.strip_prefix("ELEVENLABS_API_KEY="))
-        .map(|k| k.trim().to_owned())
-        .filter(|k| !k.is_empty())
+    crate::keys::secret(&["ELEVENLABS_API_KEY"])
         .ok_or_else(|| "ELEVENLABS_API_KEY is not set".to_owned())
 }
 
