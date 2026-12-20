@@ -22,5 +22,6 @@ pub mod report;
 mod sha1;
 pub mod shape;
 pub mod shoot;
+pub mod solid;
 pub mod steps;
 pub mod terrain;

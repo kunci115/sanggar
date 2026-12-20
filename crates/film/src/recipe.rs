@@ -628,6 +628,28 @@ pub fn draw_reference(server: &str, token: &str, what: &str, out: &Path) -> Resu
     Err("the reference picture took too long".to_owned())
 }
 
+/// The shapes a piece may be made of. Not built yet.
+pub const PIECE_SHAPES: [&str; 7] = ["box", "cylinder", "sphere", "cone", "torus", "sweep", "gem"];
+
+/// What the model is told before it writes the recipe of a piece. Not written yet.
+pub const PIECE_SKILL: &str = "";
+
+/// The JSON schema of a piece's recipe. Not written yet: the film's.
+///
+/// # Complexity
+/// O(1).
+pub fn piece_schema() -> Value {
+    recipe_schema()
+}
+
+/// A piece's recipe, cleaned. Not written yet: cleaned as a film object's.
+///
+/// # Complexity
+/// O(p + m) for p parts and m materials.
+pub fn clean_piece(raw: &Value) -> Result<Value, String> {
+    clean_recipe(raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -707,10 +729,10 @@ mod tests {
     fn a_small_piece_is_measured_in_millimetres() {
         let part = |size: Value, at: Value| json!({"id": "p", "shape": "box", "size": size, "at": at, "material": "gold"});
         let gold = json!([{"name": "gold", "color": [0.9, 0.7, 0.3]}]);
-        let piece = clean_recipe(&json!({"object": "ring", "units": "mm", "materials": gold,
+        let ring = json!({"object": "ring", "units": "mm", "materials": gold,
             "parts": [part(json!([2.2, 0.8, 300.0]), json!([0, 0, 300.0])),
-                part(json!([0.001, 9000.0, 1.0]), json!([0, -9000.0, 0]))]}))
-        .unwrap_or_default();
+                part(json!([0.001, 9000.0, 1.0]), json!([0, -9000.0, 0]))]});
+        let piece = clean_piece(&ring).unwrap_or_default();
         assert_eq!(piece["units"], "mm");
         assert_eq!(
             piece["parts"][0]["size"],
@@ -720,22 +742,26 @@ mod tests {
         assert_eq!(piece["parts"][0]["at"], json!([0.0, 0.0, 300.0]));
         assert_eq!(piece["parts"][1]["size"], json!([0.05, 500.0, 1.0]));
         assert_eq!(piece["parts"][1]["at"], json!([0.0, -500.0, 0.0]));
-        // A film object stays in metres, with the limits it had; so does an unknown unit.
+        // A piece that names no unit, or one not known, is in metres with the limits of a prop.
         for units in [json!("m"), json!("inch"), Value::Null] {
-            let prop = clean_recipe(&json!({"object": "lamp", "units": units, "materials": gold,
+            let large = clean_piece(&json!({"object": "lamp", "units": units, "materials": gold,
                 "parts": [part(json!([0.0015, 0.1, 300.0]), json!([0, 0, 2.0]))]}))
             .unwrap_or_default();
-            assert_eq!(prop["units"], "m");
-            assert_eq!(prop["parts"][0]["size"], json!([0.005, 0.1, 80.0]));
+            assert_eq!(large["units"], "m");
+            assert_eq!(large["parts"][0]["size"], json!([0.005, 0.1, 80.0]));
         }
+        // A film object is in metres whatever it says: its builder knows no other unit.
+        let prop = clean_recipe(&ring).unwrap_or_default();
+        assert_eq!(prop["units"], "m");
+        assert_eq!(prop["parts"][0]["size"], json!([2.2, 0.8, 80.0]));
         assert_eq!(
-            recipe_schema()["properties"]["units"]["enum"],
+            piece_schema()["properties"]["units"]["enum"],
             json!(["m", "mm"])
         );
     }
 
     #[test]
-    fn a_part_may_be_swept_along_a_path_or_be_a_ring_or_a_cut_stone() {
+    fn a_part_of_a_piece_may_be_swept_along_a_path_or_be_a_ring_or_a_cut_stone() {
         let many: Vec<Value> = (0..70).map(|i| json!([i, 0, 0])).collect();
         let sweep = |id: &str, more: Value| {
             let mut part = json!({"id": id, "shape": "sweep", "size": [1, 1, 1], "at": [0, 0, 9.75], "material": "gold"});
@@ -754,14 +780,15 @@ mod tests {
                 sweep("point", json!({"path": [[0, 0, 0]]})),
                 sweep("long", json!({"path": many})),
                 {"id": "via", "shape": "torus", "size": [1.72, 1.72, 0.48], "at": [0, 0, 20], "material": "gold"},
-                {"id": "stone", "shape": "gem", "size": [5.6, 8.0, 3.37], "at": [0, 0, 21.5], "material": "gold", "cut": "pear"}]});
-        let clean = clean_recipe(&raw).unwrap_or_default();
+                {"id": "stone", "shape": "gem", "size": [5.6, 8.0, 3.37], "at": [0, 0, 21.5], "material": "gold", "cut": "pear"},
+                {"id": "name", "shape": "text", "text": "A", "size": [1, 1, 1], "at": [0, 0, 1], "material": "gold"}]});
+        let clean = clean_piece(&raw).unwrap_or_default();
         let parts = clean["parts"].as_array().cloned().unwrap_or_default();
         let ids: Vec<&str> = parts.iter().filter_map(|p| p["id"].as_str()).collect();
         assert_eq!(
             ids,
             ["band", "claw", "long", "via", "stone"],
-            "a path of one point cannot be swept"
+            "a path of one point cannot be swept, and a piece has no text"
         );
         let band = &parts[0];
         assert_eq!(
@@ -790,17 +817,26 @@ mod tests {
         assert_eq!(parts[2]["path"].as_array().map(Vec::len), Some(MOST_POINTS));
         assert_eq!(parts[4]["cut"], "brilliant", "the one cut there is");
         assert!(parts[3].get("path").is_none() && parts[3].get("cut").is_none());
+        // The film's builder makes none of these: its recipe keeps only the text.
+        let film = clean_recipe(&raw).unwrap_or_default();
+        let kept: Vec<&str> = film["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["id"].as_str())
+            .collect();
+        assert_eq!(kept, ["name"]);
     }
 
     #[test]
-    fn a_repeated_part_may_turn_about_the_object_at_every_step() {
+    fn a_repeated_part_of_a_piece_may_turn_about_it_at_every_step() {
         let raw = json!({"object": "ring", "units": "mm", "materials": [{"name": "gold", "color": [0.9, 0.7, 0.3]}],
             "parts": [
                 {"id": "shoulder", "shape": "box", "size": [1, 1, 1], "at": [5, 0, 9], "material": "gold",
                  "repeat": {"count": 2, "step": [0, 0, 0], "turn": [0, 0, 180]}},
                 {"id": "plain", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 1], "material": "gold",
                  "repeat": {"count": 3, "step": [1, 0, 0], "turn": [0, 9000, "x"]}}]});
-        let clean = clean_recipe(&raw).unwrap_or_default();
+        let clean = clean_piece(&raw).unwrap_or_default();
         assert_eq!(
             clean["parts"][0]["repeat"]["turn"],
             json!([0.0, 0.0, 180.0])
@@ -809,22 +845,32 @@ mod tests {
             clean["parts"][1]["repeat"]["turn"],
             json!([0.0, 360.0, 0.0])
         );
+        let film = clean_recipe(&raw).unwrap_or_default();
+        assert!(film["parts"][0]["repeat"].get("turn").is_none());
     }
 
     #[test]
-    fn the_model_is_told_every_shape_the_builder_can_make() {
-        assert_eq!(SHAPES.len(), 8);
-        for shape in SHAPES {
-            assert!(RECIPE_SKILL.contains(shape), "{shape} is not explained");
+    fn the_model_is_told_every_shape_a_piece_may_have_and_the_film_only_its_own() {
+        for shape in PIECE_SHAPES {
+            assert!(PIECE_SKILL.contains(shape), "{shape} is not explained");
         }
-        for word in ["polar", "profile", "turn", "millimetres"] {
-            assert!(RECIPE_SKILL.contains(word), "{word} is not explained");
+        for word in ["polar", "profile", "turn", "millimetres", "guessed"] {
+            assert!(PIECE_SKILL.contains(word), "{word} is not explained");
         }
-        let part = &recipe_schema()["properties"]["parts"]["items"]["properties"];
+        let part = |schema: &Value| schema["properties"]["parts"]["items"]["properties"].clone();
+        let (piece, film) = (part(&piece_schema()), part(&recipe_schema()));
         for field in ["path", "coords", "closed", "smooth", "profile", "cut"] {
-            assert!(part.get(field).is_some(), "{field} is not in the schema");
+            assert!(piece.get(field).is_some(), "{field} is not in the schema");
+            assert!(
+                film.get(field).is_none(),
+                "{field} is not for a film object"
+            );
         }
-        assert!(part["repeat"]["properties"].get("turn").is_some());
+        assert_eq!(piece["shape"]["enum"], json!(PIECE_SHAPES));
+        assert!(piece["repeat"]["properties"].get("turn").is_some());
+        assert!(piece.get("text").is_none() && film.get("text").is_some());
+        assert_eq!(film["shape"]["enum"], json!(SHAPES));
+        assert!(!RECIPE_SKILL.contains("sweep") && !RECIPE_SKILL.contains("torus"));
     }
 
     #[test]
@@ -832,7 +878,7 @@ mod tests {
         let ring: Value =
             serde_json::from_str(include_str!("../../../helpers/film/recipes/ring.json"))
                 .unwrap_or_default();
-        let clean = clean_recipe(&ring).unwrap_or_default();
+        let clean = clean_piece(&ring).unwrap_or_default();
         assert_eq!(clean["units"], "mm");
         assert_eq!(
             clean["parts"], ring["parts"],
