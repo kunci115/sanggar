@@ -20,6 +20,7 @@ pub fn route(studio: &Studio, method: &str, rest: &[&str], query: &str, body: &[
         ("POST", []) => create(studio, body),
         ("GET", ["vocabulary"]) => Ok(vocabulary()),
         ("POST", ["direct"]) => direct(studio, body),
+        ("GET", ["direct"]) => Ok(reply(200, &studio.explainers().writing_steps())),
         ("POST", ["next"]) => next(studio, body),
         ("POST", ["shape"]) => keep_shape(studio, query, body),
         ("POST", ["scan"]) => keep_scan(studio, body),

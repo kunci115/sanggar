@@ -123,10 +123,21 @@ pub struct Explainers {
     posing: Mutex<()>,
     /// Held while the agent writes, so only one model is loaded for it.
     thinking: Mutex<()>,
+    /// What the agent has done so far on the draft being written, for the person waiting.
+    steps: Mutex<Steps>,
     /// Draws a picture of what the words say and gives its file; absent where no picture
     /// engine is wired in.
     drawer: Option<Drawer>,
     board: Arc<Mutex<BTreeMap<u32, Render>>>,
+}
+
+/// The steps of the draft being written (or of the last one): when it began, whether it is
+/// still going, and each step with the second it began at.
+#[derive(Debug, Default)]
+struct Steps {
+    began: Option<std::time::Instant>,
+    working: bool,
+    done: Vec<(u64, String)>,
 }
 
 /// Draws a picture from words, waiting for the picture engine, and gives the file.
@@ -155,6 +166,7 @@ impl Explainers {
             writing: Mutex::new(()),
             posing: Mutex::new(()),
             thinking: Mutex::new(()),
+            steps: Mutex::default(),
             drawer: None,
             board: Arc::default(),
         }
@@ -273,6 +285,36 @@ impl Explainers {
         Ok(self.write_for(&brief)?.first(count))
     }
 
+    /// Notes a step of the draft being written, with the second it began at.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn step(&self, what: &str) {
+        let mut steps = lock(&self.steps);
+        let at = steps.began.map_or(0, |t| t.elapsed().as_secs());
+        steps.done.push((at, what.to_owned()));
+    }
+
+    /// What the agent has done so far on the draft being written: `working`, the seconds
+    /// since it began, and the steps in order, each with the second it began at. The last
+    /// step is the one going on. After the draft the steps of that draft stay readable.
+    ///
+    /// # Complexity
+    /// O(k) steps, ten at most.
+    pub fn writing_steps(&self) -> Value {
+        let steps = lock(&self.steps);
+        let list: Vec<Value> = steps
+            .done
+            .iter()
+            .map(|(at, what)| json!({"at": at, "what": what}))
+            .collect();
+        json!({
+            "working": steps.working,
+            "seconds": steps.began.map_or(0, |t| t.elapsed().as_secs()),
+            "steps": list,
+        })
+    }
+
     /// The agent's answer in the open form. A capable agent takes the long way: it plans the
     /// film, writes the scenes to the plan, then reviews its own draft twice against a
     /// checklist; each step that fails only costs the step, never the film. A small local
@@ -289,11 +331,13 @@ impl Explainers {
     ) -> Result<String, Error> {
         let writer = instructions_open(skills);
         if !self.tools.deep() {
+            self.step("Writing the scenes (one pass: a small model on this Mac)");
             return self
                 .tools
                 .write(&writer, topic, &schema_open())
                 .map_err(Error::Tool);
         }
+        self.step("Planning the film: what to say, in which order");
         let plan = self
             .tools
             .write(PLAN_TASK, topic, &plan_schema())
@@ -303,12 +347,17 @@ impl Explainers {
             || topic.to_owned(),
             |plan| format!("{topic}\n\nFollow this plan (it is yours, from before):\n{plan}"),
         );
+        self.step("Writing the lines, the signs and the scenes");
         let mut draft = self
             .tools
             .write(&writer, &brief, &schema_open())
             .map_err(Error::Tool)?;
         let editor = format!("{writer}\n\n{REVIEW_TASK}");
-        for _ in 0..REVIEWS {
+        for round in 0..REVIEWS {
+            self.step(&format!(
+                "Checking the draft against the request ({} of {REVIEWS})",
+                round + 1
+            ));
             let sent = format!(
                 "Request: {topic}\n\nPlan: {}\n\nDraft: {draft}",
                 plan.as_deref().unwrap_or("(none)")
@@ -355,9 +404,36 @@ impl Explainers {
                 })
         };
         let _held = lock(&self.thinking);
-        let open = self.think(&skills, topic, &policy, &built)?;
+        *lock(&self.steps) = Steps {
+            began: Some(std::time::Instant::now()),
+            working: true,
+            done: Vec::new(),
+        };
+        let draft = self.draft_of(&skills, topic, &policy, &library, &built);
+        self.step(if draft.is_ok() {
+            "Done: read it through"
+        } else {
+            "Stopped: the agent could not write it"
+        });
+        lock(&self.steps).working = false;
+        draft
+    }
+
+    /// The draft itself, step by step (see [`Self::write_for`], which keeps the steps).
+    ///
+    /// # Complexity
+    /// O(s + n) in the sizes of the skills and the answer; the model dominates.
+    fn draft_of(
+        &self,
+        skills: &Path,
+        topic: &str,
+        policy: &Policy,
+        library: &Library,
+        built: &dyn Fn(&Entity) -> Option<String>,
+    ) -> Result<Draft, Error> {
+        let open = self.think(skills, topic, policy, built)?;
         // A model that cannot follow the open form is asked again with the closed list.
-        if let Ok(mut draft) = read_open(&open, &policy, &built) {
+        if let Ok(mut draft) = read_open(&open, policy, built) {
             // Every real thing is shaped from a picture when it can be, so nobody has to ask
             // for it; what nothing stands for is otherwise built from shapes. A few at a
             // time, what the film is about first.
@@ -370,19 +446,21 @@ impl Explainers {
                 .chain(stood.iter().map(|w| (w, true)));
             let mut made = 0;
             for (want, mesh_only) in asked.take(NEW_PER_DRAFT) {
-                made += usize::from(self.build(&library, want, mesh_only));
+                self.step(&format!("Building a thing the film needs: {}", want.name));
+                made += usize::from(self.build(library, want, mesh_only));
             }
             if made > 0
-                && let Ok(better) = read_open(&open, &policy, &built)
+                && let Ok(better) = read_open(&open, policy, built)
             {
                 draft = better;
             }
-            draft.recipes = shots_recipes(&draft.shots, &library);
+            draft.recipes = shots_recipes(&draft.shots, library);
             return Ok(draft);
         }
+        self.step("Writing again in the simple form");
         let answer = self
             .tools
-            .write(&instructions(&skills), topic, &schema())
+            .write(&instructions(skills), topic, &schema())
             .map_err(Error::Tool)?;
         read(&answer).map_err(Error::Tool)
     }
@@ -2649,6 +2727,44 @@ mod tests {
             assert!(review.0.contains(REVIEW_TASK));
             assert!(review.1.contains("Draft: ") && review.1.contains("Plan: "));
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_person_waiting_can_read_each_step_of_the_agent() {
+        let root = home("steps");
+        let fake = Fake::default();
+        let explainers = Explainers::new(&root, Arc::new(fake.clone()), (72, 128));
+        let before = explainers.writing_steps();
+        assert_eq!(before["working"], false);
+        assert_eq!(before["steps"].as_array().unwrap().len(), 0);
+        fake.0.lock().unwrap().deep = true;
+        explainers.direct("SHIPTEST").unwrap();
+        let after = explainers.writing_steps();
+        assert_eq!(after["working"], false, "the draft is over");
+        let said: Vec<&str> = after["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["what"].as_str().unwrap())
+            .collect();
+        assert!(said[0].starts_with("Planning"), "{said:?}");
+        assert!(said[1].starts_with("Writing"), "{said:?}");
+        assert!(
+            said[2].contains("(1 of 2)") && said[3].contains("(2 of 2)"),
+            "{said:?}"
+        );
+        assert!(said.last().unwrap().starts_with("Done"), "{said:?}");
+        // A second draft starts its own list.
+        fake.0.lock().unwrap().deep = false;
+        explainers.direct("SHIPTEST").unwrap();
+        assert_eq!(
+            explainers.writing_steps()["steps"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

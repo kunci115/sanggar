@@ -1756,9 +1756,14 @@ const comicer = (() => {
       return;
     }
     if (gaya === "3d") {
+      // The 3D template, empty, with the topic in view and the agent already writing: what
+      // the plan on the home screen promised.
       explain.reset();
+      Object.assign(explain.data, { template: "stage", language: "other" });
+      explain.fill();
       await go("explain1");
       $("agentTopic").value = topic;
+      if (topic.length >= 3) explain.draft();
       return;
     }
     $("comicGo").disabled = true;
@@ -3476,7 +3481,21 @@ const explain = {
     }
     if (!this.untouched() && !confirm("Replace the lines you have with the agent's?")) return;
     $("agentWrite").disabled = true;
-    $("agentState").textContent = "The agent is writing. About half a minute.";
+    // Every step of the agent is shown as it begins, with the clock: a capable agent plans,
+    // writes and checks its own draft twice, which takes minutes, not seconds.
+    const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    const state = $("agentState");
+    state.style.whiteSpace = "pre-line";
+    state.textContent = "The agent is writing. A few minutes with an online agent; each step shows here.";
+    const watch = setInterval(async () => {
+      try {
+        const now = await api("GET", "/api/explainers/direct");
+        if (!now.working || !now.steps.length) return;
+        const lines = now.steps.map((s, i) =>
+          `${i + 1 < now.steps.length ? "✓" : "…"} ${clock(s.at)}  ${s.what}`);
+        state.textContent = `The agent is writing · ${clock(now.seconds)} so far\n${lines.join("\n")}`;
+      } catch (_) { /* the draft itself reports what went wrong */ }
+    }, 1500);
     try {
       const draft = await api("POST", "/api/explainers/direct", { topic });
       d.recipes = draft.recipes || {};
@@ -3493,6 +3512,7 @@ const explain = {
       $("agentState").textContent = "";
       tell(error);
     }
+    clearInterval(watch);
     $("agentWrite").disabled = false;
   },
 
