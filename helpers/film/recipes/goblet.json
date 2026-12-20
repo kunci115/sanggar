@@ -1,0 +1,116 @@
+{
+ "object": "wine goblet, turned foot and stem, a hollow bowl, a ring of beads",
+ "units": "mm",
+ "params": {
+  "height": 120.0,
+  "bowl": 70.0,
+  "bw": "=bowl / 2",
+  "st": "=height * 0.4",
+  "hb": "=height - st"
+ },
+ "guessed": ["height 120 mm", "bowl 70 mm across", "wall 1.5 mm"],
+ "materials": [
+  {
+   "name": "silver",
+   "color": [0.85, 0.85, 0.88],
+   "rough": 0.15,
+   "metal": 1.0,
+   "glow": 0.0
+  },
+  {
+   "name": "crystal",
+   "color": [0.8, 0.9, 1.0],
+   "rough": 0.05,
+   "metal": 0.0,
+   "glow": 0.0
+  }
+ ],
+ "parts": [
+  {
+   "id": "foot_and_stem",
+   "shape": "lathe",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "silver",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "closed": false,
+   "smooth": false,
+   "outline": [
+    [0.0, 0.0],
+    ["=bowl * 0.32", 0.0],
+    ["=bowl * 0.32", 2.0],
+    [4.0, 5.0],
+    [3.0, "=st"]
+   ]
+  },
+  {
+   "id": "bowl",
+   "shape": "lathe",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "crystal",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "closed": true,
+   "smooth": false,
+   "outline": [
+    [0.0, "=st"],
+    ["=bw * 0.35", "=st + hb * 0.08"],
+    ["=bw * 0.7", "=st + hb * 0.25"],
+    ["=bw * 0.9", "=st + hb * 0.5"],
+    ["=bw", "=st + hb * 0.7"],
+    ["=bw * 0.96", "=height"],
+    ["=bw * 0.96 - 1.5", "=height"],
+    ["=bw - 1.5", "=st + hb * 0.7"],
+    ["=bw * 0.9 - 1.5", "=st + hb * 0.5"],
+    ["=bw * 0.7 - 1.5", "=st + hb * 0.25"],
+    ["=bw * 0.35 - 1.5", "=st + hb * 0.08 + 1.5"],
+    [0.0, "=st + 1.5"]
+   ]
+  },
+  {
+   "id": "bead",
+   "shape": "sphere",
+   "size": [3.0, 3.0, 3.0],
+   "at": [4.5, 0.0, "=height * 0.22"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "silver",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "beads"
+  }
+ ],
+ "groups": [
+  {
+   "id": "beads",
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "mirror": "",
+   "repeat": {
+    "count": 12,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 30.0]
+   }
+  }
+ ]
+}

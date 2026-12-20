@@ -1906,4 +1906,157 @@ mod tests {
             "the part's `at` moves every copy"
         );
     }
+
+    /// The text of an example recipe, read as JSON.
+    ///
+    /// # Complexity
+    /// O(n) for n bytes of the recipe.
+    fn example(text: &str) -> Value {
+        serde_json::from_str(text).unwrap_or_default()
+    }
+
+    /// An example built with its parameters set as given: what `files` measured of it.
+    ///
+    /// # Complexity
+    /// O(t) for t triangles built.
+    fn measured_with(recipe: &Value, set: &[(&str, f64)]) -> Value {
+        let set: Vec<(String, f64)> = set.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect();
+        let made = files(recipe, &set).unwrap_or_default();
+        made.get(1)
+            .and_then(|(_, bytes)| serde_json::from_slice(bytes).ok())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn every_example_recipe_is_built_whole_with_nothing_left_out() {
+        for (name, text) in [
+            (
+                "ring",
+                include_str!("../../../helpers/film/recipes/ring.json"),
+            ),
+            (
+                "pendant",
+                include_str!("../../../helpers/film/recipes/pendant.json"),
+            ),
+            (
+                "goblet",
+                include_str!("../../../helpers/film/recipes/goblet.json"),
+            ),
+            (
+                "stool",
+                include_str!("../../../helpers/film/recipes/stool.json"),
+            ),
+        ] {
+            let settled = crate::formula::resolved(&example(text), &[]).unwrap_or_default();
+            let solid = build(&clean_piece(&settled).unwrap_or_default());
+            assert!(solid.left_out.is_empty(), "{name}: {:?}", solid.left_out);
+            let all = solid.groups.iter().flat_map(|g| &g.shells);
+            assert!(all.clone().count() > 3, "{name}");
+            assert!(
+                all.into_iter().all(|s| closed(s) && s.volume() > 0.0),
+                "{name}"
+            );
+            let lowest = measured(&solid)["lowest"].as_f64().unwrap_or(1.0);
+            assert!(lowest.abs() < 0.01, "{name} stands on the ground: {lowest}");
+        }
+    }
+
+    #[test]
+    fn the_goblet_and_the_stool_follow_their_parameters() {
+        let goblet = example(include_str!("../../../helpers/film/recipes/goblet.json"));
+        for (height, bowl) in [(120.0, 70.0), (150.0, 70.0), (120.0, 90.0)] {
+            let facts = measured_with(&goblet, &[("height", height), ("bowl", bowl)]);
+            let size = |i: usize| facts["size"][i].as_f64().unwrap_or(0.0);
+            assert!((size(2) - height).abs() < 0.5, "{height}: {facts}");
+            assert!((size(0) - bowl).abs() < 0.5, "{bowl}: {facts}");
+            // The bowl is a wall 1.5 thick: far less than a solid cylinder of the same size.
+            let solid_bowl = PI * (bowl / 2.0).powi(2) * (height * 0.6);
+            let wall = facts["volume_of_parts"]["crystal"]
+                .as_f64()
+                .unwrap_or(f64::MAX);
+            assert!(
+                wall > 0.0 && wall < solid_bowl / 3.0,
+                "{wall} against {solid_bowl}"
+            );
+            assert_eq!(
+                facts["parts"], 14,
+                "foot and stem, the bowl and twelve beads"
+            );
+        }
+        let stool = example(include_str!("../../../helpers/film/recipes/stool.json"));
+        let tall = measured_with(&stool, &[("height", 480.0)]);
+        assert!(
+            (tall["size"][2].as_f64().unwrap_or(0.0) - 480.0).abs() < 0.5,
+            "{tall}"
+        );
+        let wide = measured_with(&stool, &[("seat", 400.0)]);
+        assert!(
+            (wide["size"][0].as_f64().unwrap_or(0.0) - 400.0).abs() < 1.0,
+            "{wide}"
+        );
+        for facts in [&tall, &wide] {
+            assert_eq!(
+                facts["parts"], 10,
+                "a seat, four legs, four braces and a ring"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wider_ring_takes_more_small_stones_and_none_touch() {
+        let ring = example(include_str!("../../../helpers/film/recipes/ring.json"));
+        let mut before = 0;
+        for inner in [14.0, 16.5, 22.0] {
+            let set = [("inner_diameter".to_owned(), inner)];
+            let settled = crate::formula::resolved(&ring, &set).unwrap_or_default();
+            let solid = build(&clean_piece(&settled).unwrap_or_default());
+            let stones = solid
+                .groups
+                .get(1)
+                .map(|g| g.shells.clone())
+                .unwrap_or_default();
+            assert!(
+                stones.len() % 2 == 1,
+                "the centre stone and the same on both shoulders"
+            );
+            assert!(stones.len() > before, "{inner}: {}", stones.len());
+            before = stones.len();
+            let each = (stones.len() - 1) / 2;
+            let centres: Vec<Point> = stones
+                .iter()
+                .skip(1)
+                .map(|s| {
+                    let n = s.positions.len() as f64;
+                    let sum = s.positions.iter().fold([0.0; 3], |a, p| add(a, *p));
+                    scaled(sum, 1.0 / n)
+                })
+                .collect();
+            for shoulder in centres.chunks(each) {
+                for pair in shoulder.windows(2) {
+                    let gap = dot(sub(pair[0], pair[1]), sub(pair[0], pair[1])).sqrt();
+                    assert!(gap > 1.12, "{inner}: stones {gap} apart");
+                }
+            }
+            if inner == 16.5 {
+                assert_eq!(
+                    stones.len(),
+                    17,
+                    "eight to a shoulder, as drawn by hand before"
+                );
+                let facts = measured(&solid);
+                let size: Vec<f64> = facts["size"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_f64)
+                    .collect();
+                assert!(
+                    (size[0] - 19.5).abs() < 0.05
+                        && (size[1] - 9.571).abs() < 0.1
+                        && (size[2] - 23.455).abs() < 0.1,
+                    "{size:?}"
+                );
+            }
+        }
+    }
 }
