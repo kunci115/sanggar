@@ -57,7 +57,8 @@ height; a dome is flat on the inside and rounded on the outside, as a ring's ban
 `points` with a list of [across, up] points that go round an outline that does not cross \
 itself, for a bracket or a plate) along a \
 `path` of points measured from `at`; `closed` joins the last point to the first and `smooth` \
-rounds the corners. With `coords` \"polar\" every point is an angle in degrees about `axis`, \
+rounds the corners; `taper` is [start, end], the factors the profile is scaled by at the \
+first and the last point (a leg that thins is [1, 0.6]), and a closed sweep has none. With `coords` \"polar\" every point is an angle in degrees about `axis`, \
 a radius and a distance along the axis, and the path runs in arcs between the points: two \
 points make a curved strand, a closed path a band. The angle starts at +z and turns towards \
 +x about the y axis, at +x towards +y about z, at +y towards +z about x. A lathe turns an `outline` of [radius, height] points about `axis` through `at`, heights \
@@ -168,6 +169,7 @@ fn schema_of(shapes: &[&str], piece: bool) -> Value {
             "properties": {"kind": {"type": "string", "enum": PROFILES},
                 "width": {"type": "number"}, "height": {"type": "number"},
                 "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}}},
+        "taper": {"type": "array", "items": {"type": "number"}},
         "outline": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
         "cut": {"type": "string", "enum": ["brilliant"]}});
     if let (Some(part), Some(more)) = (
@@ -377,7 +379,22 @@ fn shape_fields(part: &Value, shape: &str, limits: &Limits) -> Option<Value> {
             let path = clean_path(part.get("path"), polar, limits);
             let flag = |key: &str| part.get(key).and_then(Value::as_bool) == Some(true);
             (path.len() >= 2).then(|| {
-                json!({"coords": if polar { "polar" } else { "xyz" },
+                let taper: Vec<f64> = part
+                    .get("taper")
+                    .and_then(Value::as_array)
+                    .filter(|t| t.len() == 2)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_f64)
+                    .filter(|n| n.is_finite())
+                    .map(|n| n.clamp(0.05, 20.0))
+                    .collect();
+                let taper = if taper.len() == 2 {
+                    taper
+                } else {
+                    vec![1.0, 1.0]
+                };
+                json!({"coords": if polar { "polar" } else { "xyz" }, "taper": taper,
                     "closed": flag("closed"), "smooth": flag("smooth"),
                     "profile": clean_profile(part.get("profile"), limits), "path": path})
             })

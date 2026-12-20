@@ -603,7 +603,8 @@ fn straight_stations(points: &[Point], closed: bool) -> Vec<(Point, Point, Point
         .collect()
 }
 
-/// A swept part: its outline carried along its path.
+/// A swept part: its outline carried along its path, scaled from the first factor of its
+/// `taper` to the second by the distance covered (a closed sweep is not tapered).
 ///
 /// # Complexity
 /// O(s) for s stations: the points of the path, times [`SPAN_STEPS`] when it is smooth, or
@@ -628,12 +629,36 @@ fn sweep(part: &Value) -> Shell {
     let Some((points, flat, cap)) = outline(part.get("profile")) else {
         return Shell::default();
     };
+    let taper = if closed {
+        (1.0, 1.0)
+    } else {
+        let at = |i: usize| {
+            part.pointer(&format!("/taper/{i}"))
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0)
+        };
+        (at(0), at(1))
+    };
+    let mut run = 0.0;
+    let mut last: Option<Point> = None;
+    let along: Vec<f64> = stations
+        .iter()
+        .map(|&(at, _, _)| {
+            run += last.map_or(0.0, |l| dot(sub(at, l), sub(at, l)).sqrt());
+            last = Some(at);
+            run
+        })
+        .collect();
+    let length = along.last().copied().unwrap_or(0.0);
     let rings: Vec<Vec<Point>> = stations
         .iter()
-        .map(|&(at, across, up)| {
+        .zip(&along)
+        .map(|(&(at, across, up), &d)| {
+            let t = if length > 1e-12 { d / length } else { 0.0 };
+            let k = taper.0 + (taper.1 - taper.0) * t;
             points
                 .iter()
-                .map(|&[x, y]| add(at, add(scaled(across, x), scaled(up, y))))
+                .map(|&[x, y]| add(at, add(scaled(across, x * k), scaled(up, y * k))))
                 .collect()
         })
         .collect();
