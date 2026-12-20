@@ -9,17 +9,12 @@ use std::f64::consts::PI;
 
 use serde_json::{Value, json};
 
-/// A place or a direction: x, y, z.
-type Point = [f64; 3];
+use crate::along::{Point, Station, rounded, spaced, stations};
 
 /// The most shells a piece is built of; what would take it past this is left out.
 pub const MOST_SHELLS: usize = 2000;
 /// How many sides a round thing is drawn with.
 const SIDES: usize = 24;
-/// How many degrees of a polar path one step covers.
-const ARC_STEP: f64 = 2.0;
-/// How many steps round one span of a smooth path.
-const SPAN_STEPS: usize = 8;
 /// Faces that meet at less than this many degrees are shaded as one curved surface.
 const CREASE: f64 = 40.0;
 
@@ -58,7 +53,7 @@ pub struct Solid {
 ///
 /// # Complexity
 /// O(1).
-fn add(a: Point, b: Point) -> Point {
+pub(crate) fn add(a: Point, b: Point) -> Point {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
@@ -66,7 +61,7 @@ fn add(a: Point, b: Point) -> Point {
 ///
 /// # Complexity
 /// O(1).
-fn sub(a: Point, b: Point) -> Point {
+pub(crate) fn sub(a: Point, b: Point) -> Point {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
@@ -74,7 +69,7 @@ fn sub(a: Point, b: Point) -> Point {
 ///
 /// # Complexity
 /// O(1).
-fn scaled(a: Point, k: f64) -> Point {
+pub(crate) fn scaled(a: Point, k: f64) -> Point {
     [a[0] * k, a[1] * k, a[2] * k]
 }
 
@@ -82,7 +77,7 @@ fn scaled(a: Point, k: f64) -> Point {
 ///
 /// # Complexity
 /// O(1).
-fn dot(a: Point, b: Point) -> f64 {
+pub(crate) fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
@@ -90,7 +85,7 @@ fn dot(a: Point, b: Point) -> f64 {
 ///
 /// # Complexity
 /// O(1).
-fn cross(a: Point, b: Point) -> Point {
+pub(crate) fn cross(a: Point, b: Point) -> Point {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -102,7 +97,7 @@ fn cross(a: Point, b: Point) -> Point {
 ///
 /// # Complexity
 /// O(1).
-fn unit(a: Point) -> Point {
+pub(crate) fn unit(a: Point) -> Point {
     let length = dot(a, a).sqrt();
     if length > 1e-12 {
         scaled(a, 1.0 / length)
@@ -157,7 +152,7 @@ fn axis_of(part: &Value) -> usize {
 ///
 /// # Complexity
 /// O(1).
-fn basis(axis: usize) -> (Point, Point, Point) {
+pub(crate) fn basis(axis: usize) -> (Point, Point, Point) {
     let x = [1.0, 0.0, 0.0];
     let y = [0.0, 1.0, 0.0];
     let z = [0.0, 0.0, 1.0];
@@ -480,136 +475,11 @@ fn outline(profile: Option<&Value>) -> Option<Outline> {
     }
 }
 
-/// The stations of a polar path: where the outline stands, the direction across it (along
-/// the axis) and up from it (away from the axis). The path runs in arcs between its points,
-/// a step every [`ARC_STEP`] degrees; a closed one goes on from its last point to its first,
-/// onwards in angle.
-///
-/// # Complexity
-/// O(a) for a degrees turned along the whole path.
-fn polar_stations(path: &[Point], axis: usize, closed: bool) -> Vec<(Point, Point, Point)> {
-    let (first, second, along) = basis(axis);
-    let mut spans: Vec<(Point, Point)> = path
-        .iter()
-        .copied()
-        .zip(path.iter().copied().skip(1))
-        .collect();
-    if let (true, Some(&start), Some(&end)) = (closed, path.first(), path.last()) {
-        let mut angle = start[0];
-        while angle <= end[0] {
-            angle += 360.0;
-        }
-        spans.push((end, [angle, start[1], start[2]]));
-    }
-    let mut dense: Vec<Point> = if closed {
-        Vec::new()
-    } else {
-        path.first().copied().into_iter().collect()
-    };
-    for (a, b) in spans {
-        let steps = (((b[0] - a[0]).abs() / ARC_STEP) as usize).max(2);
-        let range = if closed { 0..steps } else { 1..steps + 1 };
-        dense.extend(range.map(|i| add(a, scaled(sub(b, a), i as f64 / steps as f64))));
-    }
-    dense
-        .into_iter()
-        .map(|[angle, radius, far]| {
-            let (s, c) = angle.to_radians().sin_cos();
-            let away = add(scaled(first, c), scaled(second, s));
-            (add(scaled(away, radius), scaled(along, far)), along, away)
-        })
-        .collect()
-}
-
-/// A curve through `points` (Catmull-Rom), [`SPAN_STEPS`] steps to a span.
-///
-/// # Complexity
-/// O(p) for p points.
-fn rounded(points: &[Point], closed: bool) -> Vec<Point> {
-    let n = points.len();
-    if n < 2 {
-        return points.to_vec();
-    }
-    let pick = |i: isize| {
-        let i = if closed {
-            i.rem_euclid(n as isize)
-        } else {
-            i.clamp(0, n as isize - 1)
-        };
-        points.get(i as usize).copied().unwrap_or_default()
-    };
-    let mut out = Vec::new();
-    for i in 0..if closed { n } else { n.saturating_sub(1) } {
-        let i = i as isize;
-        let (p0, p1, p2, p3) = (pick(i - 1), pick(i), pick(i + 1), pick(i + 2));
-        for step in 0..SPAN_STEPS {
-            let t = step as f64 / SPAN_STEPS as f64;
-            let linear = scaled(sub(p2, p0), t);
-            let square = scaled(
-                add(
-                    sub(add(scaled(p0, 2.0), scaled(p2, 4.0)), scaled(p1, 5.0)),
-                    scaled(p3, -1.0),
-                ),
-                t * t,
-            );
-            let cube = scaled(
-                add(sub(scaled(p1, 3.0), p0), sub(p3, scaled(p2, 3.0))),
-                t * t * t,
-            );
-            out.push(scaled(
-                add(add(scaled(p1, 2.0), linear), add(square, cube)),
-                0.5,
-            ));
-        }
-    }
-    if !closed {
-        out.extend(points.last().copied());
-    }
-    out
-}
-
-/// The stations of a path of points: the outline starts level (facing x when the path starts
-/// straight up) and is carried along, so that it does not twist.
-///
-/// # Complexity
-/// O(p) for p points.
-fn straight_stations(points: &[Point], closed: bool) -> Vec<(Point, Point, Point)> {
-    let n = points.len();
-    let at = |i: usize| points.get(i).copied().unwrap_or_default();
-    let mut across: Option<Point> = None;
-    (0..n)
-        .map(|i| {
-            let before = if closed || i > 0 {
-                at((i + n - 1) % n)
-            } else {
-                at(i)
-            };
-            let after = if closed || i + 1 < n {
-                at((i + 1) % n)
-            } else {
-                at(i)
-            };
-            let tangent = unit(sub(after, before));
-            let seed = across.unwrap_or_else(|| {
-                let lift = if tangent[2].abs() < 0.9 {
-                    [0.0, 0.0, 1.0]
-                } else {
-                    [1.0, 0.0, 0.0]
-                };
-                cross(tangent, lift)
-            });
-            let side = unit(sub(seed, scaled(tangent, dot(seed, tangent))));
-            across = Some(side);
-            (at(i), side, cross(side, tangent))
-        })
-        .collect()
-}
-
 /// A swept part: its outline carried along its path, scaled from the first factor of its
 /// `taper` to the second by the distance covered (a closed sweep is not tapered).
 ///
 /// # Complexity
-/// O(s) for s stations: the points of the path, times [`SPAN_STEPS`] when it is smooth, or
+/// O(s) for s stations: the points of the path, times [`crate::along::SPAN_STEPS`] when it is smooth, or
 /// the degrees a polar path turns.
 fn sweep(part: &Value) -> Shell {
     let path: Vec<Point> = part
@@ -621,13 +491,8 @@ fn sweep(part: &Value) -> Shell {
         .collect();
     let flag = |key: &str| part.get(key).and_then(Value::as_bool) == Some(true);
     let closed = flag("closed");
-    let stations = if part.get("coords").and_then(Value::as_str) == Some("polar") {
-        polar_stations(&path, axis_of(part), closed)
-    } else if flag("smooth") {
-        straight_stations(&rounded(&path, closed), closed)
-    } else {
-        straight_stations(&path, closed)
-    };
+    let polar = part.get("coords").and_then(Value::as_str) == Some("polar");
+    let stations = stations(&path, polar, axis_of(part), closed, flag("smooth"));
     let Some((points, flat, cap)) = outline(part.get("profile")) else {
         return Shell::default();
     };
@@ -676,7 +541,7 @@ const TURNED_SIDES: usize = 48;
 /// is not already a point; a closed one is joined last to first and has no ends.
 ///
 /// # Complexity
-/// O(n * TURNED_SIDES) for n outline points, times [`SPAN_STEPS`] when it is smooth.
+/// O(n * TURNED_SIDES) for n outline points, times [`crate::along::SPAN_STEPS`] when it is smooth.
 fn lathe(part: &Value) -> Shell {
     let flag = |key: &str| part.get(key).and_then(Value::as_bool) == Some(true);
     let closed = flag("closed");
@@ -898,6 +763,10 @@ struct Placing {
     count: usize,
     /// The axis (0 for x, 1 for y) a mirrored copy is reflected across.
     across: Option<usize>,
+    /// Stations the copies are set on instead of being repeated by `step` and `turn`: each
+    /// copy stands there with its z along the direction up, its y across the path and its x
+    /// completing the three.
+    along: Option<Vec<Station>>,
 }
 
 impl Placing {
@@ -921,7 +790,33 @@ impl Placing {
                 Some("y") => Some(1),
                 _ => None,
             },
+            along: holder.pointer("/repeat/along").map(Self::stations_of),
         }
+    }
+
+    /// The stations a `repeat.along` of the recipe asks for: the stations of its path (a
+    /// closed one comes back to where it began), and from them those that are `spacing` apart,
+    /// or `count` of them.
+    ///
+    /// # Complexity
+    /// O(s + c) for s stations of the path and c copies (at most 200).
+    fn stations_of(along: &Value) -> Vec<Station> {
+        let path: Vec<Point> = along
+            .get("path")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|p| point(Some(p)))
+            .collect();
+        let flag = |key: &str| along.get(key).and_then(Value::as_bool) == Some(true);
+        let polar = along.get("coords").and_then(Value::as_str) == Some("polar");
+        let mut all = stations(&path, polar, axis_of(along), flag("closed"), flag("smooth"));
+        if let (true, Some(&first)) = (flag("closed"), all.first()) {
+            all.push(first);
+        }
+        let spacing = along.get("spacing").and_then(Value::as_f64).unwrap_or(0.0);
+        let count = along.get("count").and_then(Value::as_u64).unwrap_or(1) as usize;
+        spaced(&all, spacing, count)
     }
 
     /// Every copy of every shell in `shells`, placed. Stops at `limit` copies; the answer says
@@ -931,13 +826,14 @@ impl Placing {
     /// O(c * v) for c copies (at most `limit`) of shells of v vertices each.
     fn place(&self, shells: &[Shell], limit: usize) -> (Vec<Shell>, bool) {
         let sides = if self.across.is_some() { 2 } else { 1 };
-        let asked = shells.len() * self.count * sides;
+        let count = self.along.as_ref().map_or(self.count, Vec::len);
+        let asked = shells.len() * count * sides;
         let mut out = Vec::new();
         'all: for mirrored in [false, true] {
             if mirrored && self.across.is_none() {
                 break;
             }
-            for i in 0..self.count {
+            for i in 0..count {
                 for shell in shells {
                     if out.len() >= limit {
                         break 'all;
@@ -947,13 +843,33 @@ impl Placing {
                         shell
                             .moved(|p| {
                                 let mut q =
-                                    add(turned(p, self.rot), add(self.at, scaled(self.step, i)));
+                                    match self.along.as_ref().and_then(|a| a.get(i as usize)) {
+                                        Some(&(on, across, up)) => {
+                                            let [x, y, z] = turned(p, self.rot);
+                                            let side = cross(across, up);
+                                            add(
+                                                add(on, self.at),
+                                                add(
+                                                    add(scaled(side, x), scaled(across, y)),
+                                                    scaled(up, z),
+                                                ),
+                                            )
+                                        }
+                                        None => add(
+                                            turned(p, self.rot),
+                                            add(self.at, scaled(self.step, i)),
+                                        ),
+                                    };
                                 if let (true, Some(slot)) =
                                     (mirrored, self.across.and_then(|k| q.get_mut(k)))
                                 {
                                     *slot = -*slot;
                                 }
-                                turned(q, scaled(self.turn, i))
+                                if self.along.is_some() {
+                                    q
+                                } else {
+                                    turned(q, scaled(self.turn, i))
+                                }
                             })
                             .outward(),
                     );

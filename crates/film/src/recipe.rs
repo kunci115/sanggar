@@ -78,7 +78,11 @@ of the x or y axis. Parts that belong together (the four legs of a stool, the cl
 setting) may be put in a group: list `groups` once, each with an `id`, and name it in the \
 `group` of every part that belongs to it. A group has `at`, `rot`, `repeat` (with `turn`) and \
 `mirror` like a part, and places all its parts together after the parts have been placed \
-themselves, so one part and a group of four turned 90 degrees make four legs. Parts of one material that belong together must overlap a little, so that \
+themselves, so one part and a group of four turned 90 degrees make four legs. For many equal \
+parts in a row or round a curve (the small stones of a shoulder, the studs of a rim) give the \
+part `repeat.along`: a `path` like a sweep's (with `coords`, `axis`, `closed`, `smooth`) and \
+either the `spacing` between the copies, which fills the path from end to end, or their \
+`count`; each copy stands on the path with its z pointing away from it. Parts of one material that belong together must overlap a little, so that \
 they join into one body. Name every visible part of the reference. Colours are red, green, \
 blue from 0 to 1; a metal has `metal` 1 and a low `rough`. List in `guessed` every size you \
 could not read from the reference or the description (the finger size, the size of a stone). \
@@ -190,11 +194,18 @@ fn schema_of(shapes: &[&str], piece: bool) -> Value {
         part.remove("text");
         part.extend(more.clone());
     }
+    let along = json!({"type": "object", "additionalProperties": false, "required": ["path"],
+            "properties": {"path": {"type": "array", "items": triple.clone()},
+                "coords": {"type": "string", "enum": ["xyz", "polar"]},
+                "axis": {"type": "string", "enum": ["x", "y", "z"]},
+                "closed": {"type": "boolean"}, "smooth": {"type": "boolean"},
+                "spacing": {"type": "number"}, "count": {"type": "integer"}}});
     if let Some(repeat) = schema
         .pointer_mut("/properties/parts/items/properties/repeat/properties")
         .and_then(Value::as_object_mut)
     {
         repeat.insert("turn".to_owned(), triple.clone());
+        repeat.insert("along".to_owned(), along.clone());
     }
     if let Some(top) = schema
         .pointer_mut("/properties")
@@ -205,7 +216,8 @@ fn schema_of(shapes: &[&str], piece: bool) -> Value {
             json!({"type": "string", "enum": ["m", "mm"]}),
         );
         let repeat = json!({"type": "object", "additionalProperties": false, "required": ["count", "step"],
-            "properties": {"count": {"type": "integer"}, "step": triple.clone(), "turn": triple.clone()}});
+            "properties": {"count": {"type": "integer"}, "step": triple.clone(), "turn": triple.clone(),
+                "along": along.clone()}});
         top.insert(
             "groups".to_owned(),
             json!({"type": "array", "items": {"type": "object", "additionalProperties": false,
@@ -462,8 +474,47 @@ fn repeat_of(holder: &Value, limits: &Limits) -> Value {
     if let (true, Some(fields)) = (limits.piece, repeat.as_object_mut()) {
         let turn = triple(holder.pointer("/repeat/turn"), (-360.0, 360.0), 0.0);
         fields.insert("turn".to_owned(), turn);
+        if let Some(along) = clean_along(holder.pointer("/repeat/along"), limits) {
+            fields.insert("along".to_owned(), along);
+        }
     }
     repeat
+}
+
+/// Where a repeated part is set along a path: the path (cleaned like a sweep's), how its points
+/// are read, and either the `spacing` between copies (0, or within a size) or their `count`
+/// (1 to [`MOST_COPIES`]). `None` when it is not an object or its path has fewer than two points.
+///
+/// # Complexity
+/// O(p) for the p points of the path given.
+fn clean_along(along: Option<&Value>, limits: &Limits) -> Option<Value> {
+    let along = along.filter(|a| a.is_object())?;
+    let polar = along.get("coords").and_then(Value::as_str) == Some("polar");
+    let path = clean_path(along.get("path"), polar, limits);
+    if path.len() < 2 {
+        return None;
+    }
+    let flag = |key: &str| along.get(key).and_then(Value::as_bool) == Some(true);
+    let spacing = along
+        .get("spacing")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .map_or(0.0, |n| n.clamp(limits.size.0, limits.size.1));
+    let count = along
+        .get("count")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(1, |n| n.round().clamp(1.0, MOST_COPIES as f64) as u64);
+    let axis = along
+        .get("axis")
+        .and_then(Value::as_str)
+        .filter(|a| ["x", "y", "z"].contains(a))
+        .unwrap_or("z");
+    Some(
+        json!({"coords": if polar { "polar" } else { "xyz" }, "axis": axis,
+        "closed": flag("closed"), "smooth": flag("smooth"), "path": path,
+        "spacing": spacing, "count": count}),
+    )
 }
 
 /// The groups of a piece: each with an id (not empty, the first of that id), a place, a
