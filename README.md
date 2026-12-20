@@ -235,6 +235,8 @@ when none fits draws it from a reference picture as a recipe.
 
 A thing that must be its true size (a ring, a small product) is a *piece*: `film piece <recipe.json> <out>`
 builds it in Rust from a recipe in millimetres and writes a glTF binary, an STL and three pictures.
+A recipe may name parameters and write its numbers as formulas of them, so
+`film piece helpers/film/recipes/ring.json <out> --set inner_diameter=18` is the same ring for another finger.
 See [docs/PLAN-pieces.md](docs/PLAN-pieces.md) for what it can and cannot do yet.
 
 A place film is one command, one page, one API call or one MCP tool, all the same pipeline:

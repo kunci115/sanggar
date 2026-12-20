@@ -9,30 +9,278 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-/// What a formula comes to. Not worked out yet.
-///
-/// # Complexity
-/// O(1).
-pub fn value(_formula: &str, _names: &BTreeMap<String, f64>) -> Result<f64, String> {
-    Err(String::new())
+/// The longest formula that is read, in characters.
+const LONGEST: usize = 200;
+/// How deep brackets may be nested.
+const DEEPEST: usize = 24;
+/// The functions a formula may call; a parameter cannot take one of these names.
+const FUNCTIONS: [&str; 3] = ["sin", "cos", "sqrt"];
+
+/// A formula being read: its characters, how far it has been read, and the known names.
+struct Reader<'a> {
+    text: Vec<char>,
+    at: usize,
+    names: &'a BTreeMap<String, f64>,
 }
 
-/// The settings given on a command line. Not read yet.
-///
-/// # Complexity
-/// O(1).
-pub fn settings(_args: &[String]) -> Result<Vec<(String, f64)>, String> {
-    Ok(Vec::new())
+impl Reader<'_> {
+    /// The next character that is not a space, without taking it.
+    ///
+    /// # Complexity
+    /// O(s) for s spaces skipped.
+    fn peek(&mut self) -> Option<char> {
+        while self.text.get(self.at).is_some_and(|c| c.is_whitespace()) {
+            self.at += 1;
+        }
+        self.text.get(self.at).copied()
+    }
+
+    /// Takes the next character when it is `wanted`.
+    ///
+    /// # Complexity
+    /// O(s) for s spaces skipped.
+    fn took(&mut self, wanted: char) -> bool {
+        let found = self.peek() == Some(wanted);
+        if found {
+            self.at += 1;
+        }
+        found
+    }
+
+    /// The run of characters from here that `fits`, taken.
+    ///
+    /// # Complexity
+    /// O(w) for the w characters of the run.
+    fn word(&mut self, fits: impl Fn(char) -> bool) -> String {
+        let run: String = self
+            .text
+            .iter()
+            .skip(self.at)
+            .take_while(|&&c| fits(c))
+            .collect();
+        self.at += run.chars().count();
+        run
+    }
+
+    /// Terms added and subtracted.
+    ///
+    /// # Complexity
+    /// O(c) for the c characters read.
+    fn sum(&mut self, depth: usize) -> Result<f64, String> {
+        let mut total = self.product(depth)?;
+        loop {
+            if self.took('+') {
+                total += self.product(depth)?;
+            } else if self.took('-') {
+                total -= self.product(depth)?;
+            } else {
+                return Ok(total);
+            }
+        }
+    }
+
+    /// Factors multiplied and divided.
+    ///
+    /// # Complexity
+    /// O(c) for the c characters read.
+    fn product(&mut self, depth: usize) -> Result<f64, String> {
+        let mut total = self.factor(depth)?;
+        loop {
+            if self.took('*') {
+                total *= self.factor(depth)?;
+            } else if self.took('/') {
+                total /= self.factor(depth)?;
+            } else {
+                return Ok(total);
+            }
+        }
+    }
+
+    /// A number, a name, a function of a bracket, a bracket, or one of these negated.
+    ///
+    /// # Complexity
+    /// O(c + log p) for the c characters read and p parameters: a name is looked up in a
+    /// `BTreeMap`.
+    fn factor(&mut self, depth: usize) -> Result<f64, String> {
+        if depth > DEEPEST {
+            return Err("it is nested too deep".to_owned());
+        }
+        match self.peek() {
+            Some('-') => {
+                self.at += 1;
+                Ok(-self.factor(depth + 1)?)
+            }
+            Some('(') => self.bracket(depth),
+            Some(c) if c.is_ascii_digit() || c == '.' => {
+                let digits = self.word(|c| c.is_ascii_digit() || c == '.');
+                digits
+                    .parse()
+                    .map_err(|_| format!("{digits} is not a number"))
+            }
+            Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+                let name = self.word(|c| c.is_ascii_alphanumeric() || c == '_');
+                if self.peek() == Some('(') {
+                    let inner = self.bracket(depth)?;
+                    return match name.as_str() {
+                        "sin" => Ok(inner.to_radians().sin()),
+                        "cos" => Ok(inner.to_radians().cos()),
+                        "sqrt" => Ok(inner.sqrt()),
+                        _ => Err(format!("there is no function {name}")),
+                    };
+                }
+                self.names
+                    .get(&name)
+                    .copied()
+                    .ok_or_else(|| format!("{name} is not a parameter named before it"))
+            }
+            Some(c) => Err(format!("{c} is not expected")),
+            None => Err("it ends too soon".to_owned()),
+        }
+    }
+
+    /// A sum in brackets.
+    ///
+    /// # Complexity
+    /// O(c) for the c characters read.
+    fn bracket(&mut self, depth: usize) -> Result<f64, String> {
+        self.at += 1;
+        let inner = self.sum(depth + 1)?;
+        if self.took(')') {
+            Ok(inner)
+        } else {
+            Err("a bracket is not closed".to_owned())
+        }
+    }
 }
 
-/// The recipe with every formula worked out. Not done yet: the recipe as it is.
+/// What a formula comes to, given the parameters it may name. The error says what is wrong
+/// with it; a result that is not a number (a division by zero, the root of a negative) is
+/// an error too.
 ///
 /// # Complexity
-/// O(v) for the v values copied.
-pub fn resolved(raw: &Value, _set: &[(String, f64)]) -> Result<Value, String> {
-    Ok(raw.clone())
+/// O(c * log p) for c characters and p parameters.
+pub fn value(formula: &str, names: &BTreeMap<String, f64>) -> Result<f64, String> {
+    let wrong = |why: String| format!("the formula \"{formula}\" cannot be worked out: {why}");
+    if formula.chars().count() > LONGEST {
+        return Err(wrong("it is too long".to_owned()));
+    }
+    let mut reader = Reader {
+        text: formula.chars().collect(),
+        at: 0,
+        names,
+    };
+    let result = reader.sum(0).map_err(wrong)?;
+    match reader.peek() {
+        Some(c) => Err(wrong(format!("{c} is not expected"))),
+        None if result.is_finite() => Ok(result),
+        None => Err(wrong("it does not come to a number".to_owned())),
+    }
+}
+
+/// The settings given on a command line: every `--set name=number`, in order.
+///
+/// # Complexity
+/// O(a) for a arguments.
+pub fn settings(args: &[String]) -> Result<Vec<(String, f64)>, String> {
+    args.iter()
+        .zip(args.iter().skip(1))
+        .filter(|(flag, _)| *flag == "--set")
+        .map(|(_, pair)| {
+            let read = pair
+                .split_once('=')
+                .and_then(|(name, number)| Some((name.trim(), number.trim().parse::<f64>().ok()?)))
+                .filter(|(name, number)| !name.is_empty() && number.is_finite());
+            read.map(|(name, number)| (name.to_owned(), number))
+                .ok_or_else(|| format!("--set takes name=number, not \"{pair}\""))
+        })
+        .collect()
+}
+
+/// `value` with every formula in it worked out. A string that starts with `=` becomes its
+/// number; any other string is left as it is.
+///
+/// # Complexity
+/// O(v * c * log p) for v values, formulas of c characters and p parameters.
+fn worked(value_in: &Value, names: &BTreeMap<String, f64>) -> Result<Value, String> {
+    Ok(match value_in {
+        Value::String(text) => match text.strip_prefix('=') {
+            Some(formula) => Value::from(value(formula, names)?),
+            None => value_in.clone(),
+        },
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| worked(item, names))
+                .collect::<Result<_, _>>()?,
+        ),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, field)| Ok((key.clone(), worked(field, names)?)))
+                .collect::<Result<_, String>>()?,
+        ),
+        _ => value_in.clone(),
+    })
+}
+
+/// The recipe with its parameters settled and every formula worked out to a number. The
+/// parameters are read in the order they are written, so one may be a formula of those
+/// before it; a setting in `set` takes the place of what the recipe says. `params` is left
+/// in the result as plain numbers, for the record. A setting for a parameter the recipe does
+/// not have is refused, and names them.
+///
+/// # Complexity
+/// O((p + s) * log p + v * c * log p) for p parameters, s settings, v values in the recipe
+/// and formulas of c characters.
+pub fn resolved(raw: &Value, set: &[(String, f64)]) -> Result<Value, String> {
+    let empty = Map::new();
+    let params = raw
+        .get("params")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    if let Some((name, _)) = set.iter().find(|(name, _)| !params.contains_key(name)) {
+        let known: Vec<&str> = params.keys().map(String::as_str).collect();
+        return Err(if known.is_empty() {
+            format!("this recipe has no parameters, so {name} cannot be set")
+        } else {
+            format!(
+                "this recipe has no parameter {name}; it has: {}",
+                known.join(", ")
+            )
+        });
+    }
+    let chosen: BTreeMap<&str, f64> = set.iter().map(|(name, v)| (name.as_str(), *v)).collect();
+    let mut names = BTreeMap::new();
+    let mut settled = Map::new();
+    for (name, given) in params {
+        let plain = !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+            && !FUNCTIONS.contains(&name.as_str());
+        if !plain {
+            return Err(format!("\"{name}\" cannot be the name of a parameter"));
+        }
+        let number = match (chosen.get(name.as_str()), given) {
+            (Some(&number), _) => number,
+            (None, Value::String(text)) => match text.strip_prefix('=') {
+                Some(formula) => value(formula, &names)?,
+                None => return Err(format!("the parameter {name} is not a number or a formula")),
+            },
+            (None, other) => other
+                .as_f64()
+                .filter(|number| number.is_finite())
+                .ok_or_else(|| format!("the parameter {name} is not a number or a formula"))?,
+        };
+        names.insert(name.clone(), number);
+        settled.insert(name.clone(), Value::from(number));
+    }
+    let mut out = worked(raw, &names)?;
+    if let (Some(fields), false) = (out.as_object_mut(), settled.is_empty()) {
+        fields.insert("params".to_owned(), Value::Object(settled));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
