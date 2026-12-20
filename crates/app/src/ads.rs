@@ -537,7 +537,7 @@ impl Work {
 /// over it in its manner when there are any.
 ///
 /// # Complexity
-/// O(n) samples; speaking is skipped when it was already done for the same script.
+/// O(n) samples; speaking is skipped when it was already done for the same script and narrator.
 pub(crate) fn soundtrack(
     tools: &dyn Tools,
     folder: &Path,
@@ -552,14 +552,20 @@ pub(crate) fn soundtrack(
     let spoken = folder.join("spoken.wav");
     let record = folder.join("spoken.txt");
     // Speaking takes far longer than anything else here, so it is done again only when the
-    // manner, the words or the music differ.
+    // manner, the words, the music or the narrator differ.
     let mut heard = 0u64;
     for sample in music {
         heard = heard
             .wrapping_mul(31)
             .wrapping_add(sample.unsigned_abs().into());
     }
-    let script = format!("{manner}\n{} {heard}\n{words}", music.len());
+    let narrator = tools.narrator_tag();
+    let who = if narrator.is_empty() {
+        String::new()
+    } else {
+        format!("{narrator}\n")
+    };
+    let script = format!("{manner}\n{who}{} {heard}\n{words}", music.len());
     let same = std::fs::read_to_string(&record).is_ok_and(|old| old == script);
     if !(same && spoken.is_file()) {
         let _ = std::fs::remove_file(&record);

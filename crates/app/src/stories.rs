@@ -12,7 +12,7 @@ use sanggar_media::file::write_atomically;
 use serde::{Deserialize, Serialize};
 
 use crate::ads::{Error, Render, SPEAKERS, STYLES, manner, soundtrack};
-use crate::tools::{CLIP_SECONDS, FADE, Tools};
+use crate::tools::{CLIP_SECONDS, FADE, Tools, VOICE_DELAY, read_times};
 
 /// The most scenes a film holds.
 pub const MOST_SCENES: usize = 15;
@@ -657,22 +657,31 @@ fn film(tools: &dyn Tools, folder: &Path, story: &Story, clips: &[PathBuf]) -> R
     made
 }
 
-/// Burns the narration into the film as short captions, each shown while it is spoken. A film
-/// that cannot be captioned stays as it is.
+/// Burns the narration into the film as short captions, each shown while it is spoken: when
+/// the voice wrote down when it said each line, the captions follow it, and when it did not,
+/// they take about 0.4 s a word from the start of their scene. A film that cannot be captioned
+/// stays as it is.
 ///
 /// # Complexity
 /// O(w) for w narrated words, and the video pass O(f p).
 fn burn_captions(tools: &dyn Tools, story: &Story, film: &Path) -> Result<(), String> {
+    let mut said = spoken_times(story, film).into_iter().flatten();
     let mut cards = Vec::new();
     for (number, scene) in story.scenes.iter().enumerate() {
         let start = number as f64 * (CLIP_SECONDS - FADE);
         let chunks = caption_chunks(&scene.say);
         let room = CLIP_SECONDS - FADE;
+        let words = scene.say.split_whitespace().count().max(1) as f64;
         // About 0.4 s a word, squeezed into the scene when it would not fit.
-        let word = (room / scene.say.split_whitespace().count().max(1) as f64).min(0.4);
-        let mut at = start;
+        let guess = (start, start + (room / words).min(0.4) * words);
+        let (from, until) = if chunks.is_empty() {
+            guess
+        } else {
+            said.next().unwrap_or(guess)
+        };
+        let mut at = from;
         for chunk in chunks {
-            let length = word * chunk.split_whitespace().count() as f64;
+            let length = (until - from) * chunk.split_whitespace().count() as f64 / words;
             cards.push((chunk, at, at + length));
             at += length;
         }
@@ -686,6 +695,27 @@ fn burn_captions(tools: &dyn Tools, story: &Story, film: &Path) -> Result<(), St
     }
     let _ = std::fs::remove_file(&captioned);
     Ok(())
+}
+
+/// When each narrated line is heard in the film, if the voice wrote it down beside its sound:
+/// one pair for every scene that has words, in order, and none when they do not add up.
+///
+/// # Complexity
+/// O(s) in the size of the project.
+fn spoken_times(story: &Story, film: &Path) -> Option<Vec<(f64, f64)>> {
+    let times = read_times(&std::fs::read_to_string(film.with_file_name("spoken.times")).ok()?)?;
+    let lines = story
+        .scenes
+        .iter()
+        .filter(|s| !s.say.trim().is_empty())
+        .count();
+    // The voice is held back in the mix, so what it wrote down is that much later in the film.
+    (times.len() == lines).then(|| {
+        times
+            .into_iter()
+            .map(|(a, b)| (a + VOICE_DELAY, b + VOICE_DELAY))
+            .collect()
+    })
 }
 
 /// The seconds at which one scene gives way to the next.
@@ -839,6 +869,12 @@ mod tests {
         spoken: Mutex<Vec<String>>,
         carded: Mutex<Vec<String>>,
         whooshed: Mutex<Vec<Vec<f64>>>,
+        /// Who reads the narration, as the tools say it.
+        narrator: Mutex<String>,
+        /// What the voice writes down of when it spoke each line, if it does.
+        times: Mutex<Option<String>>,
+        /// The captions burnt into each film.
+        captioned: Mutex<Vec<Vec<(String, f64, f64)>>>,
     }
 
     impl Tools for Fake {
@@ -865,7 +901,28 @@ mod tests {
         }
         fn narrate(&self, words: &str, _: &str, _: &Path, out: &Path) -> Result<(), String> {
             self.spoken.lock().unwrap().push(words.to_owned());
+            let noted = out.with_extension("times");
+            match self.times.lock().unwrap().as_deref() {
+                Some(times) => std::fs::write(&noted, times).map_err(|e| e.to_string())?,
+                None => {
+                    let _ = std::fs::remove_file(&noted);
+                }
+            }
             std::fs::write(out, b"voice").map_err(|e| e.to_string())
+        }
+        fn narrator_tag(&self) -> String {
+            self.narrator.lock().unwrap().clone()
+        }
+        fn caption(
+            &self,
+            video: &Path,
+            cards: &[(String, f64, f64)],
+            out: &Path,
+        ) -> Result<(), String> {
+            self.captioned.lock().unwrap().push(cards.to_vec());
+            std::fs::copy(video, out)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         }
         fn whoosh(&self, film: &Path, cuts: &[f64], out: &Path) -> Result<(), String> {
             self.whooshed.lock().unwrap().push(cuts.to_vec());
@@ -1105,6 +1162,102 @@ mod tests {
         assert_eq!(
             *tools.spoken.lock().unwrap(),
             vec!["@1.96 hello".to_owned()]
+        );
+    }
+
+    /// Makes the film of `id` and waits until it is made.
+    fn made(stories: &Stories, id: u32) {
+        stories
+            .render(id, vec!["a.webm".into(), "b.webm".into()])
+            .unwrap();
+        let start = Instant::now();
+        while stories.rendering(id) != Some(Render::Done) {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn captions_follow_the_voice_when_it_wrote_down_when_it_spoke() {
+        let (stories, tools) = stories("heard");
+        let id = drawn(&stories);
+        stories
+            .record(id, |story| {
+                story.scenes[0].say = "Satu dua tiga empat".into();
+                story.scenes[1].say = "lima enam".into();
+            })
+            .unwrap();
+        // The voice wrote down: the first line from 0 to 1.6 s, the second from 1.96 to 3 s.
+        *tools.times.lock().unwrap() = Some("0.000 1.600\n1.960 3.000\n".into());
+        made(&stories, id);
+        let cards = tools.captioned.lock().unwrap()[0].clone();
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let held = VOICE_DELAY;
+        let [(first, a, b), (second, c, d), (third, e, f)] = &cards[..] else {
+            panic!("{cards:?}");
+        };
+        assert_eq!(
+            (first.as_str(), second.as_str(), third.as_str()),
+            ("Satu dua", "tiga empat", "lima enam")
+        );
+        // The first line fills what the voice took, split by the words of each caption.
+        assert!(
+            near(*a, held) && near(*b, held + 0.8) && near(*c, held + 0.8) && near(*d, held + 1.6)
+        );
+        assert!(near(*e, 1.96 + held) && near(*f, 3.0 + held), "{cards:?}");
+    }
+
+    #[test]
+    fn captions_take_a_guess_when_the_voice_wrote_nothing_down() {
+        let (stories, tools) = stories("guessed");
+        let id = drawn(&stories);
+        stories
+            .record(id, |story| story.scenes[1].say = "lima enam".into())
+            .unwrap();
+        made(&stories, id);
+        let cards = tools.captioned.lock().unwrap()[0].clone();
+        // 0.4 s a word from the second the scene starts.
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        let (words, from, until) = &cards[0];
+        assert_eq!(words, "lima enam");
+        assert!((from - (CLIP_SECONDS - FADE)).abs() < 1e-9 && (until - from - 0.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn times_that_do_not_add_up_to_the_lines_are_not_trusted() {
+        let (stories, tools) = stories("stale");
+        let id = drawn(&stories);
+        stories
+            .record(id, |story| story.scenes[1].say = "lima enam".into())
+            .unwrap();
+        // Two lines were written down, one is spoken.
+        *tools.times.lock().unwrap() = Some("0.000 1.000\n2.000 3.000\n".into());
+        made(&stories, id);
+        let (_, from, _) = tools.captioned.lock().unwrap()[0][0].clone();
+        assert!((from - (CLIP_SECONDS - FADE)).abs() < 1e-9, "{from}");
+    }
+
+    #[test]
+    fn a_film_is_spoken_again_when_another_narrator_is_to_read_it() {
+        let (stories, tools) = stories("narrator");
+        let id = drawn(&stories);
+        stories
+            .record(id, |story| story.scenes[1].say = "hello".into())
+            .unwrap();
+        made(&stories, id);
+        made(&stories, id);
+        assert_eq!(
+            tools.spoken.lock().unwrap().len(),
+            1,
+            "the same voice is not asked twice"
+        );
+        *tools.narrator.lock().unwrap() = "elevenlabs abc".into();
+        made(&stories, id);
+        made(&stories, id);
+        assert_eq!(
+            tools.spoken.lock().unwrap().len(),
+            2,
+            "a new voice speaks it once more"
         );
     }
 

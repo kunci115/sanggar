@@ -71,9 +71,21 @@ pub trait Tools: Send + Sync {
     }
     /// Speaks `text` the way `manner` describes, over `music`, into the sound file `out`.
     ///
+    /// A text whose every line is `@seconds words` is spoken line by line, each starting at its
+    /// second; when each line ends is written beside `out`, in the file `out.times`.
+    ///
     /// # Complexity
     /// O(n) in the length of the speech.
     fn narrate(&self, text: &str, manner: &str, music: &Path, out: &Path) -> Result<(), String>;
+    /// Who reads the narration, in words that change when the choice does; empty for the voice
+    /// of this machine. A sound made by one narrator is not kept for a film that asks for
+    /// another.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn narrator_tag(&self) -> String {
+        String::new()
+    }
     /// Makes `out` a clip of exactly the usual length: from a still picture (nothing moves)
     /// or from the start of a longer clip. Studios that cannot do it say so.
     ///
@@ -372,6 +384,120 @@ pub fn join_spoken(rate: u32, lines: &[Vec<i16>], gap: f64) -> (Vec<i16>, Vec<(f
     (sound, times)
 }
 
+/// The quiet kept between two spoken lines, in seconds.
+const BREATH: f64 = 0.08;
+
+/// The most a line is sped up to fit its scene; faster than this it stops sounding like a
+/// person.
+const FASTEST: f64 = 1.3;
+
+/// The sample rate the lines of a voice-over are put together at.
+const SPEECH_RATE: u32 = 24_000;
+
+/// The second and the words of every line of `script`, when each line is `@seconds words` as
+/// the voice program of this machine reads it; `None` for any other text.
+///
+/// # Complexity
+/// O(n) in the length of the script.
+pub fn timed_lines(script: &str) -> Option<Vec<(f64, &str)>> {
+    let lines: Vec<(f64, &str)> = script
+        .lines()
+        .map(|line| {
+            let (second, words) = line.strip_prefix('@')?.split_once(' ')?;
+            let plain =
+                !second.is_empty() && second.chars().all(|c| c.is_ascii_digit() || c == '.');
+            let words = words.trim();
+            (plain && !words.is_empty()).then_some((second.parse().ok()?, words))
+        })
+        .collect::<Option<_>>()?;
+    (!lines.is_empty()).then_some(lines)
+}
+
+/// Where in the sound that is laid under a film a line wanted at `at` seconds of the film
+/// starts: the mix holds the voice back, so it comes that much earlier, but not before the start.
+///
+/// # Complexity
+/// O(1).
+pub fn voice_start(at: f64) -> f64 {
+    (at - VOICE_DELAY).max(0.0)
+}
+
+/// The seconds a line starting at `wanted` has to be said in before `until`, when the line
+/// before it leaves the sound free only from `free`.
+///
+/// # Complexity
+/// O(1).
+pub fn room_to_speak(wanted: f64, free: f64, until: f64) -> f64 {
+    until - wanted.max(free) - BREATH
+}
+
+/// Lines of speech laid each at its own second, as the voice program of this machine lays
+/// them: a line that comes while the one before is still being said waits for it and for
+/// `breath` seconds of quiet. The whole sound and when each line starts and ends.
+///
+/// # Complexity
+/// O(n) samples.
+pub fn place_spoken(
+    rate: u32,
+    lines: &[(f64, Vec<i16>)],
+    breath: f64,
+) -> (Vec<i16>, Vec<(f64, f64)>) {
+    let rate = f64::from(rate);
+    let (mut sound, mut times) = (Vec::new(), Vec::new());
+    let mut free = 0;
+    for (at, line) in lines {
+        let start = ((at * rate) as usize).max(free);
+        sound.resize(start, 0);
+        sound.extend_from_slice(line);
+        times.push((start as f64 / rate, sound.len() as f64 / rate));
+        free = sound.len() + (breath * rate) as usize;
+    }
+    (sound, times)
+}
+
+/// `sound` without the quiet at either end, but for a breath of 40 ms: what a voice service
+/// puts around every line it says.
+///
+/// # Complexity
+/// O(n) samples.
+pub fn trimmed(sound: &[i16], rate: u32) -> &[i16] {
+    const QUIET: u16 = 300;
+    let loud = |sample: &i16| sample.unsigned_abs() > QUIET;
+    let Some(first) = sound.iter().position(loud) else {
+        return &[];
+    };
+    let last = sound.iter().rposition(loud).unwrap_or(first);
+    let breath = (0.04 * f64::from(rate)) as usize;
+    sound
+        .get(first.saturating_sub(breath)..(last + 1 + breath).min(sound.len()))
+        .unwrap_or_default()
+}
+
+/// How much faster than it was said a line of `seconds` must be played to fit in `room`
+/// seconds: not at all when it fits, and never more than people can follow.
+///
+/// # Complexity
+/// O(1).
+pub fn speed_to_fit(seconds: f64, room: f64) -> f64 {
+    if seconds <= room || room <= 0.0 {
+        1.0
+    } else {
+        (seconds / room).min(FASTEST)
+    }
+}
+
+/// How long a WAV file made by `sanggar_media::wav::mono` plays, from its header and its size.
+///
+/// # Complexity
+/// O(1).
+pub fn wav_seconds(file: &Path) -> Option<f64> {
+    let size = std::fs::metadata(file).ok()?.len();
+    let mut header = [0u8; 44];
+    std::io::Read::read_exact(&mut std::fs::File::open(file).ok()?, &mut header).ok()?;
+    let bytes_a_second = u32::from_le_bytes(header[28..32].try_into().ok()?);
+    (bytes_a_second > 0).then(|| size.saturating_sub(44) as f64 / f64::from(bytes_a_second))
+}
+
 /// The arguments that make `ffmpeg` cut `source` to a clip of the usual length at 24 frames a
 /// second without sound: a still picture is shown for that long, a longer clip keeps its start.
 ///
@@ -620,16 +746,19 @@ pub fn export_args(source: &Path, short: u32, smooth: bool, out: &Path) -> Vec<S
 /// # Complexity
 /// O(1).
 pub fn mix_args(music: &Path, voice: &Path, out: &Path) -> Vec<String> {
-    // The voice starts half a second in; while it speaks it also holds the music down.
-    let graph = "[1:a]aresample=44100,loudnorm=I=-15:TP=-1.5,aresample=44100,adelay=500:all=1,\
-                 apad,asplit[over][key];[0:a]aresample=44100,volume=0.8[music];\
-                 [music][key]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400[low];\
-                 [low][over]amix=inputs=2:duration=first:normalize=0[out]";
+    // The voice starts a little in; while it speaks it also holds the music down.
+    let delay = (VOICE_DELAY * 1000.0) as u32;
+    let graph = format!(
+        "[1:a]aresample=44100,loudnorm=I=-15:TP=-1.5,aresample=44100,adelay={delay}:all=1,\
+         apad,asplit[over][key];[0:a]aresample=44100,volume=0.8[music];\
+         [music][key]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400[low];\
+         [low][over]amix=inputs=2:duration=first:normalize=0[out]"
+    );
     let mut args: Vec<String> = ["-v", "error", "-y", "-i"].map(str::to_owned).to_vec();
     args.push(music.display().to_string());
     args.push("-i".to_owned());
     args.push(voice.display().to_string());
-    args.extend(["-filter_complex", graph, "-map", "[out]"].map(str::to_owned));
+    args.extend(["-filter_complex", &graph, "-map", "[out]"].map(str::to_owned));
     args.push(out.display().to_string());
     args
 }
@@ -738,14 +867,78 @@ impl SystemTools {
         speech.speak(&speech.with_feeling(feeling_of(manner), text), out)
     }
 
+    /// What ElevenLabs said in `file`, without the quiet around it, and sped up when it is longer
+    /// than `room` seconds (but never past what people can follow).
+    ///
+    /// # Complexity
+    /// O(n) in the length of the sound.
+    fn fitted(&self, file: &Path, room: f64) -> Result<Vec<i16>, String> {
+        let said = self.samples(file)?;
+        let line = trimmed(&said, SPEECH_RATE);
+        let tempo = speed_to_fit(line.len() as f64 / f64::from(SPEECH_RATE), room);
+        if tempo <= 1.0 {
+            return Ok(line.to_vec());
+        }
+        let quicker = self.samples_at(file, tempo)?;
+        Ok(trimmed(&quicker, SPEECH_RATE).to_vec())
+    }
+
+    /// Has ElevenLabs say each line of `lines` on its own, and lays each at its second of the
+    /// film in the WAV file `out`, which the mix holds back by [`VOICE_DELAY`]; a line that would
+    /// run into the next is sped up to fit. When each line starts and ends, in seconds of `out`.
+    ///
+    /// # Complexity
+    /// O(n) in the text and the audio; the service dominates.
+    fn speak_placed(
+        &self,
+        speech: &crate::speech::Speech,
+        lines: &[(f64, &str)],
+        manner: &str,
+        end: f64,
+        out: &Path,
+    ) -> Result<Vec<(f64, f64)>, String> {
+        let mut heard = Vec::with_capacity(lines.len());
+        let mut free = 0.0;
+        for (n, (at, words)) in lines.iter().enumerate() {
+            let wanted = voice_start(*at);
+            // Until the next line is wanted, or the film ends; less when this one comes late
+            // because the one before ran over.
+            let until = lines.get(n + 1).map_or(end, |next| voice_start(next.0));
+            let file = out.with_extension(format!("line{n}.mp3"));
+            let made = self
+                .speak_cloud(speech, words, manner, &file)
+                .and_then(|()| self.fitted(&file, room_to_speak(wanted, free, until)));
+            let _ = std::fs::remove_file(&file);
+            let line = made?;
+            free = wanted.max(free) + line.len() as f64 / f64::from(SPEECH_RATE) + BREATH;
+            heard.push((wanted, line));
+        }
+        let (sound, times) = place_spoken(SPEECH_RATE, &heard, BREATH);
+        std::fs::write(out, sanggar_media::wav::mono(SPEECH_RATE, &sound))
+            .map_err(|e| e.to_string())?;
+        Ok(times)
+    }
+
     /// The samples of a sound file, as mono 24 kHz.
     ///
     /// # Complexity
     /// O(n) in the length of the sound.
     fn samples(&self, file: &Path) -> Result<Vec<i16>, String> {
-        let decoded = Command::new(self.video_tool()?)
-            .args(["-v", "error", "-i"])
-            .arg(file)
+        self.samples_at(file, 1.0)
+    }
+
+    /// The samples of a sound file as mono 24 kHz, played `tempo` times as fast with its pitch
+    /// kept.
+    ///
+    /// # Complexity
+    /// O(n) in the length of the sound.
+    fn samples_at(&self, file: &Path, tempo: f64) -> Result<Vec<i16>, String> {
+        let mut command = Command::new(self.video_tool()?);
+        command.args(["-v", "error", "-i"]).arg(file);
+        if (tempo - 1.0).abs() > 0.01 {
+            command.args(["-af", &format!("atempo={tempo:.3}")]);
+        }
+        let decoded = command
             .args(["-f", "s16le", "-ar", "24000", "-ac", "1", "-"])
             .output()
             .map_err(|e| format!("ffmpeg did not start: {e}"))?;
@@ -977,12 +1170,23 @@ impl Tools for SystemTools {
         }
     }
 
+    /// The narrator in the settings, as [`crate::speech::Speech::tag`] names it.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn narrator_tag(&self) -> String {
+        self.narrator().tag()
+    }
+
     /// Runs the voice program and mixes what it says.
     ///
     /// # Complexity
     /// O(n) in the length of the speech.
     fn narrate(&self, text: &str, manner: &str, music: &Path, out: &Path) -> Result<(), String> {
         let speech = self.narrator();
+        // What was said before says nothing of what is said now.
+        let noted = out.with_extension("times");
+        let _ = std::fs::remove_file(&noted);
         if speech.is_off() {
             // No voice: the music alone is the sound.
             return std::fs::copy(music, out)
@@ -990,6 +1194,18 @@ impl Tools for SystemTools {
                 .map_err(|e| e.to_string());
         }
         if speech.is_cloud() {
+            if let Some(lines) = timed_lines(text) {
+                // Lines meant for a program that places them: each is said alone, at its second.
+                let end = wav_seconds(music).map_or(f64::INFINITY, |all| all - VOICE_DELAY);
+                let said = out.with_extension("voice.wav");
+                let times = self.speak_placed(&speech, &lines, manner, end, &said)?;
+                let listed: String = times
+                    .iter()
+                    .map(|(a, b)| format!("{a:.3} {b:.3}\n"))
+                    .collect();
+                std::fs::write(&noted, listed).map_err(|e| e.to_string())?;
+                return self.mix(music, &said, out);
+            }
             let said = out.with_extension("voice.mp3");
             self.speak_cloud(&speech, text, manner, &said)?;
             return self.mix(music, &said, out);
@@ -1403,6 +1619,109 @@ mod tests {
     fn a_silent_line_lasts_as_long_as_it_takes_to_read() {
         assert_eq!(reading_samples("satu", 100), 100);
         assert_eq!(reading_samples("a b c d e f g h i j", 100), 350);
+    }
+
+    #[test]
+    fn a_script_is_timed_only_when_every_line_says_its_second() {
+        let script = "@0.00 Gatotkaca, ksatria penjaga Kahyangan.\n@1.96 Tetuka lahir.";
+        assert_eq!(
+            timed_lines(script),
+            Some(vec![
+                (0.0, "Gatotkaca, ksatria penjaga Kahyangan."),
+                (1.96, "Tetuka lahir.")
+            ])
+        );
+        for plain in [
+            "",
+            "Just words",
+            "@x words",
+            "@1.0",
+            "@ words",
+            "@-1 words",
+            "@inf words",
+            "@1.0 words\nand more",
+        ] {
+            assert_eq!(timed_lines(plain), None, "{plain:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_comes_at_its_second_or_when_the_one_before_is_done() {
+        // Ten samples a second: one line of 1 s at 0 s, one of 3 s asked for at 0.5 s, one of 1 s
+        // asked for at 9 s.
+        let (sound, times) = place_spoken(
+            10,
+            &[(0.0, vec![1; 10]), (0.5, vec![2; 30]), (9.0, vec![3; 10])],
+            0.1,
+        );
+        assert_eq!(times, vec![(0.0, 1.0), (1.1, 4.1), (9.0, 10.0)]);
+        assert_eq!(sound.len(), 100);
+        assert_eq!((sound[0], sound[10], sound[11], sound[90]), (1, 0, 2, 3));
+    }
+
+    #[test]
+    fn a_line_is_wanted_early_enough_for_the_mix_to_bring_it_in_at_its_second() {
+        assert!((voice_start(1.96) - (1.96 - VOICE_DELAY)).abs() < 1e-9);
+        assert!(
+            voice_start(0.0).abs() < f64::EPSILON,
+            "never before the start"
+        );
+        assert!(voice_start(0.2).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_line_that_comes_late_has_less_room_than_one_that_is_on_time() {
+        // Wanted at 1.46 s, the next at 3.42 s: on time it has what is between, less a breath.
+        assert!((room_to_speak(1.46, 0.0, 3.42) - (1.96 - BREATH)).abs() < 1e-9);
+        // The line before left the sound free only at 2.0 s.
+        assert!((room_to_speak(1.46, 2.0, 3.42) - (1.42 - BREATH)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn what_a_voice_service_puts_around_a_line_is_cut_but_for_a_breath() {
+        let mut said = vec![0i16; 2_000];
+        said.extend(vec![5_000i16; 1_000]);
+        said.extend(vec![0i16; 3_000]);
+        // 24 kHz: a breath is 960 samples on either side of the 1 000 that are said.
+        assert_eq!(trimmed(&said, 24_000).len(), 960 + 1_000 + 960);
+        assert!(trimmed(&[0, 12, -9, 0], 24_000).is_empty(), "only quiet");
+        assert!(trimmed(&[], 24_000).is_empty());
+    }
+
+    #[test]
+    fn a_line_is_sped_up_only_as_much_as_it_must_and_never_past_the_limit() {
+        assert!(
+            (speed_to_fit(1.5, 1.9) - 1.0).abs() < f64::EPSILON,
+            "it fits"
+        );
+        assert!((speed_to_fit(2.28, 1.9) - 1.2).abs() < 1e-9);
+        assert!(
+            (speed_to_fit(4.0, 1.9) - FASTEST).abs() < f64::EPSILON,
+            "no faster"
+        );
+        assert!(
+            (speed_to_fit(2.0, 0.0) - 1.0).abs() < f64::EPSILON,
+            "no room to fit in"
+        );
+    }
+
+    #[test]
+    fn the_length_of_a_wav_file_is_read_from_its_header() {
+        let file = std::env::temp_dir().join(format!("sanggar-wav-{}.wav", std::process::id()));
+        std::fs::write(&file, sanggar_media::wav::mono(100, &[7; 250])).unwrap();
+        let seconds = wav_seconds(&file);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(seconds, Some(2.5));
+        assert_eq!(wav_seconds(Path::new("/nowhere/at/all.wav")), None);
+    }
+
+    #[test]
+    fn the_voice_comes_into_the_mix_where_the_captions_are_told_it_does() {
+        let line = mix_args(Path::new("m.wav"), Path::new("v.wav"), Path::new("o.wav")).join(" ");
+        assert!(
+            line.contains(&format!("adelay={}:all=1", (VOICE_DELAY * 1000.0) as u32)),
+            "{line}"
+        );
     }
 
     #[test]

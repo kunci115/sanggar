@@ -152,6 +152,22 @@ impl Speech {
         self.provider == "off"
     }
 
+    /// Words that change whenever who reads the narration does: empty for the voice of this
+    /// machine, so a sound made by one narrator is never given to a film that asks for another.
+    ///
+    /// # Complexity
+    /// O(1).
+    #[must_use]
+    pub fn tag(&self) -> String {
+        if self.is_off() {
+            "no voice".to_owned()
+        } else if self.is_cloud() {
+            format!("elevenlabs {} {}", self.voice_id, self.model)
+        } else {
+            String::new()
+        }
+    }
+
     /// The name of the variable that holds the key.
     ///
     /// # Complexity
@@ -454,6 +470,23 @@ mod tests {
         assert!(!call.url.contains("sekrit") && !call.body.to_string().contains("sekrit"));
         assert_eq!(call.body["model_id"], USUAL_MODEL);
         assert_eq!(call.body["text"], "Halo dunia");
+    }
+
+    #[test]
+    fn a_change_of_narrator_changes_the_tag_and_the_voice_of_this_machine_has_none() {
+        let mut speech = Speech::default();
+        assert_eq!(speech.tag(), "", "the voice of this machine");
+        speech.provider = "elevenlabs".into();
+        speech.voice_id = "abc".into();
+        let online = speech.tag();
+        assert!(
+            online.contains("elevenlabs") && online.contains("abc"),
+            "{online}"
+        );
+        speech.voice_id = "xyz".into();
+        assert_ne!(speech.tag(), online, "another voice is another narrator");
+        speech.provider = "off".into();
+        assert!(!speech.tag().is_empty() && speech.tag() != online);
     }
 
     #[test]
