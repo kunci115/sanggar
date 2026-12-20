@@ -205,6 +205,14 @@ pub fn directed(answer: &Value, place: &str, kind: &str) -> Result<Value, String
     // What a report shows waiting at a kerb is a thing of its event: it stands with the
     // others at the spot, once, and not along every street of the film.
     let news = direction.get("kind").and_then(Value::as_str) == Some("news");
+    // A report is told in plain daylight: at dusk its things are shapes on a black street.
+    let dim = !matches!(
+        direction.get("light").and_then(Value::as_str),
+        Some("noon" | "overcast")
+    );
+    if let (true, true, Some(fields)) = (news, dim, direction.as_object_mut()) {
+        fields.insert("light".to_owned(), json!("overcast"));
+    }
     let objects = direction.get_mut("objects").and_then(Value::as_array_mut);
     for object in objects.into_iter().flatten().filter(|_| news) {
         let waits = object.get("place").and_then(Value::as_str) == Some("kerb");
@@ -762,8 +770,9 @@ search finds (the place and its city), the light that fits the story (golden, no
 or dusk) and a short title in up to three lines, in the language of the request. Give the \
 kind too: 'news' when the request reports an event (a case, an accident, a decision, \
 something that happened on a date), else 'place'. For news the place is where the event \
-happened, as exact as a map search can find: the housing estate or street and its city; the \
-title is a neutral headline.";
+happened, as exact as a map search can find: the housing estate or street and its city, with \
+every word of the name the request gives it (a shorter name is another place on the map); \
+the title is a neutral headline.";
 
 /// The schema of step one.
 ///
@@ -1124,14 +1133,43 @@ fn telling_words(name: &str) -> Vec<String> {
         .collect()
 }
 
-/// True when the name of a street is two or more telling words that are all among `said`,
-/// the telling words of a place.
+/// True when the name of a street is two or more telling words that are all among the
+/// telling words of one line of `said`: the place of a film, or one sentence it tells.
 ///
 /// # Complexity
 /// O(w * s) for the words of both.
-fn names_street(street: &str, said: &[String]) -> bool {
+fn names_street(street: &str, said: &[Vec<String>]) -> bool {
     let words = telling_words(street);
-    words.len() >= 2 && words.iter().all(|word| said.contains(word))
+    words.len() >= 2
+        && said
+            .iter()
+            .any(|line| words.iter().all(|word| line.contains(word)))
+}
+
+/// What a film says of where it happens, a line each: the name of its place, then every
+/// sentence of its shots. A report often names its street only in a sentence ("di Perumahan
+/// Pesona Khayangan Mungil") while its place is read more shortly.
+///
+/// # Complexity
+/// O(n) in the text.
+fn told_of(place: &str, shots: &Value) -> String {
+    let lines = shots
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|shot| shot.get("narration")?.as_str());
+    std::iter::once(place)
+        .chain(lines)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The telling words of every line of `told` ([`told_of`]).
+///
+/// # Complexity
+/// O(n) in the text.
+fn said_lines(told: &str) -> Vec<Vec<String>> {
+    told.lines().map(telling_words).collect()
 }
 
 /// Where the event of a report is staged, said for the person who made the film: in the
@@ -1141,7 +1179,7 @@ fn names_street(street: &str, said: &[String]) -> bool {
 /// # Complexity
 /// O(R * w) for R roads of w words.
 pub fn staged_note(scene: &Value, named: &str) -> String {
-    let said = telling_words(named);
+    let said = said_lines(named);
     let street = scene["roads"]
         .as_array()
         .into_iter()
@@ -1150,7 +1188,7 @@ pub fn staged_note(scene: &Value, named: &str) -> String {
         .filter_map(|r| r["name"].as_str())
         .find(|name| names_street(name, &said));
     match street {
-        Some(name) => format!("the event is staged in the street '{name}', which the place names"),
+        Some(name) => format!("the event is staged in the street '{name}', which the report names"),
         None => "the event is staged on the road nearest the middle of the place: the map \
                  does not hold its exact address"
             .to_owned(),
@@ -1166,7 +1204,7 @@ pub fn staged_note(scene: &Value, named: &str) -> String {
 /// # Complexity
 /// O(R * w + P) for R roads of w words and P road points.
 fn road_named(scene: &Value, named: &str) -> Option<(Vec<[f64; 2]>, f64, f64)> {
-    let said = telling_words(named);
+    let said = said_lines(named);
     let mut best: Option<(f64, Vec<[f64; 2]>, f64, f64)> = None;
     for r in scene["roads"].as_array()?.iter().filter(|r| driven(r)) {
         let w = r["w"].as_f64().unwrap_or(0.0);
@@ -1588,7 +1626,10 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
     let ground = Ground::of(scene);
     // A news film is shot at the spot of its event: every street shot is a view of that spot.
     let news = direction["kind"] == "news";
-    let named = direction["place"].as_str().unwrap_or("");
+    let named = &told_of(
+        direction["place"].as_str().unwrap_or(""),
+        &direction["shots"],
+    );
     let spot = news.then(|| event_spot(scene, &ground, named)).flatten();
     if spot.is_some() {
         notes.push(staged_note(scene, named));
@@ -1731,6 +1772,10 @@ struct SceneThing {
     tall: f64,
 }
 
+/// How far over the middle of a thing shown alone the lens looks, for every metre it stands
+/// away: about six degrees.
+const LOOK_OVER: f64 = 0.10;
+
 /// The camera that shows one thing of an event's spot alone: from the road, far enough that
 /// it fits the upright frame ([`close_distance`]). It stands out on the road as far as the
 /// road is wide, and only then along it: the things of a row stand beside the one shown, not
@@ -1759,7 +1804,9 @@ fn close_view(thing: &SceneThing, (side, width): (f64, f64), (end, again): (f64,
             1.5,
         ]
     };
-    let look = [at[0], at[1], thing.tall * 0.55];
+    // The lens looks a little over the thing: in an upright frame it then sits in the lower
+    // part with the houses and the sky over it, and not under them on half a frame of road.
+    let look = [at[0], at[1], thing.tall * 0.55 + far * LOOK_OVER];
     camera(stand(far), look, stand(far * 0.82), look, 32.0)
 }
 
@@ -1909,11 +1956,12 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
     let mut closed: Vec<usize> = Vec::new();
     // The spot of an event, the things that stand at it, and where their row runs from and
     // to along the road.
-    let named = spec
-        .pointer("/areas/place/query")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let named = told_of(
+        spec.pointer("/areas/place/query")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        spec.get("shots").unwrap_or(&Value::Null),
+    );
     let spot = event_spot(scene, &ground, &named);
     let mut things: Vec<SceneThing> = Vec::new();
     let mut row: Option<(f64, f64)> = None;
@@ -1959,6 +2007,13 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                             d(p).total_cmp(&d(q))
                         })
                 });
+                // A building far from the main road faces its own street instead.
+                let front_of = front_of
+                    .filter(|p| (p[0] - at[0]).hypot(p[1] - at[1]) <= STREET_NEAR)
+                    .or_else(|| {
+                        let (road, _, here) = road_near(scene, at)?;
+                        along(&road, here).map(|(p, _)| p)
+                    });
                 let toward =
                     front_of.map_or(-90.0, |p| (p[1] - at[1]).atan2(p[0] - at[0]).to_degrees());
                 // The widest reach of the real outline against the longest side of the recipe.
@@ -2016,7 +2071,8 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                 });
                 // The shot about this building looks at its whole front.
                 if let Some(road) = front_of {
-                    let view = front_view(scene, stood, road, size(0), size(2));
+                    // Its front is its longer side: the whole of it is to be in the frame.
+                    let view = front_view(scene, stood, road, size(0).max(size(1)), size(2));
                     for shot in spec["shots"].as_array_mut().into_iter().flatten() {
                         let about = shot["landmark"]
                             .as_str()
@@ -2645,6 +2701,24 @@ mod tests {
         // The person is told which it was.
         assert!(staged_note(&place, named).contains("in the street 'Pesona Mungil'"));
         assert!(staged_note(&place, "Depok").contains("does not hold its exact address"));
+        // A place read shortly still finds the street when a sentence of the film names it,
+        // but not when its two words are only said in two different sentences.
+        let shots = |told: &[&str]| -> Value {
+            told.iter().map(|line| json!({"narration": line})).collect()
+        };
+        let whole = told_of(
+            "Perumahan Pesona Khayangan, Depok",
+            &shots(&[
+                "Polisi datang.",
+                "Korban tewas di Perumahan Pesona Khayangan Mungil.",
+            ]),
+        );
+        assert_eq!(on(&whole), [-60.0, 80.0]);
+        let apart = told_of(
+            "Perumahan Pesona Khayangan, Depok",
+            &shots(&["Rumah mungil itu sepi.", "Polisi datang."]),
+        );
+        assert_eq!(on(&apart), [-100.0, 5.0]);
     }
 
     #[test]
@@ -2689,6 +2763,16 @@ mod tests {
         };
         assert_eq!(places("news"), ["scene", "roadside"]);
         assert_eq!(places("place"), ["kerb", "roadside"]);
+        // A report is lit plainly, whatever mood was asked for; a film of a place keeps its dusk.
+        let lit = |kind: &str, light: &str| {
+            let mut asked = answer.clone();
+            asked["light"] = json!(light);
+            directed(&asked, "Depok", kind).unwrap_or_default()["light"].clone()
+        };
+        assert_eq!(lit("news", "dusk"), json!("overcast"));
+        assert_eq!(lit("news", "golden"), json!("overcast"));
+        assert_eq!(lit("news", "noon"), json!("noon"));
+        assert_eq!(lit("place", "dusk"), json!("dusk"));
         // So the street shot of a report is a view of the spot, not a walk with traffic.
         let shot = plan_spec(&news, &scene(), 350.0)["shots"][0].clone();
         assert_eq!(shot["wide"], json!(0));
@@ -2820,6 +2904,12 @@ mod tests {
             out > (eye(1.0, 0)[0] - 10.0).abs() && out <= 7.0 + 1e-9,
             "{out}"
         );
+        // It looks over the car, so the car sits low in the upright frame.
+        let aim = close_view(&car, street, (1.0, 0))["look"][2]
+            .as_f64()
+            .unwrap_or(f64::NAN)
+            / SCALE;
+        assert!((aim - (1.5 * 0.55 + 9.0 * LOOK_OVER)).abs() < 1e-6, "{aim}");
         // In a lane it cannot stand out, and looks along the lane instead.
         let lane = metres(&close_view(&car, (1.0, 2.5), (1.0, 0))["from"]).unwrap_or_default();
         assert!(lane[1] <= 3.5 + 1e-9 && (lane[0] - 10.0) > lane[1]);

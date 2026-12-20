@@ -317,28 +317,126 @@ fn shrink(poly: &[P2], factor: f64) -> Vec<P2> {
         .collect()
 }
 
-/// Windows on every long wall. A glass tower gets one strip per floor; any other building gets a
-/// shopfront on the ground floor and, above it, one window per bay of 3 m with a pier between
-/// the windows, a little in front of the wall.
+/// What the walls of a building are given: strips of glass, a shopfront under rows of
+/// windows, or the few small windows of a house.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Front {
+    Glass,
+    Shop,
+    House,
+}
+
+/// The largest footprint of a house, in square metres.
+const HOUSE_AREA: f64 = 260.0;
+/// The tallest a house whose height is only guessed is built, in metres: two storeys.
+const HOUSE_TALL: f64 = 6.4;
+
+/// True when an outline turns the same way at every corner: a pitched roof fits it.
+///
+/// # Complexity
+/// O(n).
+fn convex(poly: &[P2]) -> bool {
+    let n = poly.len();
+    let turn = |i: usize| {
+        let at = |k: usize| poly.get(k % n).copied().unwrap_or([0.0, 0.0]);
+        let (a, b, c) = (at(i), at(i + 1), at(i + 2));
+        (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+    };
+    n >= 3 && ((0..n).all(|i| turn(i) >= -1e-6) || (0..n).all(|i| turn(i) <= 1e-6))
+}
+
+/// True when a building is built as a house: a small, low, simple outline. The map of a
+/// housing estate is hundreds of these; as flat boxes with rows of windows they read as
+/// offices.
+///
+/// # Complexity
+/// O(n).
+fn is_house(poly: &[P2], h: f64) -> bool {
+    area2(poly).abs() / 2.0 <= HOUSE_AREA && h <= 9.5 && poly.len() <= 8 && convex(poly)
+}
+
+/// Adds a pitched roof over the outline `poly` (metres) from `z` (scene units): a hip roof
+/// with a ridge along the longer side over four corners, a tent to the middle over any
+/// other outline. It rises a third of the short side, between 1.2 and 3.2 m.
+///
+/// # Complexity
+/// O(n).
+fn pitched(roof: &mut Group, poly: &[P2], z: f64, s: f64) {
+    let mut ring = poly.to_vec();
+    if area2(&ring) < 0.0 {
+        ring.reverse();
+    }
+    let n = ring.len();
+    let at = |i: usize| ring.get(i % n.max(1)).copied().unwrap_or([0.0, 0.0]);
+    let side = |i: usize| (at(i + 1)[0] - at(i)[0]).hypot(at(i + 1)[1] - at(i)[1]);
+    let short = (0..n).map(side).fold(f64::INFINITY, f64::min);
+    let rise = (short * 0.33).clamp(1.2, 3.2) * s;
+    let eaves: Vec<usize> = ring
+        .iter()
+        .map(|p| roof.vert(p[0] * s, p[1] * s, z))
+        .collect();
+    let eave = |i: usize| eaves.get(i % n.max(1)).copied().unwrap_or(0);
+    if n == 4 {
+        // The ridge joins the middles of the two shorter ends, each drawn in by half the
+        // width, so all four faces slope alike.
+        let first = usize::from(side(0) + side(2) < side(1) + side(3));
+        let mid = |i: usize| {
+            [
+                (at(i)[0] + at(i + 1)[0]) / 2.0,
+                (at(i)[1] + at(i + 1)[1]) / 2.0,
+            ]
+        };
+        let (e, f) = (mid(first + 1), mid(first + 3));
+        let long = (f[0] - e[0]).hypot(f[1] - e[1]).max(1e-6);
+        let t = (side(first + 1) / 2.0 / long).min(0.45);
+        let toward = |a: P2, b: P2| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let (re, rf) = (toward(e, f), toward(f, e));
+        let top = |p: P2, roof: &mut Group| roof.vert(p[0] * s, p[1] * s, z + rise);
+        let (re, rf) = (top(re, roof), top(rf, roof));
+        let c = |k: usize| eave(first + k);
+        roof.tris
+            .extend([[c(0), c(1), re], [c(0), re, rf], [c(1), c(2), re]]);
+        roof.tris
+            .extend([[c(2), c(3), rf], [c(2), rf, re], [c(3), c(0), rf]]);
+    } else {
+        let m = shrink(&ring, 0.0).first().copied().unwrap_or([0.0, 0.0]);
+        let apex = roof.vert(m[0] * s, m[1] * s, z + rise);
+        roof.tris
+            .extend((0..n).map(|i| [eave(i), eave(i + 1), apex]));
+    }
+}
+
+/// Windows on every long wall. A glass tower gets one strip per floor; a house a small window
+/// per bay on each of its one or two floors; any other building a shopfront on the ground
+/// floor and, above it, one window per bay of 3 m with a pier between the windows, a little
+/// in front of the wall.
 ///
 /// # Complexity
 /// O(edges * floors * bays).
-fn windows(g: &mut Group, poly: &[P2], h: f64, glass: bool, s: f64) {
+fn windows(g: &mut Group, poly: &[P2], h: f64, front: Front, s: f64) {
+    let glass = front == Front::Glass;
     let mut ring = poly.to_vec();
     if area2(&ring) < 0.0 {
         ring.reverse();
     }
     // (height of the sill, height of the window) of every storey, the ground floor first.
     let mut levels: Vec<(f64, f64)> = Vec::new();
-    if glass {
-        let floors = (((h - 1.0) / 3.3).floor() as i64).clamp(0, 60);
-        levels.extend((0..floors).map(|f| (1.2 + f as f64 * 3.3, 2.4)));
-    } else {
-        if h >= 4.0 {
-            levels.push((0.4, 2.6));
+    match front {
+        Front::Glass => {
+            let floors = (((h - 1.0) / 3.3).floor() as i64).clamp(0, 60);
+            levels.extend((0..floors).map(|f| (1.2 + f as f64 * 3.3, 2.4)));
         }
-        let upper = (((h - 4.3) / 3.3).floor() as i64).clamp(0, 60);
-        levels.extend((0..upper).map(|f| (4.3 + f as f64 * 3.3, 1.4)));
+        Front::House => {
+            levels.push((0.9, 1.3));
+            levels.extend((h >= 5.6).then_some((3.9, 1.2)));
+        }
+        Front::Shop => {
+            if h >= 4.0 {
+                levels.push((0.4, 2.6));
+            }
+            let upper = (((h - 4.3) / 3.3).floor() as i64).clamp(0, 60);
+            levels.extend((0..upper).map(|f| (4.3 + f as f64 * 3.3, 1.4)));
+        }
     }
     let bay = if glass { f64::INFINITY } else { 3.0 };
     for (i, a) in ring.iter().enumerate() {
@@ -359,7 +457,11 @@ fn windows(g: &mut Group, poly: &[P2], h: f64, glass: bool, s: f64) {
             (room / bay).floor().max(1.0) as usize
         };
         let each = room / bays as f64;
-        let pane = if glass { each } else { each * 0.6 };
+        let pane = match front {
+            Front::Glass => each,
+            Front::Shop => each * 0.6,
+            Front::House => each * 0.4,
+        };
         for &(z, tall) in &levels {
             if z + tall > h {
                 break;
@@ -555,6 +657,11 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             continue;
         }
         let tall = h >= 45.0;
+        // A house whose height is only a guess is two storeys at most, under a pitched roof.
+        let guessed = b.get("h_src").and_then(Value::as_str) == Some("guess");
+        let low = if guessed { h.min(HOUSE_TALL) } else { h };
+        let house = !tall && is_house(&poly, low);
+        let h = if house { low } else { h };
         let base = poly
             .iter()
             .map(|p| ground_at(*p))
@@ -571,7 +678,16 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
             }
             raise(g, wall0, base);
         }
-        windows(&mut panes, &poly, h, tall, s);
+        if house {
+            // The eaves reach a little over the walls.
+            pitched(&mut roofs, &shrink(&poly, 1.08), h * s, s);
+        }
+        let front = match (tall, house) {
+            (true, _) => Front::Glass,
+            (_, true) => Front::House,
+            _ => Front::Shop,
+        };
+        windows(&mut panes, &poly, h, front, s);
         if area2(&poly) > 300.0 {
             let c = shrink(&poly, 0.0).first().copied().unwrap_or([0.0, 0.0]);
             boxm(&mut roofs, c, 0.0, [3.0, 3.0, 1.8], h * s / s, s);
@@ -581,7 +697,7 @@ pub fn build_meshes(scene: &Value, s: f64, tunnels: bool) -> Vec<Group> {
     }
     // A mid grey: in an upright frame the road fills the lower half of a street shot, and a
     // near-black one reads as a hole in the picture.
-    let mut road = Group::new("road", [0.46, 0.47, 0.50], 0.9);
+    let mut road = Group::new("road", [0.54, 0.55, 0.58], 0.9);
     let mut toll = Group::new("toll", [0.20, 0.24, 0.33], 0.9);
     let mut foot = Group::new("foot", [0.80, 0.76, 0.68], 0.9);
     for r in list("roads") {
@@ -1046,19 +1162,110 @@ mod tests {
     }
 
     #[test]
+    fn a_small_low_building_is_a_house_under_a_pitched_roof() {
+        let block = |w: f64, d: f64, h: f64, how: &str| json!({"pts": [[0.0, 0.0], [w, 0.0], [w, d], [0.0, d]], "h": h, "h_src": how});
+        let top = |b: Value| {
+            let scene = json!({"buildings": [b], "roads": []});
+            build_meshes(&scene, 1.0, false)
+                .into_iter()
+                .find(|g| g.name == "roof")
+                .map_or(0.0, |g| g.verts.iter().map(|v| v[2]).fold(0.0, f64::max))
+        };
+        // 12 x 8 m and 10 m by guess: two storeys of 6.4 m and a ridge 0.33 * 8 * 1.08 over
+        // them (the eaves reach out, so the roof is a little wider than the walls).
+        let ridge = top(block(12.0, 8.0, 10.0, "guess"));
+        assert!(
+            (ridge - (HOUSE_TALL + 8.0 * 1.08 * 0.33)).abs() < 1e-6,
+            "{ridge}"
+        );
+        // A height the map gives is kept, and the house still gets its roof.
+        assert!(top(block(12.0, 8.0, 8.0, "tag")) > 8.0 + 1.2);
+        // A block of flats, a mall and a tower keep a flat roof at their height.
+        assert!((top(block(12.0, 8.0, 14.0, "tag")) - 14.0).abs() < 1e-6);
+        assert!(
+            (top(block(40.0, 30.0, 10.0, "guess")) - 11.8).abs() < 1e-6,
+            "roof box"
+        );
+        // An L-shaped outline is not given a roof that would hang over its yard.
+        let ell = [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 4.0],
+            [4.0, 4.0],
+            [4.0, 10.0],
+            [0.0, 10.0],
+        ];
+        assert!(!convex(&ell) && !is_house(&ell, 6.0));
+        assert!(is_house(
+            &[[0.0, 0.0], [12.0, 0.0], [12.0, 8.0], [0.0, 8.0]],
+            6.4
+        ));
+        // A house has one small window per bay on each floor, not a shopfront.
+        let plan = [[0.0, 0.0], [20.0, 0.0], [20.0, 4.0], [0.0, 4.0]];
+        let mut g = Group::new("w", [0.2; 3], 0.2);
+        windows(&mut g, &plan, 6.4, Front::House, 1.0);
+        assert_eq!(
+            g.tris.len(),
+            2 * 2 * 6 * 2,
+            "two walls, two floors, six bays"
+        );
+        let widest = g
+            .verts
+            .chunks(4)
+            .filter_map(|q| Some(q.get(1)?[0] - q.first()?[0]));
+        assert!(widest.fold(0.0, f64::max) < 1.4, "a house window is narrow");
+    }
+
+    #[test]
+    fn a_hip_roof_has_a_ridge_and_a_tent_roof_a_point() {
+        let mut hip = Group::new("r", [0.5; 3], 0.5);
+        pitched(
+            &mut hip,
+            &[[0.0, 0.0], [12.0, 0.0], [12.0, 6.0], [0.0, 6.0]],
+            5.0,
+            1.0,
+        );
+        // Four eaves and the two ends of the ridge, 3 m in from each short side, 0.33 * 6 up.
+        assert_eq!((hip.verts.len(), hip.tris.len()), (6, 6));
+        let ridge: Vec<[f64; 3]> = hip.verts.iter().filter(|v| v[2] > 5.0).copied().collect();
+        assert_eq!(ridge.len(), 2);
+        assert!(
+            ridge
+                .iter()
+                .all(|v| (v[1] - 3.0).abs() < 1e-9 && (v[2] - 6.98).abs() < 1e-9)
+        );
+        let ends: Vec<f64> = ridge.iter().map(|v| v[0]).collect();
+        assert!(ends.contains(&3.0) && ends.contains(&9.0), "{ends:?}");
+        // Every face looks up: seen from above its corners run counter-clockwise.
+        let up = |g: &Group| {
+            g.tris.iter().all(|t| {
+                let p = |i: usize| g.verts.get(i).copied().unwrap_or([0.0; 3]);
+                let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+                (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.0
+            })
+        };
+        assert!(up(&hip));
+        let mut tent = Group::new("r", [0.5; 3], 0.5);
+        let five = [[0.0, 0.0], [6.0, 0.0], [8.0, 4.0], [3.0, 7.0], [-2.0, 4.0]];
+        pitched(&mut tent, &five, 5.0, 1.0);
+        assert_eq!((tent.verts.len(), tent.tris.len()), (6, 5));
+        assert!(up(&tent));
+    }
+
+    #[test]
     fn a_wall_gets_a_shopfront_and_a_window_per_bay_on_each_floor_above() {
         let mut g = Group::new("w", [0.2; 3], 0.2);
         // 20 x 4 m footprint, 10 m tall: a shopfront and floor((10 - 4.3) / 3.3) = one upper
         // floor, on two long walls of floor(18.4 / 3) = six bays each.
         let plan = [[0.0, 0.0], [20.0, 0.0], [20.0, 4.0], [0.0, 4.0]];
-        windows(&mut g, &plan, 10.0, false, 1.0);
+        windows(&mut g, &plan, 10.0, Front::Shop, 1.0);
         assert_eq!(
             g.tris.len(),
             2 * 2 * 6 * 2,
             "two walls, two storeys, six bays, two triangles"
         );
         let mut tower = Group::new("t", [0.2; 3], 0.2);
-        windows(&mut tower, &plan, 10.0, true, 1.0);
+        windows(&mut tower, &plan, 10.0, Front::Glass, 1.0);
         assert_eq!(
             tower.tris.len(),
             2 * 2 * 2,
