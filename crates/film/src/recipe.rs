@@ -387,9 +387,9 @@ fn clean_part(part: &Value, materials: &[String], limits: &Limits) -> Option<Val
         .unwrap_or("z");
     let count = part
         .pointer("/repeat/count")
-        .and_then(Value::as_u64)
-        .unwrap_or(1)
-        .clamp(1, 40);
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(1, |n| n.round().clamp(1.0, 40.0) as u64);
     let mirror = part
         .get("mirror")
         .and_then(Value::as_str)

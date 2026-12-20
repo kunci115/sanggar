@@ -5,7 +5,7 @@
 //! parameter and every number that hangs on it follows.
 //!
 //! A formula knows `+ - * /`, brackets, the names of the parameters before it and the
-//! functions `sin`, `cos` (of degrees) and `sqrt`.
+//! functions `sin`, `cos` (of degrees), `sqrt`, `floor` and `round`.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +16,7 @@ const LONGEST: usize = 200;
 /// How deep brackets may be nested.
 const DEEPEST: usize = 24;
 /// The functions a formula may call; a parameter cannot take one of these names.
-const FUNCTIONS: [&str; 3] = ["sin", "cos", "sqrt"];
+const FUNCTIONS: [&str; 5] = ["sin", "cos", "sqrt", "floor", "round"];
 
 /// A formula being read: its characters, how far it has been read, and the known names.
 struct Reader<'a> {
@@ -127,6 +127,8 @@ impl Reader<'_> {
                         "sin" => Ok(inner.to_radians().sin()),
                         "cos" => Ok(inner.to_radians().cos()),
                         "sqrt" => Ok(inner.sqrt()),
+                        "floor" => Ok(inner.floor()),
+                        "round" => Ok(inner.round()),
                         _ => Err(format!("there is no function {name}")),
                     };
                 }
