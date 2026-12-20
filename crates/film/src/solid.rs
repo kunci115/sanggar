@@ -957,6 +957,15 @@ pub fn stl(solid: &Solid) -> Vec<u8> {
     file
 }
 
+/// Every file a piece is handed over as, by name: the cleaned recipe, what was measured, the
+/// glTF binary and the STL. Not written yet.
+///
+/// # Complexity
+/// O(1).
+pub fn files(_raw: &Value) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    Err("not written yet".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1382,6 +1391,36 @@ mod tests {
             solid.groups[1].shells.len(),
             17,
             "the centre stone and sixteen small ones"
+        );
+    }
+
+    #[test]
+    fn a_piece_is_handed_over_as_its_recipe_its_measures_and_two_models() {
+        let ring: Value =
+            serde_json::from_str(include_str!("../../../helpers/film/recipes/ring.json"))
+                .unwrap_or_default();
+        let made = files(&ring).unwrap_or_default();
+        let names: Vec<&str> = made.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            ["recipe.json", "measured.json", "piece.glb", "piece.stl"]
+        );
+        let read = |i: usize| -> Value {
+            made.get(i)
+                .and_then(|(_, bytes)| serde_json::from_slice(bytes).ok())
+                .unwrap_or_default()
+        };
+        assert_eq!(read(0)["units"], "mm", "the recipe as cleaned");
+        assert_eq!(read(1)["parts"], 46);
+        assert_eq!(made.get(2).map(|(_, b)| b.starts_with(b"glTF")), Some(true));
+        assert_eq!(
+            made.get(3).map(|(_, b)| b.len()),
+            Some(84 + 50 * read(1)["triangles"].as_u64().unwrap_or(0) as usize)
+        );
+        let nothing = files(&json!({"object": "air", "units": "mm", "parts": []}));
+        assert!(
+            nothing.is_err(),
+            "a recipe with nothing to build is refused"
         );
     }
 }
