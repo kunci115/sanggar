@@ -233,6 +233,10 @@ Where each thing comes from is chosen by `film object ... --source auto|library|
 `auto` (the default) tries the studio's own library, then the model packs and Sketchfab, and only
 when none fits draws it from a reference picture as a recipe.
 
+A thing that must be its true size (a ring, a small product) is a *piece*: `film piece <recipe.json> <out>`
+builds it in Rust from a recipe in millimetres and writes a glTF binary, an STL and three pictures.
+See [docs/PLAN-pieces.md](docs/PLAN-pieces.md) for what it can and cannot do yet.
+
 A place film is one command, one page, one API call or one MCP tool, all the same pipeline:
 
 | Where | How |

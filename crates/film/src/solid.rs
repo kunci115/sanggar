@@ -957,13 +957,24 @@ pub fn stl(solid: &Solid) -> Vec<u8> {
     file
 }
 
-/// Every file a piece is handed over as, by name: the cleaned recipe, what was measured, the
-/// glTF binary and the STL. Not written yet.
+/// Every file a piece is handed over as, by name: the recipe as cleaned, what was measured
+/// of it, the glTF binary with its materials and the STL in the recipe's unit. The recipe is
+/// refused when it has nothing that can be built.
 ///
 /// # Complexity
-/// O(1).
-pub fn files(_raw: &Value) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
-    Err("not written yet".to_owned())
+/// O(t * d) for t triangles and d faces around a vertex.
+pub fn files(raw: &Value) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    let clean = crate::recipe::clean_piece(raw)?;
+    let built = build(&clean);
+    let pretty = |value: &Value| {
+        serde_json::to_vec_pretty(value).map_err(|e| format!("the piece cannot be written: {e}"))
+    };
+    Ok(vec![
+        ("recipe.json", pretty(&clean)?),
+        ("measured.json", pretty(&measured(&built))?),
+        ("piece.glb", glb(&built)),
+        ("piece.stl", stl(&built)),
+    ])
 }
 
 #[cfg(test)]
