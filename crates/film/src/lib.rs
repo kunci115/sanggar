@@ -16,6 +16,7 @@ pub mod objects;
 pub mod osm;
 pub mod osm_mesh;
 pub mod osm_plan;
+pub mod outline;
 pub mod overlay;
 pub mod overture;
 pub mod recipe;

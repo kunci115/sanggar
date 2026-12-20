@@ -1123,6 +1123,39 @@ mod tests {
     }
 
     #[test]
+    fn a_swept_part_may_be_drawn_with_an_outline_of_its_own() {
+        let sweep = |profile: Value| {
+            json!({"object": "bar", "units": "mm", "parts": [{"id": "b", "shape": "sweep",
+                "size": [1, 1, 1], "at": [0, 0, 0], "path": [[0, 0, 0], [0, 0, 5]], "profile": profile}]})
+        };
+        let kept = |profile: Value| {
+            clean_piece(&sweep(profile)).unwrap_or_default()["parts"][0]["profile"].clone()
+        };
+        assert_eq!(
+            kept(
+                json!({"kind": "points", "points": [[0, 0], [4, 0], [4, 1], [9000, "x"], [1, "y"]]})
+            ),
+            json!({"kind": "round", "width": 1.0, "height": 1.0}),
+            "two usable points are not an outline"
+        );
+        let good = kept(json!({"kind": "points", "points": [[0, 0], [4, 0], [4, 9000.0], [0, 1]]}));
+        assert_eq!(good["kind"], "points");
+        assert_eq!(
+            good["points"],
+            json!([[0.0, 0.0], [4.0, 0.0], [4.0, 500.0], [0.0, 1.0]])
+        );
+        let many: Vec<Value> = (0..70).map(|i| json!([i, i % 3])).collect();
+        let long = kept(json!({"kind": "points", "points": many}));
+        assert_eq!(long["points"].as_array().map(Vec::len), Some(MOST_POINTS));
+        assert!(
+            piece_schema()["properties"]["parts"]["items"]["properties"]["profile"]["properties"]
+                .get("points")
+                .is_some()
+        );
+        assert!(PIECE_SKILL.contains("points"));
+    }
+
+    #[test]
     fn found_pictures_are_photographs_in_search_order_with_their_licence() {
         let answer = json!({"query": {"pages": {
             "9": {"index": 2, "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://x/b.jpg",

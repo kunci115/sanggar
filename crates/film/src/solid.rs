@@ -48,6 +48,8 @@ pub struct Solid {
     pub units: String,
     /// One group for each material of the recipe, in the recipe's order.
     pub groups: Vec<Group>,
+    /// The id of every part that could not be built and so is not in the piece.
+    pub left_out: Vec<String>,
 }
 
 /// The sum of two points.
@@ -801,6 +803,7 @@ pub fn build(recipe: &Value) -> Solid {
             .unwrap_or("m")
             .to_owned(),
         groups,
+        left_out: Vec::new(),
     }
 }
 
@@ -1510,5 +1513,28 @@ mod tests {
             assert!((wide - (drop + 1.0)).abs() < 0.05, "{drop}: {wide}");
             assert!(facts["lowest"].as_f64().unwrap_or(1.0).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn a_part_swept_with_a_free_outline_is_closed_and_one_that_crosses_itself_is_named() {
+        let bracket = part(
+            "sweep",
+            [1.0; 3],
+            json!({"path": [[0, 0, 0], [0, 0, 2]],
+            "profile": {"kind": "points", "points": [[0, 0], [4, 0], [4, 1], [1, 1], [1, 3], [0, 3]]}}),
+        );
+        let tie = part(
+            "sweep",
+            [1.0; 3],
+            json!({"id": "tie", "path": [[0, 0, 0], [0, 0, 2]],
+            "profile": {"kind": "points", "points": [[0, 0], [2, 2], [2, 0], [0, 2]]}}),
+        );
+        let solid = piece(json!([bracket, tie]));
+        let shell = shells(&solid).into_iter().next().unwrap_or_default();
+        assert!(closed(&shell) && shell.flat);
+        assert!((shell.volume() - 12.0).abs() < 1e-6, "{}", shell.volume());
+        assert_eq!(solid.left_out, ["tie"]);
+        assert_eq!(measured(&solid)["left_out"], json!(["tie"]));
+        assert_eq!(measured(&solid)["parts"], 1);
     }
 }
