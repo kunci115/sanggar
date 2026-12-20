@@ -1105,6 +1105,24 @@ mod tests {
     }
 
     #[test]
+    fn a_count_may_be_any_number_and_is_made_whole() {
+        let part = |count: Value| {
+            json!({"object": "row", "units": "mm", "parts": [{"id": "p", "shape": "box",
+                "size": [1, 1, 1], "at": [0, 0, 0], "repeat": {"count": count, "step": [2, 0, 0]}}]})
+        };
+        for (given, kept) in [
+            (json!(7.6), 8),
+            (json!(3.0), 3),
+            (json!(-3), 1),
+            (json!(1e9), 40),
+            (json!("many"), 1),
+        ] {
+            let clean = clean_piece(&part(given.clone())).unwrap_or_default();
+            assert_eq!(clean["parts"][0]["repeat"]["count"], kept, "{given}");
+        }
+    }
+
+    #[test]
     fn found_pictures_are_photographs_in_search_order_with_their_licence() {
         let answer = json!({"query": {"pages": {
             "9": {"index": 2, "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://x/b.jpg",

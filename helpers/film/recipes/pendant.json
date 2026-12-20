@@ -1,0 +1,311 @@
+{
+ "object": "round pendant, one stone in four claws, a bail on top",
+ "units": "mm",
+ "params": {
+  "drop": 14.0,
+  "stone": 6.0,
+  "r": "=drop / 2",
+  "cz": "=r + 0.5"
+ },
+ "guessed": [
+  "drop 14 mm",
+  "stone 6 mm"
+ ],
+ "materials": [
+  {
+   "name": "gold",
+   "color": [
+    0.9,
+    0.7,
+    0.3
+   ],
+   "rough": 0.2,
+   "metal": 1.0,
+   "glow": 0.0
+  },
+  {
+   "name": "stone",
+   "color": [
+    0.95,
+    0.95,
+    1.0
+   ],
+   "rough": 0.0,
+   "metal": 1.0,
+   "glow": 0.0
+  }
+ ],
+ "parts": [
+  {
+   "id": "frame",
+   "shape": "sweep",
+   "size": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "at": [
+    0.0,
+    0.0,
+    "=cz"
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "axis": "y",
+   "material": "gold",
+   "repeat": {
+    "count": 1,
+    "step": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "turn": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "mirror": "",
+   "coords": "polar",
+   "closed": true,
+   "smooth": false,
+   "profile": {
+    "kind": "dome",
+    "width": 1.2,
+    "height": 1.0
+   },
+   "path": [
+    [
+     0.0,
+     "=r",
+     0.0
+    ],
+    [
+     120.0,
+     "=r",
+     0.0
+    ],
+    [
+     240.0,
+     "=r",
+     0.0
+    ]
+   ]
+  },
+  {
+   "id": "centre",
+   "shape": "gem",
+   "size": [
+    "=stone",
+    "=stone",
+    "=stone * 0.6"
+   ],
+   "at": [
+    0.0,
+    0.0,
+    "=cz"
+   ],
+   "rot": [
+    -90.0,
+    0.0,
+    0.0
+   ],
+   "axis": "z",
+   "material": "stone",
+   "repeat": {
+    "count": 1,
+    "step": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "turn": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "mirror": "",
+   "cut": "brilliant"
+  },
+  {
+   "id": "claw_1",
+   "shape": "sphere",
+   "size": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "at": [
+    "=1 * (stone / 2 + 0.3)",
+    0.9,
+    "=cz + 0 * (stone / 2 + 0.3)"
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "axis": "z",
+   "material": "gold",
+   "repeat": {
+    "count": 1,
+    "step": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "turn": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "mirror": ""
+  },
+  {
+   "id": "claw_2",
+   "shape": "sphere",
+   "size": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "at": [
+    "=-1 * (stone / 2 + 0.3)",
+    0.9,
+    "=cz + 0 * (stone / 2 + 0.3)"
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "axis": "z",
+   "material": "gold",
+   "repeat": {
+    "count": 1,
+    "step": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "turn": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "mirror": ""
+  },
+  {
+   "id": "claw_3",
+   "shape": "sphere",
+   "size": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "at": [
+    "=0 * (stone / 2 + 0.3)",
+    0.9,
+    "=cz + 1 * (stone / 2 + 0.3)"
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "axis": "z",
+   "material": "gold",
+   "repeat": {
+    "count": 1,
+    "step": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "turn": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "mirror": ""
+  },
+  {
+   "id": "claw_4",
+   "shape": "sphere",
+   "size": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "at": [
+    "=0 * (stone / 2 + 0.3)",
+    0.9,
+    "=cz + -1 * (stone / 2 + 0.3)"
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "axis": "z",
+   "material": "gold",
+   "repeat": {
+    "count": 1,
+    "step": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "turn": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "mirror": ""
+  },
+  {
+   "id": "bail",
+   "shape": "torus",
+   "size": [
+    0.8,
+    3.0,
+    3.0
+   ],
+   "at": [
+    0.0,
+    0.0,
+    "=cz + r + 1.5"
+   ],
+   "rot": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "axis": "x",
+   "material": "gold",
+   "repeat": {
+    "count": 1,
+    "step": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "turn": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "mirror": ""
+  }
+ ]
+}

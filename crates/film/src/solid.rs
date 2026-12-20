@@ -1493,4 +1493,22 @@ mod tests {
         }
         assert!(files(&ring, &[("finger".to_owned(), 17.0)]).is_err());
     }
+
+    #[test]
+    fn a_pendant_is_built_whole_and_follows_its_drop() {
+        let pendant: Value =
+            serde_json::from_str(include_str!("../../../helpers/film/recipes/pendant.json"))
+                .unwrap_or_default();
+        for drop in [14.0, 20.0] {
+            let made = files(&pendant, &[("drop".to_owned(), drop)]).unwrap_or_default();
+            let facts: Value = made
+                .get(1)
+                .and_then(|(_, b)| serde_json::from_slice(b).ok())
+                .unwrap_or_default();
+            assert_eq!(facts["parts"], 7);
+            let wide = facts["size"][0].as_f64().unwrap_or(0.0);
+            assert!((wide - (drop + 1.0)).abs() < 0.05, "{drop}: {wide}");
+            assert!(facts["lowest"].as_f64().unwrap_or(1.0).abs() < 0.01);
+        }
+    }
 }
