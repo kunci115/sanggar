@@ -1736,4 +1736,41 @@ mod tests {
         assert_eq!(facts["size"], json!([10.0, 6.0, 6.0]));
         assert_eq!(facts["lowest"], 0.0);
     }
+
+    #[test]
+    fn a_swept_part_may_taper_from_one_end_to_the_other() {
+        let leg = |taper: Value| {
+            part(
+                "sweep",
+                [1.0; 3],
+                json!({"path": [[0, 0, 0], [0, 0, 6]], "taper": taper,
+                "profile": {"kind": "rect", "width": 2.0, "height": 2.0}}),
+            )
+        };
+        let volume = |taper: Value| {
+            shells(&piece(json!([leg(taper)])))
+                .first()
+                .map_or(0.0, Shell::volume)
+        };
+        // A frustum of a square: h / 3 * (a^2 + a * b + b^2).
+        assert!((volume(json!([1.0, 0.5])) - 14.0).abs() < 1e-6);
+        assert!((volume(json!([1.0, 1.0])) - 24.0).abs() < 1e-6);
+        assert!((volume(json!("thin")) - 24.0).abs() < 1e-6, "no taper");
+        assert!(volume(json!([1.0, 0.0])) > 8.0, "held at 0.05, not a point");
+        let solid = piece(json!([leg(json!([1.0, 0.5]))]));
+        assert!(closed(&shells(&solid)[0]));
+        let band = part(
+            "sweep",
+            [1.0; 3],
+            json!({"axis": "y", "coords": "polar", "closed": true, "taper": [1.0, 0.2],
+            "profile": {"kind": "rect", "width": 2.0, "height": 1.0},
+            "path": [[0, 9.0, 0], [120, 9.0, 0], [240, 9.0, 0]]}),
+        );
+        let wide = measured(&piece(json!([band])));
+        assert_eq!(
+            wide["size"],
+            json!([19.0, 2.0, 19.0]),
+            "a closed sweep ignores the taper"
+        );
+    }
 }

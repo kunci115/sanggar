@@ -1251,6 +1251,26 @@ mod tests {
     }
 
     #[test]
+    fn a_taper_is_two_factors_held_within_reason() {
+        let taper = |given: Value| {
+            let raw = json!({"object": "leg", "units": "mm", "parts": [{"id": "l", "shape": "sweep",
+                "size": [1, 1, 1], "at": [0, 0, 0], "path": [[0, 0, 0], [0, 0, 5]], "taper": given}]});
+            clean_piece(&raw).unwrap_or_default()["parts"][0]["taper"].clone()
+        };
+        assert_eq!(taper(json!([1, 0.5])), json!([1.0, 0.5]));
+        assert_eq!(taper(json!([0, 900])), json!([0.05, 20.0]));
+        for bad in [json!("thin"), json!([1]), json!([1, "x"]), Value::Null] {
+            assert_eq!(taper(bad), json!([1.0, 1.0]));
+        }
+        assert!(
+            piece_schema()["properties"]["parts"]["items"]["properties"]
+                .get("taper")
+                .is_some()
+        );
+        assert!(PIECE_SKILL.contains("taper"));
+    }
+
+    #[test]
     fn found_pictures_are_photographs_in_search_order_with_their_licence() {
         let answer = json!({"query": {"pages": {
             "9": {"index": 2, "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://x/b.jpg",
