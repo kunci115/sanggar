@@ -1611,13 +1611,13 @@ const placer = (() => {
     $("placeGo").textContent = watching ? "Making the film" : ready ? "Make the film" : "Describe the place first";
   };
   const show = async (id) => {
-    const get = async (path) => {
-      const response = await fetch(path, { headers: { Authorization: "Bearer " + token } });
-      return URL.createObjectURL(await response.blob());
-    };
-    $("placeFilm").src = $("placeDownload").href = await get(`/api/places/${id}/video`);
+    // Plain addresses of this studio, never blob: ones: the content policy only lets a
+    // player load from the studio itself, and a blob: film shows as a black box.
+    $("placeFilm").src = $("placeDownload").href = `/api/places/${id}/video?${secret()}`;
     $("placePhone").hidden = $("placeDownload").hidden = false;
-    try { $("placeSheet").src = await get(`/api/places/${id}/sheet`); $("placeSheet").hidden = false; } catch { /* no sheet */ }
+    $("placeSheet").onerror = () => ($("placeSheet").hidden = true);
+    $("placeSheet").src = `/api/places/${id}/sheet?${secret()}`;
+    $("placeSheet").hidden = false;
   };
   const follow = async (id) => {
     watching = true;
@@ -1786,9 +1786,7 @@ const comicer = (() => {
         $("comicSay").textContent = now.state === "writing" ? "Writing the scenes." : now.scene ? `Drawing and recording scene ${now.scene} of ${now.of}.` : "Getting the pictures ready.";
         await new Promise((resolve) => setTimeout(resolve, 3000));
       }
-      const video = await fetch(`/api/comics/${made.id}/video`, { headers: { Authorization: "Bearer " + token } });
-      const url = URL.createObjectURL(await video.blob());
-      $("comicFilm").src = $("comicDownload").href = url;
+      $("comicFilm").src = $("comicDownload").href = `/api/comics/${made.id}/video?${secret()}`;
       $("comicPhone").hidden = $("comicDownload").hidden = false;
       $("comicSay").textContent = "Done.";
     } catch (error) {

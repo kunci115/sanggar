@@ -1360,6 +1360,14 @@ mod tests {
     }
 
     #[test]
+    fn every_player_loads_its_film_from_the_studio_itself() {
+        // A `blob:` film does not play under the content policy: the player stays black.
+        assert!(!PAGE.contains("createObjectURL"));
+        assert!(PAGE.contains("/api/places/${id}/video?${secret()}"));
+        assert!(PAGE.contains("/api/comics/${made.id}/video?${secret()}"));
+    }
+
+    #[test]
     fn setup_lists_every_part_and_fetches_only_what_can_be_fetched() {
         let page = include_str!("../ui/index.html");
         for wanted in [
