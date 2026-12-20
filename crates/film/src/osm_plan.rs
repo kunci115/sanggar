@@ -1317,8 +1317,10 @@ fn event_spot(scene: &Value, ground: &Ground, named: &str) -> Option<Spot> {
 
 /// The camera of a wide shot of an event's spot, the `n`-th of the film: every one stands
 /// somewhere else, so no two wide shots look the same. The frame is upright and narrow, so a
-/// row of things is filmed along its length, from one end or the other, at eye height or from
-/// above; `from` and `to` are where the row begins and ends along the road.
+/// row of things is filmed along its length, from one end or the other, and always from over
+/// the heads: from eye height the row lies on the horizon, a thin band between half a frame
+/// of road and half a frame of sky. `from` and `to` are where the row begins and ends along
+/// the road.
 ///
 /// # Complexity
 /// O(D * 24 * B * n) as [`clear_spot`].
@@ -1329,10 +1331,10 @@ fn event_view(scene: &Value, spot: &Spot, n: usize, (from, to): (f64, f64)) -> O
     // The lens is a wide one: the upright frame is narrow, and the nearest thing of the row
     // must be whole in it.
     let (turn, beyond, z, lens) = match n % 4 {
-        0 => (0.25, 10.0, 1.6, 24.0),
-        1 => (std::f64::consts::PI - 0.25, 10.0, 1.5, 24.0),
-        2 => (0.40, 11.0, 7.0, 26.0),
-        _ => (std::f64::consts::PI - 0.40, 10.0, 5.0, 26.0),
+        0 => (0.25, 7.0, 4.2, 24.0),
+        1 => (std::f64::consts::PI - 0.25, 7.0, 3.4, 24.0),
+        2 => (0.40, 9.0, 7.0, 26.0),
+        _ => (std::f64::consts::PI - 0.40, 8.0, 5.5, 26.0),
     };
     let far = half + beyond;
     let target = [centre[0], centre[1], 1.0];
@@ -1350,6 +1352,30 @@ fn event_view(scene: &Value, spot: &Spot, n: usize, (from, to): (f64, f64)) -> O
         stood[2],
     ];
     Some(camera(stood, target, step, target, lens))
+}
+
+/// The most a model of a building is grown to reach the size of the real one. Grown further,
+/// a house of two floors fills a block as one wall, with windows as tall as a house.
+const GROW_MOST: f64 = 1.4;
+
+/// How much a model of a building is grown or shrunk to stand for the real one, and whether
+/// it would still be clearly smaller than it (it is then not used: see [`place_objects`]). `long` and `tall` are the length and height of what
+/// the model shows, `reach` how far across the real outline is and `real` how tall the real
+/// building is, all in metres.
+///
+/// # Complexity
+/// O(1).
+fn grown((long, tall): (f64, f64), reach: Option<f64>, real: f64) -> (f64, bool) {
+    let needed = reach.filter(|_| long > 0.0).map_or(1.0, |r| r * 0.8 / long);
+    let wide = needed.clamp(0.5, GROW_MOST);
+    // Never taller than the real building by much: a wide footprint does not make a mall a
+    // tower.
+    let grow = if tall > 0.0 {
+        wide.min(real * 1.3 / tall).max(0.4)
+    } else {
+        wide
+    };
+    (grow, needed > GROW_MOST * 1.25)
 }
 
 /// How far a camera stands from a thing it shows alone, in metres: far enough that the thing
@@ -2032,19 +2058,18 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0)
                     .max(item["size_m"].get(1).and_then(Value::as_f64).unwrap_or(0.0));
-                let wide = match reach {
-                    Some(r) if long > 0.0 => (r * 0.8 / long).clamp(0.5, 2.5),
-                    _ => 1.0,
-                };
-                // Never taller than the real building by much: a wide footprint does not
-                // make a mall a tower.
                 let tall = item["size_m"].get(2).and_then(Value::as_f64).unwrap_or(0.0);
-                let real = found.and_then(|l| l["h"].as_f64()).unwrap_or(12.0).max(6.0) * 1.3;
-                let grow = if tall > 0.0 {
-                    wide.min(real / tall).max(0.4)
-                } else {
-                    wide
-                };
+                let real = found.and_then(|l| l["h"].as_f64()).unwrap_or(12.0).max(6.0);
+                let (grow, smaller) = grown((long, tall), reach, real);
+                if smaller {
+                    // The building stays as the map draws it, at its real size.
+                    notes.push(format!(
+                        "'{name}' is shown as the map draws it: the model found for it is of \
+                         a far smaller building, and grown to the real size its windows \
+                         would be as tall as a house"
+                    ));
+                    continue;
+                }
                 replaced.push(json!([at[0], at[1]]));
                 let size =
                     |i: usize| item["size_m"].get(i).and_then(Value::as_f64).unwrap_or(8.0) * grow;
@@ -2666,6 +2691,97 @@ mod tests {
             shots.get(2).unwrap_or(&Value::Null)["camera"]["lens"],
             json!(32.0)
         );
+    }
+
+    #[test]
+    fn a_building_whose_model_is_of_a_far_smaller_one_stays_as_the_map_draws_it() {
+        // A block 80 m long on the map, and a model of a house 11 m long found for it.
+        let scene = json!({
+            "roads": [{"pts": [[-100.0, -30.0], [100.0, -30.0]], "kind": "primary", "w": 8.0}],
+            "buildings": [{"pts": [[-40.0, 0.0], [40.0, 0.0], [40.0, 20.0], [-40.0, 20.0]],
+                           "h": 20.0}],
+            "landmarks": [{"name": "Ruko Contoh", "at": [0.0, 10.0], "h": 20.0}]
+        });
+        let placed = |long: f64| {
+            let mut spec = json!({"shots": [{"id": "a", "view_used": "landmark",
+                "landmark": "Ruko Contoh", "camera": {"lens": 20.0}}], "areas": {"place": {}}});
+            let card = json!({"name": "Ruko Contoh", "place": "landmark", "file": "m.gltf",
+                "size_m": [long, long * 0.6, 9.0]});
+            let said = place_objects(&mut spec, &scene, &[card]);
+            let stood = said
+                .iter()
+                .any(|n| n.contains("stands on its map building"));
+            (stood, spec["areas"]["place"]["replaced"].clone(), said)
+        };
+        // The house is not stood there and the block is not taken away; the film says why.
+        let (stood, replaced, said) = placed(11.0);
+        assert!(
+            !stood && replaced.as_array().is_none_or(Vec::is_empty),
+            "{said:?}"
+        );
+        assert!(
+            said.iter().any(|n| n.contains("as the map draws it")),
+            "{said:?}"
+        );
+        // A model about the size of the block stands in its place.
+        let (stood, replaced, said) = placed(60.0);
+        assert!(stood, "{said:?}");
+        assert_eq!(replaced, json!([[0.0, 10.0]]));
+    }
+
+    #[test]
+    fn a_model_of_a_building_is_not_blown_up_to_fill_a_block() {
+        // Shophouses guessed 30 m long and 9 m tall, on a real block 94 m across and 21 m
+        // tall: grown 1.4 times and no more, and said to be smaller than the real one.
+        assert_eq!(grown((30.0, 9.0), Some(94.0), 21.0), (GROW_MOST, true));
+        // A model about as large as the real building is fitted to it, and nothing is said.
+        let (fit, smaller) = grown((30.0, 9.0), Some(41.0), 10.0);
+        assert!((fit - 41.0 * 0.8 / 30.0).abs() < 1e-9 && !smaller, "{fit}");
+        // Never much taller than the real building, and never under 0.4 of its own size.
+        assert_eq!(grown((20.0, 60.0), Some(20.0), 30.0).0, 30.0 * 1.3 / 60.0);
+        assert_eq!(grown((20.0, 60.0), Some(20.0), 12.0).0, 0.4);
+        // With no outline on the map, or no size of its own, the model keeps its size.
+        assert_eq!(grown((30.0, 9.0), None, 21.0), (1.0, false));
+        assert_eq!(grown((0.0, 0.0), Some(94.0), 21.0), (1.0, false));
+    }
+
+    #[test]
+    fn a_wide_view_of_an_event_looks_down_on_the_row_from_over_the_heads() {
+        let scene = json!({"buildings": [], "roads": []});
+        let spot = Spot {
+            road: vec![[0.0, 0.0], [100.0, 0.0]],
+            width: 6.0,
+            here: 50.0,
+            side: 1.0,
+        };
+        let stood: Vec<[f64; 3]> = (0..4)
+            .filter_map(|n| event_view(&scene, &spot, n, (40.0, 60.0)))
+            .filter_map(|view| {
+                let at = |i: usize| {
+                    view["from"]
+                        .get(i)
+                        .and_then(Value::as_f64)
+                        .map(|v| v / SCALE)
+                };
+                Some([at(0)?, at(1)?, at(2)?])
+            })
+            .collect();
+        assert_eq!(stood.len(), 4);
+        let (middle, _) = spot.middle(40.0, 60.0).unwrap_or_default();
+        for at in &stood {
+            // Over the heads: the row runs up the upright frame instead of lying on its
+            // horizon under half a frame of road.
+            assert!(at[2] >= 3.0, "{at:?}");
+            // Near: the row is 20 m long, and its near end is within 9 m of the lens.
+            let far = (at[0] - middle[0]).hypot(at[1] - middle[1]);
+            assert!((16.9..=19.1).contains(&far), "{far}");
+        }
+        // No two wide views of a film stand at the same place.
+        for (i, a) in stood.iter().enumerate() {
+            for b in stood.iter().skip(i + 1) {
+                assert!((a[0] - b[0]).hypot(a[1] - b[1]) > 2.0, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]

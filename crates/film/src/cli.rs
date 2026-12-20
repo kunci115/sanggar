@@ -378,7 +378,17 @@ pub fn film_objects(direction: &Value, library: &Path) -> FilmObjects {
         // A recipe is its folder's recipe.json; a ready-made model names its own file.
         let own = item.get("file").and_then(Value::as_str).map(str::to_owned);
         let file = own.map_or_else(|| folder.join("recipe.json"), |f| folder.join(f));
+        // A ready-made model has proportions of its own: the film is planned with the size
+        // the model really has once it is fitted, not with the size its thing is said to have.
+        let real = (item.get("kind").and_then(Value::as_str) == Some("model"))
+            .then(|| crate::shape::extents(&file))
+            .flatten()
+            .zip(stated_size(&item))
+            .map(|(shape, stated)| crate::shape::fitted(stated, shape));
         if let Some(fields) = item.as_object_mut() {
+            if let Some(real) = real {
+                fields.insert("size_m".to_owned(), json!(real));
+            }
             fields.insert("file".to_owned(), json!(file.display().to_string()));
             // Where it stands is this film's choice: the same car waits at every kerb of one
             // film and stands once at the spot of the event in another.
@@ -389,6 +399,15 @@ pub fn film_objects(direction: &Value, library: &Path) -> FilmObjects {
         held.items.push(item);
     }
     held
+}
+
+/// The size a card says its thing has, in metres: `None` unless it gives three numbers.
+///
+/// # Complexity
+/// O(1).
+fn stated_size(card: &Value) -> Option<[f64; 3]> {
+    let side = |i: usize| card.get("size_m")?.get(i)?.as_f64();
+    Some([side(0)?, side(1)?, side(2)?])
 }
 
 /// The folder name of an object in the library: its name in lower case, with a dash for
@@ -408,6 +427,53 @@ pub fn object_slug(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_film_is_planned_with_the_size_a_ready_made_model_really_has() {
+        let library =
+            std::env::temp_dir().join(format!("sanggar_film_shape_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&library);
+        let house = library.join("row-of-shops");
+        let _ = fs::create_dir_all(&house);
+        // A house as tall as it is long (glTF counts y as up), kept as a row of shops 30 m
+        // long and 9 m tall.
+        let model = json!({
+            "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"min": [0.0, 0.0, 0.0], "max": [1.5, 1.25, 1.5]}]
+        });
+        let _ = fs::write(house.join("scene.gltf"), model.to_string());
+        let _ = fs::write(
+            house.join("object.json"),
+            r#"{"name": "Row of shops", "kind": "model", "file": "scene.gltf",
+                "size_m": [30.0, 12.0, 9.0]}"#,
+        );
+        // A drawn thing keeps the size its card gives: that one was measured as built.
+        let drawn = library.join("police-line");
+        let _ = fs::create_dir_all(&drawn);
+        let _ = fs::write(
+            drawn.join("object.json"),
+            r#"{"name": "police line", "good": true, "size_m": [5.0, 0.1, 1.2]}"#,
+        );
+        let direction = json!({"objects": [
+            {"name": "Row of shops", "place": "landmark"}, {"name": "police line"}]});
+        let held = film_objects(&direction, &library);
+        let size = |i: usize| held.items.get(i).map(|item| item["size_m"].clone());
+        assert_eq!(
+            size(0),
+            Some(json!([10.8, 10.8, 9.0])),
+            "by its height, not 30 m long"
+        );
+        assert_eq!(size(1), Some(json!([5.0, 0.1, 1.2])));
+        // A model whose file cannot be read is planned with the size its card gives.
+        let _ = fs::remove_file(house.join("scene.gltf"));
+        let held = film_objects(&direction, &library);
+        assert_eq!(
+            held.items.first().map(|item| item["size_m"].clone()),
+            Some(json!([30.0, 12.0, 9.0]))
+        );
+        let _ = fs::remove_dir_all(&library);
+    }
 
     #[test]
     fn a_film_takes_from_the_library_only_what_its_director_asked_for() {
