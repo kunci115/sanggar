@@ -640,6 +640,103 @@ fn sweep(part: &Value) -> Shell {
     lofted(&rings, closed, flat, &cap)
 }
 
+/// How many sides a turned shape is drawn with.
+const TURNED_SIDES: usize = 48;
+
+/// A shape turned about the part's axis from its `outline` of [radius, height] points,
+/// heights counted from the origin. A point on the axis is one vertex (a pole), not a
+/// ring of coincident ones; an open outline is closed to the axis by a disc at each end that
+/// is not already a point; a closed one is joined last to first and has no ends.
+///
+/// # Complexity
+/// O(n * TURNED_SIDES) for n outline points, times [`SPAN_STEPS`] when it is smooth.
+fn lathe(part: &Value) -> Shell {
+    let flag = |key: &str| part.get(key).and_then(Value::as_bool) == Some(true);
+    let closed = flag("closed");
+    let given: Vec<Point> = part
+        .get("outline")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            let at = |i: usize| p.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+            [at(0).max(0.0), at(1), 0.0]
+        })
+        .collect();
+    let curve = if flag("smooth") {
+        rounded(&given, closed)
+    } else {
+        given
+    };
+    let n = curve.len();
+    if n < 2 {
+        return Shell::default();
+    }
+    let (mut positions, mut first, mut pole) = (Vec::new(), Vec::new(), Vec::new());
+    for &[r, h, _] in &curve {
+        first.push(positions.len());
+        let on_axis = r < 1e-9;
+        pole.push(on_axis);
+        if on_axis {
+            positions.push([0.0, 0.0, h]);
+        } else {
+            positions.extend((0..TURNED_SIDES).map(|k| {
+                let (sin, cos) = (2.0 * PI * k as f64 / TURNED_SIDES as f64).sin_cos();
+                [r * cos, r * sin, h]
+            }));
+        }
+    }
+    let at = |i: usize, k: usize| {
+        let base = first.get(i).copied().unwrap_or(0);
+        if pole.get(i) == Some(&true) {
+            base
+        } else {
+            base + k % TURNED_SIDES
+        }
+    };
+    let on = |i: usize| pole.get(i) == Some(&true);
+    let mut triangles = Vec::new();
+    for i in 0..if closed { n } else { n - 1 } {
+        let j = (i + 1) % n;
+        for k in 0..TURNED_SIDES {
+            let (a, b, c, d) = (at(i, k), at(i, k + 1), at(j, k + 1), at(j, k));
+            match (on(i), on(j)) {
+                (false, false) => triangles.extend([[a, b, c], [a, c, d]]),
+                (true, false) => triangles.push([a, c, d]),
+                (false, true) => triangles.push([a, b, c]),
+                (true, true) => {}
+            }
+        }
+    }
+    if !closed {
+        for (end, start) in [(0, true), (n - 1, false)] {
+            if on(end) {
+                continue;
+            }
+            let height = curve.get(end).map_or(0.0, |p| p[1]);
+            let centre = positions.len();
+            positions.push([0.0, 0.0, height]);
+            for k in 0..TURNED_SIDES {
+                let (a, b) = (at(end, k), at(end, k + 1));
+                triangles.push(if start {
+                    [centre, b, a]
+                } else {
+                    [centre, a, b]
+                });
+            }
+        }
+    }
+    let axis = axis_of(part);
+    Shell {
+        positions: positions
+            .into_iter()
+            .map(|p| fitted(p, axis, [1.0; 3]))
+            .collect(),
+        triangles,
+        flat: false,
+    }
+}
+
 /// A ring about the part's axis: the size along the axis is its thickness, the larger of the
 /// other two its outer diameter.
 ///
@@ -752,6 +849,7 @@ fn shell_of(part: &Value) -> Option<Shell> {
         shape @ ("box" | "cylinder" | "cone" | "sphere") => simple(shape, part),
         "torus" => torus(part),
         "sweep" => sweep(part),
+        "lathe" => lathe(part),
         "gem" => gem(part),
         _ => return None,
     };

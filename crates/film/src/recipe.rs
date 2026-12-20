@@ -13,7 +13,9 @@ use serde_json::{Value, json};
 /// The shapes the builder of a film's objects can make.
 pub const SHAPES: [&str; 5] = ["box", "cylinder", "sphere", "cone", "text"];
 /// The shapes a piece may be made of (see [`crate::solid`], which builds them).
-pub const PIECE_SHAPES: [&str; 7] = ["box", "cylinder", "sphere", "cone", "torus", "sweep", "gem"];
+pub const PIECE_SHAPES: [&str; 8] = [
+    "box", "cylinder", "sphere", "cone", "torus", "sweep", "lathe", "gem",
+];
 /// The outlines a swept part may have.
 pub const PROFILES: [&str; 4] = ["rect", "round", "dome", "points"];
 /// The most parts one object may have.
@@ -47,7 +49,7 @@ its true size: a piece of jewellery, a small product, a component. Set `units` t
 (millimetres) for anything that fits in a hand, else \"m\". Z is up, the piece stands on z = 0 \
 centred on the origin and its front faces -Y. Use real sizes: a ring has an inner diameter of \
 15 to 21 mm, a band 1.5 to 2.5 mm thick, claws of wire 0.7 to 1 mm thick. Each part is a box, \
-cylinder, sphere, cone, torus, sweep or gem. `size` is the full extent on x, y, z before \
+cylinder, sphere, cone, torus, sweep, lathe or gem. `size` is the full extent on x, y, z before \
 rotation; a cylinder or cone runs along `axis` and its other two sizes are its diameter. A \
 torus is a ring about `axis`: its size along the axis is the thickness of the ring, the other \
 two its outer diameter. A sweep draws a `profile` (rect, round or dome, with a width and a \
@@ -58,7 +60,10 @@ itself, for a bracket or a plate) along a \
 rounds the corners. With `coords` \"polar\" every point is an angle in degrees about `axis`, \
 a radius and a distance along the axis, and the path runs in arcs between the points: two \
 points make a curved strand, a closed path a band. The angle starts at +z and turns towards \
-+x about the y axis, at +x towards +y about z, at +y towards +z about x. A gem is a cut stone \
++x about the y axis, at +x towards +y about z, at +y towards +z about x. A lathe turns an `outline` of [radius, height] points about `axis` through `at`, heights \
+measured from `at`: an open outline is closed to the axis at both ends (a vase, a knob, a \
+bottle), a `closed` one is a ring with that section (the wall of a cup); `smooth` rounds it, \
+and `size` is not used. A gem is a cut stone \
 with facets, its flat table facing +z before rotation and `size` its width, length and depth. \
 `at` is the centre of a part (the point a path is measured from, for a sweep). `rot` is \
 degrees about x, y, z. Use `repeat` for equal parts: the count, the step between them and, \
@@ -163,6 +168,7 @@ fn schema_of(shapes: &[&str], piece: bool) -> Value {
             "properties": {"kind": {"type": "string", "enum": PROFILES},
                 "width": {"type": "number"}, "height": {"type": "number"},
                 "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}}},
+        "outline": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
         "cut": {"type": "string", "enum": ["brilliant"]}});
     if let (Some(part), Some(more)) = (
         schema
@@ -359,7 +365,7 @@ fn clean_profile(profile: Option<&Value>, limits: &Limits) -> Value {
     clean
 }
 
-/// What only one shape has: the path and outline of a sweep, the cut of a gem. `None` for a
+/// What only one shape has: the path and outline of a sweep, the outline of a lathe, the cut of a gem. `None` for a
 /// sweep whose path has fewer than two points, which cannot be drawn.
 ///
 /// # Complexity
@@ -375,6 +381,29 @@ fn shape_fields(part: &Value, shape: &str, limits: &Limits) -> Option<Value> {
                     "closed": flag("closed"), "smooth": flag("smooth"),
                     "profile": clean_profile(part.get("profile"), limits), "path": path})
             })
+        }
+        "lathe" => {
+            let outline: Vec<Value> = part
+                .get("outline")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|p| {
+                    let p = p.as_array().filter(|p| p.len() == 2)?;
+                    let (r, h) = (p.first()?.as_f64()?, p.get(1)?.as_f64()?);
+                    (r.is_finite() && h.is_finite()).then(|| {
+                        json!([
+                            r.clamp(0.0, limits.reach),
+                            h.clamp(-limits.reach, limits.reach)
+                        ])
+                    })
+                })
+                .take(MOST_POINTS)
+                .collect();
+            let flag = |key: &str| part.get(key).and_then(Value::as_bool) == Some(true);
+            (outline.len() >= 2).then(
+                || json!({"outline": outline, "closed": flag("closed"), "smooth": flag("smooth")}),
+            )
         }
         "gem" => Some(json!({"cut": "brilliant"})),
         _ => Some(json!({})),
