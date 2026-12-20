@@ -1929,4 +1929,65 @@ mod tests {
             "row0 made 1600; row1 was cut short"
         );
     }
+
+    #[test]
+    fn copies_are_set_along_a_path_and_stand_away_from_its_axis() {
+        let studs = |along: Value| {
+            part(
+                "cone",
+                [1.0, 1.0, 2.0],
+                json!({"repeat": {"count": 1, "step": [0, 0, 0], "along": along}}),
+            )
+        };
+        let arc = |more: Value| {
+            let mut a =
+                json!({"coords": "polar", "axis": "y", "path": [[0, 10.0, 0], [90, 10.0, 0]]});
+            if let (Some(a), Some(m)) = (a.as_object_mut(), more.as_object()) {
+                a.extend(m.clone());
+            }
+            a
+        };
+        // A quarter of a circle of radius 10 is 15.708 long.
+        for (more, copies) in [
+            (json!({"spacing": 2.0}), 8),
+            (json!({"count": 5}), 5),
+            (json!({"spacing": 100.0}), 1),
+            (json!({"spacing": 0.05}), 200),
+        ] {
+            let solid = piece(json!([studs(arc(more.clone()))]));
+            assert_eq!(shells(&solid).len(), copies, "{more}");
+            for shell in shells(&solid) {
+                let tip = shell
+                    .positions
+                    .iter()
+                    .map(|p| p[0].hypot(p[2]))
+                    .fold(0.0, f64::max);
+                assert!(
+                    (tip - 11.0).abs() < 0.01,
+                    "the tip points away from the axis: {tip}"
+                );
+                assert!(closed(&shell) && shell.volume() > 0.0);
+            }
+        }
+        let one = shells(&piece(json!([studs(arc(json!({"spacing": 100.0})))])));
+        let sum = one[0]
+            .positions
+            .iter()
+            .fold([0.0; 3], |a, p| [a[0] + p[0], a[1] + p[1], a[2] + p[2]]);
+        assert!(
+            (sum[0] - sum[2]).abs() < 1e-6,
+            "the one copy is at 45 degrees"
+        );
+        let moved = part(
+            "cone",
+            [1.0, 1.0, 2.0],
+            json!({"at": [0, 0, 5], "repeat": {"count": 1, "step": [0, 0, 0],
+                "along": arc(json!({"count": 2}))}}),
+        );
+        assert_eq!(
+            measured(&piece(json!([moved])))["lowest"],
+            4.5,
+            "the part's `at` moves every copy"
+        );
+    }
 }

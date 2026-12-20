@@ -2,6 +2,7 @@
 //! thing a beat names must be built and present in its shot, and only then are the real
 //! map, the voice, the captions and the final cut made. Blender (Python) only draws frames.
 
+pub mod along;
 pub mod assemble;
 pub mod beats;
 pub mod cli;

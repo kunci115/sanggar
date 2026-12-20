@@ -24,6 +24,8 @@ pub const MOST_PARTS: usize = 80;
 pub const MOST_POINTS: usize = 64;
 /// The most groups of parts a piece may have.
 pub const MOST_GROUPS: usize = 16;
+/// The most copies of a part that are set along a path.
+pub const MOST_COPIES: usize = 200;
 
 /// What the model is told before it writes a recipe.
 pub const RECIPE_SKILL: &str = "You design one real-world object as a recipe of simple 3D parts \
@@ -1410,6 +1412,48 @@ mod tests {
         );
         assert!(recipe_schema()["properties"].get("groups").is_none());
         assert!(PIECE_SKILL.contains("group"));
+    }
+
+    #[test]
+    fn copies_along_a_path_are_cleaned_like_a_path() {
+        let along = |value: Value| {
+            let raw = json!({"object": "r", "units": "mm", "parts": [{"id": "s", "shape": "cone",
+                "size": [1, 1, 1], "at": [0, 0, 0], "repeat": {"count": 1, "step": [0, 0, 0], "along": value}}]});
+            clean_piece(&raw).unwrap_or_default()["parts"][0]["repeat"]["along"].clone()
+        };
+        let good = along(
+            json!({"coords": "polar", "axis": "y", "closed": true, "path": [[0, 10, 0], [90, 10, 0], [9000, 10, "x"]],
+            "spacing": 0.001, "count": 9000}),
+        );
+        assert_eq!(good["coords"], "polar");
+        assert_eq!(good["axis"], "y");
+        assert_eq!(good["closed"], true);
+        assert_eq!(good["smooth"], false);
+        assert_eq!(good["path"], json!([[0.0, 10.0, 0.0], [90.0, 10.0, 0.0]]));
+        assert_eq!(good["spacing"], 0.05, "a spacing is held within a size");
+        assert_eq!(good["count"], MOST_COPIES);
+        let counted =
+            along(json!({"path": [[0, 0, 0], [1, 0, 0]], "spacing": "wide", "count": 2.6}));
+        assert_eq!(
+            (
+                &counted["coords"],
+                &counted["axis"],
+                &counted["spacing"],
+                &counted["count"]
+            ),
+            (&json!("xyz"), &json!("z"), &json!(0.0), &json!(3))
+        );
+        assert!(
+            along(json!({"path": [[0, 0, 0]], "count": 3})).is_null(),
+            "one point is no path"
+        );
+        assert!(along(json!("far")).is_null());
+        assert!(
+            piece_schema()["properties"]["parts"]["items"]["properties"]["repeat"]["properties"]
+                .get("along")
+                .is_some()
+        );
+        assert!(PIECE_SKILL.contains("along"));
     }
 
     #[test]
