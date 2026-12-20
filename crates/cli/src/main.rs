@@ -1518,20 +1518,22 @@ fn make(args: &[String]) -> Result<String, String> {
 /// `film piece <recipe.json> <out>`: a piece (a ring, a small product) built in Rust from its
 /// recipe. Writes the cleaned recipe, what was measured, the glTF binary with its materials
 /// and the STL in the recipe's unit; then Blender draws it from three sides, unless
-/// `--no-pictures` is given. Blender only draws: the shapes are made here.
+/// `--no-pictures` is given. Blender only draws: the shapes are made here. `--set name=number`
+/// gives a parameter of the recipe another value (`--set inner_diameter=18`).
 ///
 /// # Complexity
 /// O(t * d) for t triangles and d faces around a vertex, plus one run of Blender.
 fn piece(args: &[String]) -> Result<String, String> {
     let word = |i: usize| {
         args.get(i)
-            .ok_or("usage: film piece <recipe.json> <out> [--no-pictures]")
+            .ok_or("usage: film piece <recipe.json> <out> [--set name=number] [--no-pictures]")
     };
     let (file, out) = (PathBuf::from(word(1)?), PathBuf::from(word(2)?));
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let raw: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-    let made = sanggar_film::solid::files(&raw)?;
+    let set = sanggar_film::formula::settings(args)?;
+    let made = sanggar_film::solid::files(&raw, &set)?;
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut said = out.join("piece.glb").display().to_string();
     for (name, bytes) in &made {

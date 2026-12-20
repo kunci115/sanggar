@@ -1094,6 +1094,7 @@ mod tests {
         let ring: Value =
             serde_json::from_str(include_str!("../../../helpers/film/recipes/ring.json"))
                 .unwrap_or_default();
+        let ring = crate::formula::resolved(&ring, &[]).unwrap_or_default();
         let clean = clean_piece(&ring).unwrap_or_default();
         assert_eq!(clean["units"], "mm");
         assert_eq!(

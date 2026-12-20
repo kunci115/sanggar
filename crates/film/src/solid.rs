@@ -958,13 +958,20 @@ pub fn stl(solid: &Solid) -> Vec<u8> {
 }
 
 /// Every file a piece is handed over as, by name: the recipe as cleaned, what was measured
-/// of it, the glTF binary with its materials and the STL in the recipe's unit. The recipe is
-/// refused when it has nothing that can be built.
+/// of it, the glTF binary with its materials and the STL in the recipe's unit. The recipe's
+/// parameters are settled first, `set` taking the place of what it says (see
+/// [`crate::formula::resolved`]); the recipe that is written has them as plain numbers. The
+/// recipe is refused when a formula cannot be worked out or it has nothing that can be built.
 ///
 /// # Complexity
-/// O(t * d) for t triangles and d faces around a vertex.
-pub fn files(raw: &Value) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
-    let clean = crate::recipe::clean_piece(raw)?;
+/// O(v * c * log p + t * d) for v values in the recipe, formulas of c characters, p
+/// parameters, t triangles and d faces around a vertex.
+pub fn files(raw: &Value, set: &[(String, f64)]) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    let settled = crate::formula::resolved(raw, set)?;
+    let mut clean = crate::recipe::clean_piece(&settled)?;
+    if let (Some(fields), Some(params)) = (clean.as_object_mut(), settled.get("params")) {
+        fields.insert("params".to_owned(), params.clone());
+    }
     let built = build(&clean);
     let pretty = |value: &Value| {
         serde_json::to_vec_pretty(value).map_err(|e| format!("the piece cannot be written: {e}"))
@@ -1368,7 +1375,8 @@ mod tests {
         let ring: Value =
             serde_json::from_str(include_str!("../../../helpers/film/recipes/ring.json"))
                 .unwrap_or_default();
-        let solid = build(&clean_piece(&ring).unwrap_or_default());
+        let settled = crate::formula::resolved(&ring, &[]).unwrap_or_default();
+        let solid = build(&clean_piece(&settled).unwrap_or_default());
         let facts = measured(&solid);
         let size: Vec<f64> = facts["size"]
             .as_array()
@@ -1410,7 +1418,7 @@ mod tests {
         let ring: Value =
             serde_json::from_str(include_str!("../../../helpers/film/recipes/ring.json"))
                 .unwrap_or_default();
-        let made = files(&ring).unwrap_or_default();
+        let made = files(&ring, &[]).unwrap_or_default();
         let names: Vec<&str> = made.iter().map(|(name, _)| *name).collect();
         assert_eq!(
             names,
@@ -1428,10 +1436,61 @@ mod tests {
             made.get(3).map(|(_, b)| b.len()),
             Some(84 + 50 * read(1)["triangles"].as_u64().unwrap_or(0) as usize)
         );
-        let nothing = files(&json!({"object": "air", "units": "mm", "parts": []}));
+        let nothing = files(&json!({"object": "air", "units": "mm", "parts": []}), &[]);
         assert!(
             nothing.is_err(),
             "a recipe with nothing to build is refused"
         );
+    }
+
+    #[test]
+    fn the_ring_follows_the_size_of_the_finger_it_is_set_to() {
+        let ring: Value =
+            serde_json::from_str(include_str!("../../../helpers/film/recipes/ring.json"))
+                .unwrap_or_default();
+        let mut gold_before = 0.0;
+        for inner in [14.0, 16.5, 19.0, 22.0] {
+            let set = [("inner_diameter".to_owned(), inner)];
+            let made = files(&ring, &set).unwrap_or_default();
+            let read = |i: usize| -> Value {
+                made.get(i)
+                    .and_then(|(_, bytes)| serde_json::from_slice(bytes).ok())
+                    .unwrap_or_default()
+            };
+            let (recipe, facts) = (read(0), read(1));
+            assert_eq!(recipe["params"]["inner_diameter"], inner);
+            let size: Vec<f64> = facts["size"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_f64)
+                .collect();
+            // The band is 1.5 thick on both sides; the head rides up with the top of the band.
+            assert!((size[0] - (inner + 3.0)).abs() < 0.05, "{inner}: {size:?}");
+            assert!(
+                (size[1] - 9.57).abs() < 0.1,
+                "the head keeps its size: {size:?}"
+            );
+            assert!((size[2] - (inner + 6.955)).abs() < 0.1, "{inner}: {size:?}");
+            assert_eq!(facts["parts"], 46);
+            let gold = facts["volume_of_parts"]["rose_gold"]
+                .as_f64()
+                .unwrap_or(0.0);
+            assert!(gold > gold_before, "a wider ring takes more gold: {gold}");
+            gold_before = gold;
+            for shell in build(&recipe).groups.iter().flat_map(|g| &g.shells) {
+                assert!(closed(shell) && shell.volume() > 0.0);
+            }
+            // The inside of the band is the finger: nothing of the band comes nearer its axis.
+            let band = build(&recipe).groups[0].shells[0].clone();
+            let centre = inner / 2.0 + 1.5;
+            let nearest = band
+                .positions
+                .iter()
+                .map(|p| p[0].hypot(p[2] - centre))
+                .fold(f64::INFINITY, f64::min);
+            assert!((nearest - inner / 2.0).abs() < 0.02, "{inner}: {nearest}");
+        }
+        assert!(files(&ring, &[("finger".to_owned(), 17.0)]).is_err());
     }
 }
