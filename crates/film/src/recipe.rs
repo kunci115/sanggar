@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 pub const SHAPES: [&str; 5] = ["box", "cylinder", "sphere", "cone", "text"];
 /// The most parts one object may have.
 pub const MOST_PARTS: usize = 80;
+/// The most points the path of one swept part may have.
+pub const MOST_POINTS: usize = 64;
 
 /// What the model is told before it writes a recipe.
 pub const RECIPE_SKILL: &str = "You design one real-world object as a recipe of simple 3D parts \
@@ -699,6 +701,144 @@ mod tests {
         let bare = json!({"parts": [{"id": "a", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0.5], "material": "?"}]});
         let clean = clean_recipe(&bare).unwrap_or_default();
         assert_eq!(clean["parts"][0]["material"], "plain");
+    }
+
+    #[test]
+    fn a_small_piece_is_measured_in_millimetres() {
+        let part = |size: Value, at: Value| json!({"id": "p", "shape": "box", "size": size, "at": at, "material": "gold"});
+        let gold = json!([{"name": "gold", "color": [0.9, 0.7, 0.3]}]);
+        let piece = clean_recipe(&json!({"object": "ring", "units": "mm", "materials": gold,
+            "parts": [part(json!([2.2, 0.8, 300.0]), json!([0, 0, 300.0])),
+                part(json!([0.001, 9000.0, 1.0]), json!([0, -9000.0, 0]))]}))
+        .unwrap_or_default();
+        assert_eq!(piece["units"], "mm");
+        assert_eq!(
+            piece["parts"][0]["size"],
+            json!([2.2, 0.8, 300.0]),
+            "a wire of 0.8 mm and a length of 300 mm are both kept"
+        );
+        assert_eq!(piece["parts"][0]["at"], json!([0.0, 0.0, 300.0]));
+        assert_eq!(piece["parts"][1]["size"], json!([0.05, 500.0, 1.0]));
+        assert_eq!(piece["parts"][1]["at"], json!([0.0, -500.0, 0.0]));
+        // A film object stays in metres, with the limits it had; so does an unknown unit.
+        for units in [json!("m"), json!("inch"), Value::Null] {
+            let prop = clean_recipe(&json!({"object": "lamp", "units": units, "materials": gold,
+                "parts": [part(json!([0.0015, 0.1, 300.0]), json!([0, 0, 2.0]))]}))
+            .unwrap_or_default();
+            assert_eq!(prop["units"], "m");
+            assert_eq!(prop["parts"][0]["size"], json!([0.005, 0.1, 80.0]));
+        }
+        assert_eq!(
+            recipe_schema()["properties"]["units"]["enum"],
+            json!(["m", "mm"])
+        );
+    }
+
+    #[test]
+    fn a_part_may_be_swept_along_a_path_or_be_a_ring_or_a_cut_stone() {
+        let many: Vec<Value> = (0..70).map(|i| json!([i, 0, 0])).collect();
+        let sweep = |id: &str, more: Value| {
+            let mut part = json!({"id": id, "shape": "sweep", "size": [1, 1, 1], "at": [0, 0, 9.75], "material": "gold"});
+            if let (Some(part), Some(more)) = (part.as_object_mut(), more.as_object()) {
+                part.extend(more.clone());
+            }
+            part
+        };
+        let raw = json!({"object": "ring", "units": "mm", "materials": [{"name": "gold", "color": [0.9, 0.7, 0.3]}],
+            "parts": [
+                sweep("band", json!({"axis": "y", "coords": "polar", "closed": true,
+                    "profile": {"kind": "dome", "width": 2.2, "height": 1.5},
+                    "path": [[0, 9.0, 0], [120, 9.0, 0], [9000, 9000.0, "x"], [240, 9.0, 0]]})),
+                sweep("claw", json!({"smooth": true, "profile": {"kind": "star", "width": 0.001},
+                    "path": [[0, 0, 0], [0, 0, 2], [0.5, 0, 3]]})),
+                sweep("point", json!({"path": [[0, 0, 0]]})),
+                sweep("long", json!({"path": many})),
+                {"id": "via", "shape": "torus", "size": [1.72, 1.72, 0.48], "at": [0, 0, 20], "material": "gold"},
+                {"id": "stone", "shape": "gem", "size": [5.6, 8.0, 3.37], "at": [0, 0, 21.5], "material": "gold", "cut": "pear"}]});
+        let clean = clean_recipe(&raw).unwrap_or_default();
+        let parts = clean["parts"].as_array().cloned().unwrap_or_default();
+        let ids: Vec<&str> = parts.iter().filter_map(|p| p["id"].as_str()).collect();
+        assert_eq!(
+            ids,
+            ["band", "claw", "long", "via", "stone"],
+            "a path of one point cannot be swept"
+        );
+        let band = &parts[0];
+        assert_eq!(
+            (&band["coords"], &band["closed"], &band["smooth"]),
+            (&json!("polar"), &json!(true), &json!(false))
+        );
+        assert_eq!(
+            band["path"],
+            json!([[0.0, 9.0, 0.0], [120.0, 9.0, 0.0], [240.0, 9.0, 0.0]]),
+            "a point that is not three numbers is left out"
+        );
+        assert_eq!(
+            band["profile"],
+            json!({"kind": "dome", "width": 2.2, "height": 1.5})
+        );
+        let claw = &parts[1];
+        assert_eq!(
+            (&claw["coords"], &claw["closed"], &claw["smooth"]),
+            (&json!("xyz"), &json!(false), &json!(true))
+        );
+        assert_eq!(
+            claw["profile"],
+            json!({"kind": "round", "width": 0.05, "height": 1.0}),
+            "an unknown profile is round, a missing side has the usual size, a hair is thickened"
+        );
+        assert_eq!(parts[2]["path"].as_array().map(Vec::len), Some(MOST_POINTS));
+        assert_eq!(parts[4]["cut"], "brilliant", "the one cut there is");
+        assert!(parts[3].get("path").is_none() && parts[3].get("cut").is_none());
+    }
+
+    #[test]
+    fn a_repeated_part_may_turn_about_the_object_at_every_step() {
+        let raw = json!({"object": "ring", "units": "mm", "materials": [{"name": "gold", "color": [0.9, 0.7, 0.3]}],
+            "parts": [
+                {"id": "shoulder", "shape": "box", "size": [1, 1, 1], "at": [5, 0, 9], "material": "gold",
+                 "repeat": {"count": 2, "step": [0, 0, 0], "turn": [0, 0, 180]}},
+                {"id": "plain", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 1], "material": "gold",
+                 "repeat": {"count": 3, "step": [1, 0, 0], "turn": [0, 9000, "x"]}}]});
+        let clean = clean_recipe(&raw).unwrap_or_default();
+        assert_eq!(
+            clean["parts"][0]["repeat"]["turn"],
+            json!([0.0, 0.0, 180.0])
+        );
+        assert_eq!(
+            clean["parts"][1]["repeat"]["turn"],
+            json!([0.0, 360.0, 0.0])
+        );
+    }
+
+    #[test]
+    fn the_model_is_told_every_shape_the_builder_can_make() {
+        assert_eq!(SHAPES.len(), 8);
+        for shape in SHAPES {
+            assert!(RECIPE_SKILL.contains(shape), "{shape} is not explained");
+        }
+        for word in ["polar", "profile", "turn", "millimetres"] {
+            assert!(RECIPE_SKILL.contains(word), "{word} is not explained");
+        }
+        let part = &recipe_schema()["properties"]["parts"]["items"]["properties"];
+        for field in ["path", "coords", "closed", "smooth", "profile", "cut"] {
+            assert!(part.get(field).is_some(), "{field} is not in the schema");
+        }
+        assert!(part["repeat"]["properties"].get("turn").is_some());
+    }
+
+    #[test]
+    fn the_ring_that_ships_as_an_example_is_a_recipe_the_builder_takes_whole() {
+        let ring: Value =
+            serde_json::from_str(include_str!("../../../helpers/film/recipes/ring.json"))
+                .unwrap_or_default();
+        let clean = clean_recipe(&ring).unwrap_or_default();
+        assert_eq!(clean["units"], "mm");
+        assert_eq!(
+            clean["parts"], ring["parts"],
+            "cleaning changes nothing: every part, size and path is within what the builder makes"
+        );
+        assert_eq!(clean["materials"], ring["materials"]);
     }
 
     #[test]
