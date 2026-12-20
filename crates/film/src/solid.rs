@@ -4,10 +4,22 @@
 //! files a piece is handed over as (a glTF binary with its materials, an STL to print) and
 //! what is measured of it. Nothing here reads or writes a file: the caller keeps the bytes.
 
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
 use serde_json::{Value, json};
 
 /// A place or a direction: x, y, z.
 type Point = [f64; 3];
+
+/// How many sides a round thing is drawn with.
+const SIDES: usize = 24;
+/// How many degrees of a polar path one step covers.
+const ARC_STEP: f64 = 2.0;
+/// How many steps round one span of a smooth path.
+const SPAN_STEPS: usize = 8;
+/// Faces that meet at less than this many degrees are shaded as one curved surface.
+const CREASE: f64 = 40.0;
 
 /// One part as built: a closed surface of triangles.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -38,46 +50,911 @@ pub struct Solid {
     pub groups: Vec<Group>,
 }
 
-impl Shell {
-    /// What the shell encloses. Not measured yet.
-    ///
-    /// # Complexity
-    /// O(1).
-    pub fn volume(&self) -> f64 {
-        0.0
+/// The sum of two points.
+///
+/// # Complexity
+/// O(1).
+fn add(a: Point, b: Point) -> Point {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+/// From `b` to `a`.
+///
+/// # Complexity
+/// O(1).
+fn sub(a: Point, b: Point) -> Point {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// `a`, `k` times as long.
+///
+/// # Complexity
+/// O(1).
+fn scaled(a: Point, k: f64) -> Point {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+
+/// The dot product.
+///
+/// # Complexity
+/// O(1).
+fn dot(a: Point, b: Point) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The cross product.
+///
+/// # Complexity
+/// O(1).
+fn cross(a: Point, b: Point) -> Point {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// `a` at length one; `a` itself when it has no length.
+///
+/// # Complexity
+/// O(1).
+fn unit(a: Point) -> Point {
+    let length = dot(a, a).sqrt();
+    if length > 1e-12 {
+        scaled(a, 1.0 / length)
+    } else {
+        a
     }
 }
 
-/// The piece a cleaned recipe describes. Not built yet.
+/// `p` turned by `degrees` about x, then y, then z (the order Blender turns an object in).
 ///
 /// # Complexity
 /// O(1).
-pub fn build(_recipe: &Value) -> Solid {
-    Solid::default()
+fn turned(p: Point, degrees: Point) -> Point {
+    let [x, y, z] = p;
+    let (s, c) = degrees[0].to_radians().sin_cos();
+    let (y, z) = (y * c - z * s, y * s + z * c);
+    let (s, c) = degrees[1].to_radians().sin_cos();
+    let (x, z) = (x * c + z * s, z * c - x * s);
+    let (s, c) = degrees[2].to_radians().sin_cos();
+    [x * c - y * s, x * s + y * c, z]
 }
 
-/// What can be measured of a piece. Not measured yet.
+/// Three numbers of `value`; zero where one is missing.
 ///
 /// # Complexity
 /// O(1).
-pub fn measured(_solid: &Solid) -> Value {
-    json!({})
+fn point(value: Option<&Value>) -> Point {
+    let at = |i: usize| {
+        value
+            .and_then(|v| v.get(i))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+    };
+    [at(0), at(1), at(2)]
 }
 
-/// The piece as a glTF binary. Not written yet.
+/// Which of x, y, z an axis name stands for; z for anything else.
 ///
 /// # Complexity
 /// O(1).
-pub fn glb(_solid: &Solid) -> Vec<u8> {
-    Vec::new()
+fn axis_of(part: &Value) -> usize {
+    match part.get("axis").and_then(Value::as_str) {
+        Some("x") => 0,
+        Some("y") => 1,
+        _ => 2,
+    }
 }
 
-/// The piece as a binary STL. Not written yet.
+/// The two directions across an axis and the one along it. A polar angle starts at the first
+/// and turns towards the second: about z from +x to +y, about x from +y to +z, about y from
+/// +z to +x.
 ///
 /// # Complexity
 /// O(1).
-pub fn stl(_solid: &Solid) -> Vec<u8> {
-    Vec::new()
+fn basis(axis: usize) -> (Point, Point, Point) {
+    let x = [1.0, 0.0, 0.0];
+    let y = [0.0, 1.0, 0.0];
+    let z = [0.0, 0.0, 1.0];
+    match axis {
+        0 => (y, z, x),
+        1 => (z, x, y),
+        _ => (x, y, z),
+    }
+}
+
+impl Shell {
+    /// Where vertex `i` is; the origin when there is none.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn corner(&self, i: usize) -> Point {
+        self.positions.get(i).copied().unwrap_or_default()
+    }
+
+    /// The three corners of a face.
+    ///
+    /// # Complexity
+    /// O(1).
+    fn face(&self, [a, b, c]: [usize; 3]) -> [Point; 3] {
+        [self.corner(a), self.corner(b), self.corner(c)]
+    }
+
+    /// What the shell encloses, in cubic units: positive when its faces look outward.
+    ///
+    /// # Complexity
+    /// O(t) for t triangles.
+    pub fn volume(&self) -> f64 {
+        self.triangles
+            .iter()
+            .map(|&t| {
+                let [a, b, c] = self.face(t);
+                dot(a, cross(b, c)) / 6.0
+            })
+            .sum()
+    }
+
+    /// The shell with every vertex moved by `to`.
+    ///
+    /// # Complexity
+    /// O(v) for v vertices.
+    fn moved(&self, to: impl Fn(Point) -> Point) -> Self {
+        Self {
+            positions: self.positions.iter().map(|&p| to(p)).collect(),
+            triangles: self.triangles.clone(),
+            flat: self.flat,
+        }
+    }
+
+    /// The shell with its faces looking outward: all of them are turned over when it encloses
+    /// a negative volume, as it does after it was mirrored.
+    ///
+    /// # Complexity
+    /// O(t) for t triangles.
+    fn outward(mut self) -> Self {
+        if self.volume() < 0.0 {
+            for [_, b, c] in &mut self.triangles {
+                std::mem::swap(b, c);
+            }
+        }
+        self
+    }
+
+    /// Every face with the direction each of its corners is lit from. A flat shell is lit by
+    /// the face alone; on a curved one a corner takes the faces around it that meet this one
+    /// at less than [`CREASE`] degrees, so a tube is round and its cut end stays sharp.
+    ///
+    /// # Complexity
+    /// O(t * d) for t triangles and d faces around a vertex (6 on these shells, more at the
+    /// pole of a sphere and the centre of a cap).
+    fn lit(&self) -> Vec<[(Point, Point); 3]> {
+        let normals: Vec<Point> = self
+            .triangles
+            .iter()
+            .map(|&t| {
+                let [a, b, c] = self.face(t);
+                cross(sub(b, a), sub(c, a))
+            })
+            .collect();
+        let mut around: Vec<Vec<usize>> = vec![Vec::new(); self.positions.len()];
+        for (t, tri) in self.triangles.iter().enumerate() {
+            for &v in tri {
+                if let Some(faces) = around.get_mut(v) {
+                    faces.push(t);
+                }
+            }
+        }
+        let limit = CREASE.to_radians().cos();
+        self.triangles
+            .iter()
+            .zip(&normals)
+            .map(|(tri, &own)| {
+                let flat = unit(own);
+                tri.map(|v| {
+                    let soft = around.get(v).filter(|_| !self.flat).map(|faces| {
+                        faces
+                            .iter()
+                            .filter_map(|&f| normals.get(f).copied())
+                            .filter(|&n| dot(unit(n), flat) > limit)
+                            .fold([0.0; 3], add)
+                    });
+                    (self.corner(v), soft.map_or(flat, unit))
+                })
+            })
+            .collect()
+    }
+}
+
+/// A shell through `rings`, each of the same number of points: every ring is joined to the
+/// next, the last to the first when `closed`, and the two ends are capped when it is not.
+/// Empty when there is nothing to join.
+///
+/// # Complexity
+/// O(n * m) for n rings of m points.
+fn lofted(rings: &[Vec<Point>], closed: bool, flat: bool) -> Shell {
+    let (n, m) = (rings.len(), rings.first().map_or(0, Vec::len));
+    if n < 2 || m < 3 || rings.iter().any(|ring| ring.len() != m) {
+        return Shell::default();
+    }
+    let mut triangles = Vec::new();
+    for i in 0..if closed { n } else { n - 1 } {
+        let j = (i + 1) % n;
+        for k in 0..m {
+            let l = (k + 1) % m;
+            let (a, b, c, d) = (i * m + k, i * m + l, j * m + l, j * m + k);
+            triangles.extend([[a, b, c], [a, c, d]]);
+        }
+    }
+    if !closed {
+        let end = (n - 1) * m;
+        for k in 1..m - 1 {
+            triangles.extend([[0, k + 1, k], [end, end + k, end + k + 1]]);
+        }
+    }
+    Shell {
+        positions: rings.iter().flatten().copied().collect(),
+        triangles,
+        flat,
+    }
+}
+
+/// A point of a shape drawn in a box of side one with its axis on z, as it lies in a part of
+/// `size` whose axis is `axis`.
+///
+/// # Complexity
+/// O(1).
+fn fitted([x, y, z]: Point, axis: usize, size: Point) -> Point {
+    let [sx, sy, sz] = size;
+    match axis {
+        0 => [z * sx, x * sy, y * sz],
+        1 => [x * sx, z * sy, y * sz],
+        _ => [x * sx, y * sy, z * sz],
+    }
+}
+
+/// A circle of [`SIDES`] points of `radius` at height `z`, about the z axis.
+///
+/// # Complexity
+/// O(SIDES).
+fn circle(radius: f64, z: f64) -> Vec<Point> {
+    (0..SIDES)
+        .map(|i| {
+            let (s, c) = (2.0 * PI * i as f64 / SIDES as f64).sin_cos();
+            [radius * c, radius * s, z]
+        })
+        .collect()
+}
+
+/// A box, a cylinder, a cone or a sphere of the part's size, centred on the origin.
+///
+/// # Complexity
+/// O(SIDES^2) for a sphere, O(SIDES) for a cylinder or cone, O(1) for a box.
+fn simple(shape: &str, part: &Value) -> Shell {
+    let (axis, size) = (axis_of(part), point(part.get("size")));
+    let fit = |shell: Shell| shell.moved(|p| fitted(p, axis, size));
+    match shape {
+        "box" => {
+            let square = |z: f64| {
+                vec![
+                    [-0.5, -0.5, z],
+                    [0.5, -0.5, z],
+                    [0.5, 0.5, z],
+                    [-0.5, 0.5, z],
+                ]
+            };
+            lofted(&[square(-0.5), square(0.5)], false, true).moved(|p| fitted(p, 2, size))
+        }
+        "cylinder" => fit(lofted(&[circle(0.5, -0.5), circle(0.5, 0.5)], false, false)),
+        "cone" => {
+            let mut positions = circle(0.5, -0.5);
+            positions.push([0.0, 0.0, 0.5]);
+            let mut triangles = Vec::new();
+            for k in 0..SIDES {
+                triangles.push([k, (k + 1) % SIDES, SIDES]);
+                if k > 0 && k + 1 < SIDES {
+                    triangles.push([0, k + 1, k]);
+                }
+            }
+            fit(Shell {
+                positions,
+                triangles,
+                flat: false,
+            })
+        }
+        _ => {
+            let rows = SIDES / 2;
+            let mut positions = vec![[0.0, 0.0, -0.5]];
+            for row in 1..rows {
+                let (s, c) = (PI * row as f64 / rows as f64).sin_cos();
+                positions.extend(circle(0.5 * s, -0.5 * c));
+            }
+            positions.push([0.0, 0.0, 0.5]);
+            let (ring, top) = (
+                |row: usize, k: usize| 1 + (row - 1) * SIDES + k % SIDES,
+                positions.len() - 1,
+            );
+            let mut triangles = Vec::new();
+            for k in 0..SIDES {
+                triangles.push([0, ring(1, k + 1), ring(1, k)]);
+                triangles.push([top, ring(rows - 1, k), ring(rows - 1, k + 1)]);
+                for row in 1..rows - 1 {
+                    let (a, b) = (ring(row, k), ring(row, k + 1));
+                    let (c, d) = (ring(row + 1, k + 1), ring(row + 1, k));
+                    triangles.extend([[a, b, c], [a, c, d]]);
+                }
+            }
+            fit(Shell {
+                positions,
+                triangles,
+                flat: false,
+            })
+        }
+    }
+}
+
+/// The outline a swept part is drawn with, as points across and up, and whether it is shaded
+/// flat. A dome is flat underneath and rounded on top: the section of a ring's band.
+///
+/// # Complexity
+/// O(1): at most 15 points.
+fn outline(profile: Option<&Value>) -> (Vec<[f64; 2]>, bool) {
+    let side = |key: &str| {
+        profile
+            .and_then(|p| p.get(key))
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0)
+    };
+    let (w, h) = (side("width"), side("height"));
+    match profile.and_then(|p| p.get("kind")).and_then(Value::as_str) {
+        Some("rect") => (
+            vec![
+                [-w / 2.0, -h / 2.0],
+                [w / 2.0, -h / 2.0],
+                [w / 2.0, h / 2.0],
+                [-w / 2.0, h / 2.0],
+            ],
+            true,
+        ),
+        Some("dome") => {
+            let foot = h * 0.27;
+            let mut points = vec![[-w / 2.0, -h / 2.0], [w / 2.0, -h / 2.0]];
+            points.extend((0..=12).map(|i| {
+                let (s, c) = (PI * f64::from(i) / 12.0).sin_cos();
+                [w / 2.0 * c, -h / 2.0 + foot + (h - foot) * s]
+            }));
+            (points, false)
+        }
+        _ => (
+            (0..12)
+                .map(|i| {
+                    let (s, c) = (2.0 * PI * f64::from(i) / 12.0).sin_cos();
+                    [w / 2.0 * c, h / 2.0 * s]
+                })
+                .collect(),
+            false,
+        ),
+    }
+}
+
+/// The stations of a polar path: where the outline stands, the direction across it (along
+/// the axis) and up from it (away from the axis). The path runs in arcs between its points,
+/// a step every [`ARC_STEP`] degrees; a closed one goes on from its last point to its first,
+/// onwards in angle.
+///
+/// # Complexity
+/// O(a) for a degrees turned along the whole path.
+fn polar_stations(path: &[Point], axis: usize, closed: bool) -> Vec<(Point, Point, Point)> {
+    let (first, second, along) = basis(axis);
+    let mut spans: Vec<(Point, Point)> = path
+        .iter()
+        .copied()
+        .zip(path.iter().copied().skip(1))
+        .collect();
+    if let (true, Some(&start), Some(&end)) = (closed, path.first(), path.last()) {
+        let mut angle = start[0];
+        while angle <= end[0] {
+            angle += 360.0;
+        }
+        spans.push((end, [angle, start[1], start[2]]));
+    }
+    let mut dense: Vec<Point> = if closed {
+        Vec::new()
+    } else {
+        path.first().copied().into_iter().collect()
+    };
+    for (a, b) in spans {
+        let steps = (((b[0] - a[0]).abs() / ARC_STEP) as usize).max(2);
+        let range = if closed { 0..steps } else { 1..steps + 1 };
+        dense.extend(range.map(|i| add(a, scaled(sub(b, a), i as f64 / steps as f64))));
+    }
+    dense
+        .into_iter()
+        .map(|[angle, radius, far]| {
+            let (s, c) = angle.to_radians().sin_cos();
+            let away = add(scaled(first, c), scaled(second, s));
+            (add(scaled(away, radius), scaled(along, far)), along, away)
+        })
+        .collect()
+}
+
+/// A curve through `points` (Catmull-Rom), [`SPAN_STEPS`] steps to a span.
+///
+/// # Complexity
+/// O(p) for p points.
+fn rounded(points: &[Point], closed: bool) -> Vec<Point> {
+    let n = points.len();
+    if n < 2 {
+        return points.to_vec();
+    }
+    let pick = |i: isize| {
+        let i = if closed {
+            i.rem_euclid(n as isize)
+        } else {
+            i.clamp(0, n as isize - 1)
+        };
+        points.get(i as usize).copied().unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    for i in 0..if closed { n } else { n.saturating_sub(1) } {
+        let i = i as isize;
+        let (p0, p1, p2, p3) = (pick(i - 1), pick(i), pick(i + 1), pick(i + 2));
+        for step in 0..SPAN_STEPS {
+            let t = step as f64 / SPAN_STEPS as f64;
+            let linear = scaled(sub(p2, p0), t);
+            let square = scaled(
+                add(
+                    sub(add(scaled(p0, 2.0), scaled(p2, 4.0)), scaled(p1, 5.0)),
+                    scaled(p3, -1.0),
+                ),
+                t * t,
+            );
+            let cube = scaled(
+                add(sub(scaled(p1, 3.0), p0), sub(p3, scaled(p2, 3.0))),
+                t * t * t,
+            );
+            out.push(scaled(
+                add(add(scaled(p1, 2.0), linear), add(square, cube)),
+                0.5,
+            ));
+        }
+    }
+    if !closed {
+        out.extend(points.last().copied());
+    }
+    out
+}
+
+/// The stations of a path of points: the outline starts level (facing x when the path starts
+/// straight up) and is carried along, so that it does not twist.
+///
+/// # Complexity
+/// O(p) for p points.
+fn straight_stations(points: &[Point], closed: bool) -> Vec<(Point, Point, Point)> {
+    let n = points.len();
+    let at = |i: usize| points.get(i).copied().unwrap_or_default();
+    let mut across: Option<Point> = None;
+    (0..n)
+        .map(|i| {
+            let before = if closed || i > 0 {
+                at((i + n - 1) % n)
+            } else {
+                at(i)
+            };
+            let after = if closed || i + 1 < n {
+                at((i + 1) % n)
+            } else {
+                at(i)
+            };
+            let tangent = unit(sub(after, before));
+            let seed = across.unwrap_or_else(|| {
+                let lift = if tangent[2].abs() < 0.9 {
+                    [0.0, 0.0, 1.0]
+                } else {
+                    [1.0, 0.0, 0.0]
+                };
+                cross(tangent, lift)
+            });
+            let side = unit(sub(seed, scaled(tangent, dot(seed, tangent))));
+            across = Some(side);
+            (at(i), side, cross(side, tangent))
+        })
+        .collect()
+}
+
+/// A swept part: its outline carried along its path.
+///
+/// # Complexity
+/// O(s) for s stations: the points of the path, times [`SPAN_STEPS`] when it is smooth, or
+/// the degrees a polar path turns.
+fn sweep(part: &Value) -> Shell {
+    let path: Vec<Point> = part
+        .get("path")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|p| point(Some(p)))
+        .collect();
+    let flag = |key: &str| part.get(key).and_then(Value::as_bool) == Some(true);
+    let closed = flag("closed");
+    let stations = if part.get("coords").and_then(Value::as_str) == Some("polar") {
+        polar_stations(&path, axis_of(part), closed)
+    } else if flag("smooth") {
+        straight_stations(&rounded(&path, closed), closed)
+    } else {
+        straight_stations(&path, closed)
+    };
+    let (points, flat) = outline(part.get("profile"));
+    let rings: Vec<Vec<Point>> = stations
+        .iter()
+        .map(|&(at, across, up)| {
+            points
+                .iter()
+                .map(|&[x, y]| add(at, add(scaled(across, x), scaled(up, y))))
+                .collect()
+        })
+        .collect();
+    lofted(&rings, closed, flat)
+}
+
+/// A ring about the part's axis: the size along the axis is its thickness, the larger of the
+/// other two its outer diameter.
+///
+/// # Complexity
+/// O(360 / ARC_STEP).
+fn torus(part: &Value) -> Shell {
+    let (axis, size) = (axis_of(part), point(part.get("size")));
+    let thick = size.get(axis).copied().unwrap_or(0.0);
+    let outer = size
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != axis)
+        .map(|(_, &v)| v)
+        .fold(0.0, f64::max);
+    let radius = ((outer - thick) / 2.0).max(thick * 0.05);
+    let name = ["x", "y", "z"].get(axis).copied().unwrap_or("z");
+    sweep(&json!({"coords": "polar", "closed": true, "axis": name,
+        "profile": {"kind": "round", "width": thick, "height": thick},
+        "path": [[0.0, radius, 0.0], [120.0, radius, 0.0], [240.0, radius, 0.0]]}))
+}
+
+/// A brilliant-cut stone filling the part's size: the table up (+z), eight crown mains and
+/// eight pavilion mains, a keel under a long stone. Width on x, length on y, depth on z.
+///
+/// # Complexity
+/// O(1): 91 points, 178 faces.
+fn gem(part: &Value) -> Shell {
+    let [sx, sy, sz] = point(part.get("size"));
+    let (top, edge, low) = (0.5, 0.25, 0.215);
+    let keel = (sy - sx).max(0.0) * 0.22;
+    let ring = |count: usize, shift: f64, wide: f64, z: f64, pull: f64| -> Vec<Point> {
+        (0..count)
+            .map(|i| {
+                let (s, c) = (2.0 * PI * (i as f64 + shift) / count as f64).sin_cos();
+                [sx * wide * s, sy * wide * c + pull * c.signum(), z * sz]
+            })
+            .collect()
+    };
+    // Girdle above and below (0, 32), table (64), crown break (72), pavilion break (80).
+    let mut positions = ring(32, 0.0, 0.5, edge, 0.0);
+    positions.extend(ring(32, 0.0, 0.5, low, 0.0));
+    positions.extend(ring(8, 0.0, 0.275, top, 0.0));
+    positions.extend(ring(8, 0.5, 0.395, edge + 0.25 * 0.58, 0.0));
+    positions.extend(ring(8, 0.5, 0.18, low - (low + 0.5) * 0.7, keel * 0.5));
+    positions.extend([
+        [0.0, keel, -0.5 * sz],
+        [0.0, -keel, -0.5 * sz],
+        [0.0, 0.0, top * sz],
+    ]);
+    let (above, below) = (|j: usize| j % 32, |j: usize| 32 + j % 32);
+    let (table, crown, pavilion) = (
+        |i: usize| 64 + i % 8,
+        |i: usize| 72 + i % 8,
+        |i: usize| 80 + i % 8,
+    );
+    // The half of the stone a pavilion point lies in decides which end of the keel it runs to.
+    let culet = |i: usize| {
+        if keel > 0.0 && (2..6).contains(&(i % 8)) {
+            89
+        } else {
+            88
+        }
+    };
+    let mut triangles = Vec::new();
+    for i in 0..8 {
+        triangles.push([90, table(i), table(i + 1)]);
+        triangles.push([table(i), crown(i), table(i + 1)]);
+        triangles.push([crown(i), crown(i + 1), table(i + 1)]);
+        triangles.push([crown(i), above(4 * i + 4), crown(i + 1)]);
+        triangles.push([pavilion(i), below(4 * i + 4), pavilion(i + 1)]);
+        triangles.push([pavilion(i), pavilion(i + 1), culet(i)]);
+        if culet(i) != culet(i + 1) {
+            triangles.push([pavilion(i + 1), culet(i + 1), culet(i)]);
+        }
+        for j in 4 * i..4 * i + 4 {
+            triangles.push([crown(i), above(j), above(j + 1)]);
+            triangles.push([pavilion(i), below(j), below(j + 1)]);
+        }
+    }
+    for j in 0..32 {
+        triangles.push([above(j), below(j), below(j + 1)]);
+        triangles.push([above(j), below(j + 1), above(j + 1)]);
+    }
+    let mut shell = Shell {
+        positions,
+        triangles: Vec::new(),
+        flat: true,
+    };
+    // The stone is seen whole from its middle, so each face is turned to look away from it.
+    shell.triangles = triangles
+        .into_iter()
+        .map(|[a, b, c]| {
+            let [p, q, r] = shell.face([a, b, c]);
+            if dot(p, cross(sub(q, p), sub(r, p))) < 0.0 {
+                [a, c, b]
+            } else {
+                [a, b, c]
+            }
+        })
+        .collect();
+    shell
+}
+
+/// One part about its own origin; `None` for a shape that cannot be built or is empty.
+///
+/// # Complexity
+/// O(v) for the v vertices of the part.
+fn shell_of(part: &Value) -> Option<Shell> {
+    let shell = match part.get("shape").and_then(Value::as_str)? {
+        shape @ ("box" | "cylinder" | "cone" | "sphere") => simple(shape, part),
+        "torus" => torus(part),
+        "sweep" => sweep(part),
+        "gem" => gem(part),
+        _ => return None,
+    };
+    (!shell.triangles.is_empty()).then_some(shell)
+}
+
+/// Every copy of a part where the recipe puts it: turned by `rot`, moved to `at`, repeated
+/// by its step, mirrored to the other side of an axis, and each copy turned once more about
+/// the piece itself.
+///
+/// # Complexity
+/// O(c * v) for c copies of a part of v vertices; c is at most 80.
+fn copies(part: &Value, shell: &Shell) -> Vec<Shell> {
+    let (rot, at) = (point(part.get("rot")), point(part.get("at")));
+    let step = point(part.pointer("/repeat/step"));
+    let turn = point(part.pointer("/repeat/turn"));
+    let count = part
+        .pointer("/repeat/count")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .clamp(1, 40);
+    let across = match part.get("mirror").and_then(Value::as_str) {
+        Some("x") => Some(0),
+        Some("y") => Some(1),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for mirrored in [false, true] {
+        if mirrored && across.is_none() {
+            break;
+        }
+        for i in 0..count {
+            let i = i as f64;
+            out.push(
+                shell
+                    .moved(|p| {
+                        let mut q = add(turned(p, rot), add(at, scaled(step, i)));
+                        if let (true, Some(slot)) = (mirrored, across.and_then(|k| q.get_mut(k))) {
+                            *slot = -*slot;
+                        }
+                        turned(q, scaled(turn, i))
+                    })
+                    .outward(),
+            );
+        }
+    }
+    out
+}
+
+/// The piece a cleaned recipe describes: a group for each material, a shell for each copy of
+/// each part. A part of an unknown shape or material is left out.
+///
+/// # Complexity
+/// O(p * log m + v) for p parts, m materials and v vertices in all.
+pub fn build(recipe: &Value) -> Solid {
+    let mut groups: Vec<Group> = recipe
+        .get("materials")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|material| Group {
+            material: material.clone(),
+            shells: Vec::new(),
+        })
+        .collect();
+    let named: BTreeMap<String, usize> = groups
+        .iter()
+        .enumerate()
+        .filter_map(|(i, g)| Some((g.material.get("name")?.as_str()?.to_owned(), i)))
+        .collect();
+    for part in recipe
+        .get("parts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let group = part
+            .get("material")
+            .and_then(Value::as_str)
+            .and_then(|name| named.get(name))
+            .and_then(|&i| groups.get_mut(i));
+        if let (Some(group), Some(shell)) = (group, shell_of(part)) {
+            group.shells.extend(copies(part, &shell));
+        }
+    }
+    Solid {
+        units: recipe
+            .get("units")
+            .and_then(Value::as_str)
+            .unwrap_or("m")
+            .to_owned(),
+        groups,
+    }
+}
+
+/// What can be measured of a piece: its unit, its extent on x, y, z, how low it reaches, how
+/// many shells and triangles it has and, for each material, the volume of its shells added
+/// up. Shells that overlap are counted twice there, so that volume is an upper bound.
+///
+/// # Complexity
+/// O(v + t) for v vertices and t triangles in all.
+pub fn measured(solid: &Solid) -> Value {
+    let shells = || solid.groups.iter().flat_map(|g| &g.shells);
+    let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in shells().flat_map(|s| &s.positions) {
+        for ((l, h), v) in low.iter_mut().zip(&mut high).zip(p) {
+            *l = l.min(*v);
+            *h = h.max(*v);
+        }
+    }
+    let empty = shells().all(|s| s.positions.is_empty());
+    let round = |v: f64| (v * 1000.0).round() / 1000.0;
+    let size: Vec<f64> = low
+        .iter()
+        .zip(&high)
+        .map(|(l, h)| if empty { 0.0 } else { round(h - l) })
+        .collect();
+    let volume: serde_json::Map<String, Value> = solid
+        .groups
+        .iter()
+        .filter_map(|g| {
+            let name = g.material.get("name")?.as_str()?.to_owned();
+            Some((name, json!(round(g.shells.iter().map(Shell::volume).sum()))))
+        })
+        .collect();
+    json!({"units": solid.units, "size": size,
+        "lowest": if empty { 0.0 } else { round(low[2]) },
+        "parts": shells().count(),
+        "triangles": shells().map(|s| s.triangles.len()).sum::<usize>(),
+        "volume_of_parts": volume})
+}
+
+/// The piece as a glTF binary: a mesh for each material with its colour, metal and
+/// roughness, positions in metres with y up (what the format asks for), every corner with
+/// the direction it is lit from.
+///
+/// # Complexity
+/// O(t * d) for t triangles and d faces around a vertex.
+pub fn glb(solid: &Solid) -> Vec<u8> {
+    let scale = if solid.units == "mm" { 0.001 } else { 1.0 };
+    let (mut bin, mut views, mut accessors) = (Vec::<u8>::new(), Vec::new(), Vec::new());
+    let (mut meshes, mut nodes, mut materials) = (Vec::new(), Vec::new(), Vec::new());
+    for group in &solid.groups {
+        let corners: Vec<(Point, Point)> =
+            group.shells.iter().flat_map(Shell::lit).flatten().collect();
+        if corners.is_empty() {
+            continue;
+        }
+        let upright = |[x, y, z]: Point, k: f64| [(x * k) as f32, (z * k) as f32, (-y * k) as f32];
+        let places: Vec<[f32; 3]> = corners.iter().map(|&(p, _)| upright(p, scale)).collect();
+        let lights: Vec<[f32; 3]> = corners.iter().map(|&(_, n)| upright(n, 1.0)).collect();
+        let (mut low, mut high) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for p in &places {
+            for ((l, h), v) in low.iter_mut().zip(&mut high).zip(p) {
+                *l = l.min(*v);
+                *h = h.max(*v);
+            }
+        }
+        for (list, range) in [(&places, Some((low, high))), (&lights, None)] {
+            let start = bin.len();
+            bin.extend(list.iter().flatten().flat_map(|v| v.to_le_bytes()));
+            let mut accessor = json!({"bufferView": views.len(), "componentType": 5126,
+                "count": list.len(), "type": "VEC3"});
+            if let (Some((low, high)), Some(map)) = (range, accessor.as_object_mut()) {
+                map.insert("min".to_owned(), json!(low));
+                map.insert("max".to_owned(), json!(high));
+            }
+            views.push(json!({"buffer": 0, "byteOffset": start, "byteLength": bin.len() - start, "target": 34962}));
+            accessors.push(accessor);
+        }
+        let level = |key: &str, usual: f64| {
+            group
+                .material
+                .get(key)
+                .and_then(Value::as_f64)
+                .unwrap_or(usual)
+        };
+        let [r, g, b] = point(group.material.get("color"));
+        let glow = level("glow", 0.0).clamp(0.0, 1.0);
+        let name = group
+            .material
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("material");
+        materials.push(json!({"name": name,
+            "pbrMetallicRoughness": {"baseColorFactor": [r, g, b, 1.0],
+                "metallicFactor": level("metal", 0.0), "roughnessFactor": level("rough", 0.6)},
+            "emissiveFactor": [r * glow, g * glow, b * glow]}));
+        nodes.push(json!({"name": name, "mesh": meshes.len()}));
+        meshes.push(
+            json!({"name": name, "primitives": [{"mode": 4, "material": materials.len() - 1,
+            "attributes": {"POSITION": accessors.len() - 2, "NORMAL": accessors.len() - 1}}]}),
+        );
+    }
+    let mut document = json!({"asset": {"version": "2.0", "generator": "sanggar"},
+        "scene": 0, "scenes": [{"nodes": (0..nodes.len()).collect::<Vec<_>>()}], "nodes": nodes});
+    if let (false, Some(map)) = (bin.is_empty(), document.as_object_mut()) {
+        map.insert("meshes".to_owned(), json!(meshes));
+        map.insert("materials".to_owned(), json!(materials));
+        map.insert("accessors".to_owned(), json!(accessors));
+        map.insert("bufferViews".to_owned(), json!(views));
+        map.insert("buffers".to_owned(), json!([{"byteLength": bin.len()}]));
+    }
+    let mut text = document.to_string().into_bytes();
+    text.resize(text.len().div_ceil(4) * 4, b' ');
+    bin.resize(bin.len().div_ceil(4) * 4, 0);
+    let chunk = |kind: &[u8; 4], body: &[u8]| -> Vec<u8> {
+        let mut out = (body.len() as u32).to_le_bytes().to_vec();
+        out.extend(kind);
+        out.extend(body);
+        out
+    };
+    let mut body = chunk(b"JSON", &text);
+    if !bin.is_empty() {
+        body.extend(chunk(b"BIN\0", &bin));
+    }
+    let mut file = b"glTF".to_vec();
+    file.extend(2u32.to_le_bytes());
+    file.extend((12 + body.len() as u32).to_le_bytes());
+    file.extend(body);
+    file
+}
+
+/// The piece as a binary STL, in the recipe's own unit with z up: what a printer or a
+/// jeweller's program reads. It has no colours, and every shell is written as it is: shells
+/// that overlap are not yet joined into one body.
+///
+/// # Complexity
+/// O(t) for t triangles.
+pub fn stl(solid: &Solid) -> Vec<u8> {
+    let faces: Vec<[Point; 3]> = solid
+        .groups
+        .iter()
+        .flat_map(|g| &g.shells)
+        .flat_map(|s| s.triangles.iter().map(|&t| s.face(t)))
+        .collect();
+    let mut file = vec![0u8; 80];
+    file.extend((faces.len() as u32).to_le_bytes());
+    for [a, b, c] in faces {
+        let normal = unit(cross(sub(b, a), sub(c, a)));
+        for p in [normal, a, b, c] {
+            file.extend(p.iter().flat_map(|&v| (v as f32).to_le_bytes()));
+        }
+        file.extend([0u8, 0]);
+    }
+    file
 }
 
 #[cfg(test)]

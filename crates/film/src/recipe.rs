@@ -1,5 +1,5 @@
 //! Objects made from a recipe: a thing a film needs is first described as data (its parts,
-//! sizes in metres, materials, any text written on it), built from that data, rendered, looked
+//! sizes in metres or, for a small piece, millimetres, materials, any text written on it), built from that data, rendered, looked
 //! at next to its reference picture and corrected by changing the recipe, never the mesh.
 //!
 //! The recipe is the only thing that changes per object. The model writes it; this module
@@ -10,8 +10,12 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-/// The shapes the builder can make.
+/// The shapes the builder of a film's objects can make.
 pub const SHAPES: [&str; 5] = ["box", "cylinder", "sphere", "cone", "text"];
+/// The shapes a piece may be made of (see [`crate::solid`], which builds them).
+pub const PIECE_SHAPES: [&str; 7] = ["box", "cylinder", "sphere", "cone", "torus", "sweep", "gem"];
+/// The outlines a swept part may have.
+pub const PROFILES: [&str; 3] = ["rect", "round", "dome"];
 /// The most parts one object may have.
 pub const MOST_PARTS: usize = 80;
 /// The most points the path of one swept part may have.
@@ -35,6 +39,34 @@ shapes, proportions and colours. Write on the object only what its description a
 for a named building, the words of its own signs. Never copy from the picture the name, \
 initials, flag or badge of a force, company, city or country the description does not name: \
 the picture may be of another country than the film's. Do not copy logos you cannot read.";
+
+/// What the model is told before it writes the recipe of a piece: a thing that is made to
+/// its true size (a ring, a small product, a component) and not a prop of a film.
+pub const PIECE_SKILL: &str = "You design one object as a recipe of 3D parts that is built to \
+its true size: a piece of jewellery, a small product, a component. Set `units` to \"mm\" \
+(millimetres) for anything that fits in a hand, else \"m\". Z is up, the piece stands on z = 0 \
+centred on the origin and its front faces -Y. Use real sizes: a ring has an inner diameter of \
+15 to 21 mm, a band 1.5 to 2.5 mm thick, claws of wire 0.7 to 1 mm thick. Each part is a box, \
+cylinder, sphere, cone, torus, sweep or gem. `size` is the full extent on x, y, z before \
+rotation; a cylinder or cone runs along `axis` and its other two sizes are its diameter. A \
+torus is a ring about `axis`: its size along the axis is the thickness of the ring, the other \
+two its outer diameter. A sweep draws a `profile` (rect, round or dome, with a width and a \
+height; a dome is flat on the inside and rounded on the outside, as a ring's band) along a \
+`path` of points measured from `at`; `closed` joins the last point to the first and `smooth` \
+rounds the corners. With `coords` \"polar\" every point is an angle in degrees about `axis`, \
+a radius and a distance along the axis, and the path runs in arcs between the points: two \
+points make a curved strand, a closed path a band. The angle starts at +z and turns towards \
++x about the y axis, at +x towards +y about z, at +y towards +z about x. A gem is a cut stone \
+with facets, its flat table facing +z before rotation and `size` its width, length and depth. \
+`at` is the centre of a part (the point a path is measured from, for a sweep). `rot` is \
+degrees about x, y, z. Use `repeat` for equal parts: the count, the step between them and, \
+to set them around the piece, a `turn` in degrees about x, y, z at every step (two copies \
+half a turn apart make the two shoulders of a ring). `mirror` copies a part to the other side \
+of the x or y axis. Parts of one material that belong together must overlap a little, so that \
+they join into one body. Name every visible part of the reference. Colours are red, green, \
+blue from 0 to 1; a metal has `metal` 1 and a low `rough`. List in `guessed` every size you \
+could not read from the reference or the description (the finger size, the size of a stone). \
+Build only the piece itself: no hand, box, stand or background.";
 
 /// What the model is told when it compares renders with the reference.
 pub const REVIEW_SKILL: &str = "You are checking a 3D object built from a recipe. The first \
@@ -93,13 +125,14 @@ pub fn reference_serves(score: u64, named_place: bool) -> bool {
     score >= if named_place { USABLE } else { GOOD_ENOUGH }
 }
 
-/// The JSON schema of a recipe.
+/// The JSON schema of a recipe made of `shapes`. A piece may also name its unit, sweep a
+/// profile along a path, set a cut on a gem and turn its repeated parts.
 ///
 /// # Complexity
 /// O(1).
-pub fn recipe_schema() -> Value {
+fn schema_of(shapes: &[&str], piece: bool) -> Value {
     let triple = json!({"type": "array", "items": {"type": "number"}});
-    json!({"type": "object", "additionalProperties": false,
+    let mut schema = json!({"type": "object", "additionalProperties": false,
     "required": ["object", "materials", "parts"],
     "properties": {
         "object": {"type": "string"},
@@ -110,14 +143,65 @@ pub fn recipe_schema() -> Value {
                 "rough": {"type": "number"}, "metal": {"type": "number"}, "glow": {"type": "number"}}}},
         "parts": {"type": "array", "items": {"type": "object", "additionalProperties": false,
             "required": ["id", "shape", "size", "at", "material"],
-            "properties": {"id": {"type": "string"}, "shape": {"type": "string", "enum": SHAPES},
+            "properties": {"id": {"type": "string"}, "shape": {"type": "string", "enum": shapes},
                 "size": triple, "at": triple, "rot": triple,
                 "axis": {"type": "string", "enum": ["x", "y", "z"]},
                 "material": {"type": "string"}, "text": {"type": "string"},
                 "repeat": {"type": "object", "additionalProperties": false, "required": ["count", "step"],
                     "properties": {"count": {"type": "integer"}, "step": triple}},
                 "mirror": {"type": "string", "enum": ["", "x", "y"]}}}}
-    }})
+    }});
+    if !piece {
+        return schema;
+    }
+    let more = json!({"path": {"type": "array", "items": triple},
+        "coords": {"type": "string", "enum": ["xyz", "polar"]},
+        "closed": {"type": "boolean"}, "smooth": {"type": "boolean"},
+        "profile": {"type": "object", "additionalProperties": false, "required": ["kind", "width", "height"],
+            "properties": {"kind": {"type": "string", "enum": PROFILES},
+                "width": {"type": "number"}, "height": {"type": "number"}}},
+        "cut": {"type": "string", "enum": ["brilliant"]}});
+    if let (Some(part), Some(more)) = (
+        schema
+            .pointer_mut("/properties/parts/items/properties")
+            .and_then(Value::as_object_mut),
+        more.as_object(),
+    ) {
+        part.remove("text");
+        part.extend(more.clone());
+    }
+    if let Some(repeat) = schema
+        .pointer_mut("/properties/parts/items/properties/repeat/properties")
+        .and_then(Value::as_object_mut)
+    {
+        repeat.insert("turn".to_owned(), triple);
+    }
+    if let Some(top) = schema
+        .pointer_mut("/properties")
+        .and_then(Value::as_object_mut)
+    {
+        top.insert(
+            "units".to_owned(),
+            json!({"type": "string", "enum": ["m", "mm"]}),
+        );
+    }
+    schema
+}
+
+/// The JSON schema of a film object's recipe.
+///
+/// # Complexity
+/// O(1).
+pub fn recipe_schema() -> Value {
+    schema_of(&SHAPES, false)
+}
+
+/// The JSON schema of a piece's recipe.
+///
+/// # Complexity
+/// O(1).
+pub fn piece_schema() -> Value {
+    schema_of(&PIECE_SHAPES, true)
 }
 
 /// The JSON schema of a review.
@@ -148,13 +232,136 @@ fn triple(value: Option<&Value>, (low, high): (f64, f64), usual: f64) -> Value {
     json!([part(0), part(1), part(2)])
 }
 
-/// One part the builder can make, or `None` when it is of no known shape or has no size.
+/// What the numbers of a recipe are held within, by the unit it is written in.
+struct Limits {
+    /// Whether the recipe is a piece's: it has more shapes and may turn its repeated parts.
+    piece: bool,
+    /// The unit, as the cleaned recipe names it.
+    units: &'static str,
+    /// The smallest and the largest extent of a part.
+    size: (f64, f64),
+    /// How far from the origin a part may be.
+    reach: f64,
+    /// The extent of a part that gives none.
+    usual: f64,
+}
+
+/// The limits of a recipe. A film object is always in metres, and so is a piece that names
+/// no unit or one not known; a small piece (a ring) is in millimetres, where a wire of half
+/// a millimetre must not be thickened to the 5 mm a street lamp's bolt may have.
 ///
 /// # Complexity
 /// O(1).
-fn clean_part(part: &Value, materials: &[String]) -> Option<Value> {
+fn limits(units: Option<&str>, piece: bool) -> Limits {
+    if piece && units == Some("mm") {
+        Limits {
+            piece,
+            units: "mm",
+            size: (0.05, 500.0),
+            reach: 500.0,
+            usual: 1.0,
+        }
+    } else {
+        Limits {
+            piece,
+            units: "m",
+            size: (0.005, 80.0),
+            reach: 80.0,
+            usual: 0.1,
+        }
+    }
+}
+
+/// The path of a swept part: the points that are three numbers, each held within reach, the
+/// first [`MOST_POINTS`] of them. A polar point is an angle, a radius and a distance along
+/// the axis, so its angle is held to ten turns and its radius is not negative.
+///
+/// # Complexity
+/// O(p) for p points given.
+fn clean_path(path: Option<&Value>, polar: bool, limits: &Limits) -> Vec<Value> {
+    let far = (-limits.reach, limits.reach);
+    let bounds = if polar {
+        [(-3600.0, 3600.0), (0.0, limits.reach), far]
+    } else {
+        [far, far, far]
+    };
+    path.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|point| {
+            let point = point.as_array().filter(|p| p.len() == 3)?;
+            let held: Vec<f64> = point
+                .iter()
+                .zip(bounds)
+                .filter_map(|(n, (low, high))| {
+                    n.as_f64()
+                        .filter(|n| n.is_finite())
+                        .map(|n| n.clamp(low, high))
+                })
+                .collect();
+            (held.len() == 3).then(|| json!(held))
+        })
+        .take(MOST_POINTS)
+        .collect()
+}
+
+/// The outline a swept part is drawn with: a known kind (round when it is not) and a width
+/// and height within what a part may measure.
+///
+/// # Complexity
+/// O(1).
+fn clean_profile(profile: Option<&Value>, limits: &Limits) -> Value {
+    let kind = profile
+        .and_then(|p| p.get("kind"))
+        .and_then(Value::as_str)
+        .filter(|k| PROFILES.contains(k))
+        .unwrap_or("round");
+    let side = |key: &str| {
+        profile
+            .and_then(|p| p.get(key))
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite())
+            .unwrap_or(limits.usual)
+            .clamp(limits.size.0, limits.size.1)
+    };
+    json!({"kind": kind, "width": side("width"), "height": side("height")})
+}
+
+/// What only one shape has: the path and outline of a sweep, the cut of a gem. `None` for a
+/// sweep whose path has fewer than two points, which cannot be drawn.
+///
+/// # Complexity
+/// O(p) for the p points of a sweep's path, O(1) for any other shape.
+fn shape_fields(part: &Value, shape: &str, limits: &Limits) -> Option<Value> {
+    match shape {
+        "sweep" => {
+            let polar = part.get("coords").and_then(Value::as_str) == Some("polar");
+            let path = clean_path(part.get("path"), polar, limits);
+            let flag = |key: &str| part.get(key).and_then(Value::as_bool) == Some(true);
+            (path.len() >= 2).then(|| {
+                json!({"coords": if polar { "polar" } else { "xyz" },
+                    "closed": flag("closed"), "smooth": flag("smooth"),
+                    "profile": clean_profile(part.get("profile"), limits), "path": path})
+            })
+        }
+        "gem" => Some(json!({"cut": "brilliant"})),
+        _ => Some(json!({})),
+    }
+}
+
+/// One part the builder can make, or `None` when it is of no known shape, has no size or is
+/// a sweep without a path.
+///
+/// # Complexity
+/// O(p) for the p points of a swept part's path, O(1) for any other shape.
+fn clean_part(part: &Value, materials: &[String], limits: &Limits) -> Option<Value> {
     let shape = part.get("shape")?.as_str()?;
-    if !SHAPES.contains(&shape) {
+    let known = if limits.piece {
+        PIECE_SHAPES.contains(&shape)
+    } else {
+        SHAPES.contains(&shape)
+    };
+    if !known {
         return None;
     }
     let text: String = part
@@ -188,24 +395,54 @@ fn clean_part(part: &Value, materials: &[String]) -> Option<Value> {
         .and_then(Value::as_str)
         .filter(|m| ["x", "y"].contains(m))
         .unwrap_or("");
-    Some(json!({
+    let own = shape_fields(part, shape, limits)?;
+    let (far, half) = (limits.reach, limits.reach / 2.0);
+    let mut clean = json!({
         "id": part.get("id").and_then(Value::as_str).unwrap_or("part"),
         "shape": shape,
-        "size": triple(part.get("size"), (0.005, 80.0), 0.1),
-        "at": triple(part.get("at"), (-80.0, 80.0), 0.0),
+        "size": triple(part.get("size"), limits.size, limits.usual),
+        "at": triple(part.get("at"), (-far, far), 0.0),
         "rot": triple(part.get("rot"), (-360.0, 360.0), 0.0),
         "axis": axis, "material": material, "text": text.trim(),
-        "repeat": {"count": count, "step": triple(part.pointer("/repeat/step"), (-40.0, 40.0), 0.0)},
+        "repeat": {"count": count, "step": triple(part.pointer("/repeat/step"), (-half, half), 0.0)},
         "mirror": mirror,
-    }))
+    });
+    if limits.piece {
+        let turn = triple(part.pointer("/repeat/turn"), (-360.0, 360.0), 0.0);
+        if let Some(repeat) = clean.get_mut("repeat").and_then(Value::as_object_mut) {
+            repeat.insert("turn".to_owned(), turn);
+        }
+    }
+    if let (Some(clean), Some(own)) = (clean.as_object_mut(), own.as_object()) {
+        clean.extend(own.clone());
+    }
+    Some(clean)
 }
 
-/// A recipe the builder can trust: known shapes only, sizes and places within reason, every
-/// part with a material that exists, colours from 0 to 1. Fails when nothing can be built.
+/// A film object's recipe the builder can trust: known shapes only, sizes and places within
+/// reason, every part with a material that exists, colours from 0 to 1. Fails when nothing
+/// can be built.
 ///
 /// # Complexity
 /// O(p + m) for p parts and m materials.
 pub fn clean_recipe(raw: &Value) -> Result<Value, String> {
+    clean(raw, false)
+}
+
+/// A piece's recipe [`crate::solid`] can trust: as [`clean_recipe`], with the shapes of a
+/// piece, in the unit the recipe names, every path within reach.
+///
+/// # Complexity
+/// O(p + m + q) for p parts, m materials and q points on the paths of the swept parts.
+pub fn clean_piece(raw: &Value) -> Result<Value, String> {
+    clean(raw, true)
+}
+
+/// The recipe of a film object or of a piece, cleaned.
+///
+/// # Complexity
+/// O(p + m + q) for p parts, m materials and q points on the paths of the swept parts.
+fn clean(raw: &Value, piece: bool) -> Result<Value, String> {
     let mut materials: Vec<Value> = raw
         .get("materials")
         .and_then(Value::as_array)
@@ -233,12 +470,13 @@ pub fn clean_recipe(raw: &Value) -> Result<Value, String> {
         .iter()
         .filter_map(|m| m.get("name")?.as_str().map(str::to_owned))
         .collect();
+    let limits = limits(raw.get("units").and_then(Value::as_str), piece);
     let parts: Vec<Value> = raw
         .get("parts")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|p| clean_part(p, &names))
+        .filter_map(|p| clean_part(p, &names, &limits))
         .take(MOST_PARTS)
         .collect();
     if parts.is_empty() {
@@ -248,7 +486,7 @@ pub fn clean_recipe(raw: &Value) -> Result<Value, String> {
         .get("object")
         .and_then(Value::as_str)
         .unwrap_or("object");
-    Ok(json!({"object": object.trim(), "units": "m",
+    Ok(json!({"object": object.trim(), "units": limits.units,
         "guessed": raw.get("guessed").cloned().unwrap_or_else(|| json!([])),
         "materials": materials, "parts": parts}))
 }
@@ -626,28 +864,6 @@ pub fn draw_reference(server: &str, token: &str, what: &str, out: &Path) -> Resu
         }
     }
     Err("the reference picture took too long".to_owned())
-}
-
-/// The shapes a piece may be made of. Not built yet.
-pub const PIECE_SHAPES: [&str; 7] = ["box", "cylinder", "sphere", "cone", "torus", "sweep", "gem"];
-
-/// What the model is told before it writes the recipe of a piece. Not written yet.
-pub const PIECE_SKILL: &str = "";
-
-/// The JSON schema of a piece's recipe. Not written yet: the film's.
-///
-/// # Complexity
-/// O(1).
-pub fn piece_schema() -> Value {
-    recipe_schema()
-}
-
-/// A piece's recipe, cleaned. Not written yet: cleaned as a film object's.
-///
-/// # Complexity
-/// O(p + m) for p parts and m materials.
-pub fn clean_piece(raw: &Value) -> Result<Value, String> {
-    clean_recipe(raw)
 }
 
 #[cfg(test)]
