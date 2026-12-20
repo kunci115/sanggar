@@ -16,8 +16,9 @@ use crate::osm_mesh::SCALE;
 
 /// The kinds of view a sentence may ask for.
 pub const VIEWS: [&str; 5] = ["aerial", "street", "landmark", "park", "transit"];
-/// Where a built object may stand: on its map building, beside the road, or at the kerb.
-pub const OBJECT_PLACES: [&str; 3] = ["landmark", "roadside", "kerb"];
+/// Where a built object may stand: on its map building, beside the road, at the kerb wherever
+/// the camera goes, or once, together with the others, at the spot of an event.
+pub const OBJECT_PLACES: [&str; 4] = ["landmark", "roadside", "kerb", "scene"];
 /// The light presets of the Blender side.
 pub const LIGHTS: [&str; 4] = ["golden", "noon", "overcast", "dusk"];
 
@@ -45,8 +46,11 @@ things that stand beside the road such as its typical street lamp (place 'roadsi
 typical vehicles or carts that wait at the kerb such as a becak or andong (place 'kerb'). Give \
 each a short description of how it looks, in English because the model sites are English, \
 except a thing that has a local name (becak, andong, angkringan): start its description with \
-that Indonesian name, as sellers and photographers call it. Give the place as a name a map search finds, \
-and the light that fits: golden, noon, overcast or dusk.";
+that Indonesian name, as sellers and photographers call it. You are told what the studio's \
+library already holds: to use one of those things again, give it that very name; a thing of \
+this place that the library does not hold gets a name of its own and is found or built. Give \
+the place as a name a map search finds, and the light that fits: golden, noon, overcast or \
+dusk.";
 
 /// The instructions given to the model that directs a film of a news report, shown at the
 /// real place where it happened.
@@ -62,17 +66,28 @@ the police suspect is called a suspect, never guilty; what is still being invest
 to be so. Use the names and initials exactly as the request gives them. Never describe the act \
 of violence, a body or a wound beyond what the request states, and never show them: the \
 picture is the place, calm, after the event. \
-\nViews: aerial (the whole area from above; only for the first and last shot), street (eye \
-level along the main road), landmark (one named building, seen from the street in front of it: \
-put its exact name from the map list in focus; only if the map list has a fitting one), park \
-(only if the map has parks), transit (only if the map has one). Most shots of a news film are \
-street shots. \
-\nList in `objects` 2 to 5 things that mark the place of a police case and must be built for \
-the film: a police patrol car, a police line barrier, a parked car the report names (place \
-'kerb'); the street lamp of the neighbourhood (place 'roadside'); a building in focus, named \
-exactly as in the map list (place 'landmark'). Never a weapon, never a person. Give each a \
-short description of how it looks, in English because the model sites are English. Give the \
-place as a name a map search finds, and the light that fits: golden, noon, overcast or dusk.";
+\nViews: aerial (the whole area from above; only for the first and last shot), street (at \
+the spot of the event, where your objects stand together), landmark (one named building, seen \
+from the street in front of it: put its exact name from the map list in focus; only if the map \
+list has a fitting one), park (only if the map has parks), transit (only if the map has one). \
+Most shots of a news film are street shots. For every street shot give in `subject` the one \
+object of your list that the shot is about, by its exact name, or leave `subject` empty for a \
+wide view of the whole spot. Make each object the subject of at least one shot, choose the \
+object the sentence is about, and do not give two shots in a row the same subject. \
+\nList in `objects` 3 to 6 things that stand at the spot after the event and tell what \
+happened there (place 'scene'): for a police case a police patrol car, a police line, the car \
+or motorbike the report names, a table with the seized things laid out on it as at a police \
+press conference, a police officer standing guard; for a fire a fire engine; for a flood a \
+rubber boat. Add the street lamp of the neighbourhood (place 'roadside') and a building in \
+focus, named exactly as in the map list (place 'landmark'), when they help. A person may only \
+be an unnamed figure at work (a police officer, a firefighter, a reporter): never the victim, \
+never the suspect, never anyone the report names, and no one hurt. A weapon the report says \
+was seized may lie on the table of seized things, never in a hand. Give each object a short \
+description of how it looks, in English because the model sites are English. You are told \
+what the studio's library already holds: to use one of those things again, give it that very \
+name; a thing the library does not hold gets a name of its own and is found or built. Give \
+the place as a name a map search finds, and the light that fits: golden, noon, overcast or \
+dusk.";
 
 /// The kinds of film a request can be: about a place, or a news report shown at its place.
 pub const KINDS: [&str; 2] = ["place", "news"];
@@ -164,8 +179,12 @@ pub fn clean_direction(raw: &Value) -> Result<Value, String> {
         })
         .take(6)
         .collect();
+    let kind = raw["kind"]
+        .as_str()
+        .filter(|k| KINDS.contains(k))
+        .unwrap_or("place");
     Ok(
-        json!({"place": place, "light": light, "title": title.unwrap_or_default(), "shots": shots, "objects": objects}),
+        json!({"place": place, "kind": kind, "light": light, "title": title.unwrap_or_default(), "shots": shots, "objects": objects}),
     )
 }
 
@@ -756,6 +775,16 @@ fn says(sentence: &str, name: &str) -> bool {
     words.peek().is_some() && words.all(|w| text.contains(&w.to_lowercase()))
 }
 
+/// True when `text` names the thing called `name`: its name as it is written, or every word
+/// of it longer than three letters ([`says`]), ignoring case.
+///
+/// # Complexity
+/// O(n * w) for a text of n letters and a name of w words.
+fn names_thing(text: &str, name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    !name.is_empty() && (text.to_lowercase().contains(&name) || says(text, &name))
+}
+
 /// The landmark a shot is about: the one its `focus` names, else the one its sentence names
 /// (small models often leave `focus` empty or write the word "landmark" there), else the
 /// focus as given.
@@ -1033,6 +1062,133 @@ fn road_near(scene: &Value, near: [f64; 2]) -> Option<(Vec<[f64; 2]>, f64, f64)>
     best.map(|(_, pts, w, run)| (pts, w, run))
 }
 
+/// How far before the middle of an event's spot its row of things begins, in metres.
+const ROW_BACK: f64 = 8.0;
+/// The room left between two things of the row, in metres.
+const ROW_GAP: f64 = 1.2;
+
+/// The spot of an event: the stretch of kerb, on the road nearest the middle of the place,
+/// where the things that tell of it stand together in a row.
+#[derive(Debug, Clone, PartialEq)]
+struct Spot {
+    /// The points of the road.
+    road: Vec<[f64; 2]>,
+    /// The width of the road in metres.
+    width: f64,
+    /// How far along the road the middle of the spot is, in metres.
+    here: f64,
+    /// The kerb the things stand at: 1.0 is the right of the road's direction, -1.0 the left.
+    side: f64,
+}
+
+impl Spot {
+    /// The point `off` metres beyond the edge of the road, `d` metres along it, on the kerb
+    /// of the spot, and the direction of the road there.
+    ///
+    /// # Complexity
+    /// O(p) for p road points.
+    fn beside(&self, d: f64, off: f64) -> Option<([f64; 2], f64)> {
+        let (p, a) = along(&self.road, d)?;
+        let out = self.side * (self.width / 2.0 + off);
+        Some(([p[0] + a.sin() * out, p[1] - a.cos() * out], a))
+    }
+
+    /// The middle of the row of things `half` metres long each way: on the ground beside the
+    /// road, and the direction of the road there.
+    ///
+    /// # Complexity
+    /// O(p) for p road points.
+    fn middle(&self, from: f64, to: f64) -> Option<([f64; 2], f64)> {
+        self.beside((from + to) / 2.0, 1.4)
+    }
+}
+
+/// The spot of an event in a place: the road for cars nearest the middle of the place (the
+/// place a report names is its middle), at the kerb that has more open ground for a row of
+/// things. `None` when the place has no such road.
+///
+/// # Complexity
+/// O(P) for P road points, then O(1) expected for the places tried.
+fn event_spot(scene: &Value, ground: &Ground) -> Option<Spot> {
+    let (road, width, here) = road_near(scene, [0.0, 0.0])?;
+    // The row begins before the middle and runs on past it: both ends stay on the road.
+    let total: f64 = road
+        .windows(2)
+        .map(|s| match (s.first(), s.get(1)) {
+            (Some(a), Some(b)) => (b[0] - a[0]).hypot(b[1] - a[1]),
+            _ => 0.0,
+        })
+        .sum();
+    let first = ROW_BACK + 2.0;
+    let here = here.clamp(first, (total - 20.0).max(first));
+    let open = |side: f64| {
+        let spot = Spot {
+            road: road.clone(),
+            width,
+            here,
+            side,
+        };
+        (0..10)
+            .filter_map(|k| spot.beside(here - ROW_BACK + f64::from(k) * 2.0, 1.4))
+            .filter(|(at, _)| ground.free(&Taken::default(), *at, 1.2))
+            .count()
+    };
+    let side = if open(-1.0) > open(1.0) { -1.0 } else { 1.0 };
+    Some(Spot {
+        road,
+        width,
+        here,
+        side,
+    })
+}
+
+/// The camera of a wide shot of an event's spot, the `n`-th of the film: every one stands
+/// somewhere else, so no two wide shots look the same. The frame is upright and narrow, so a
+/// row of things is filmed along its length, from one end or the other, at eye height or from
+/// above; `from` and `to` are where the row begins and ends along the road.
+///
+/// # Complexity
+/// O(D * 24 * B * n) as [`clear_spot`].
+fn event_view(scene: &Value, spot: &Spot, n: usize, (from, to): (f64, f64)) -> Option<Value> {
+    let (centre, a) = spot.middle(from, to)?;
+    let half = ((to - from) / 2.0).max(3.0);
+    // (the turn from the row toward the road, how far beyond the row's end, the height, the lens)
+    // The lens is a wide one: the upright frame is narrow, and the nearest thing of the row
+    // must be whole in it.
+    let (turn, beyond, z, lens) = match n % 4 {
+        0 => (0.25, 10.0, 1.6, 24.0),
+        1 => (std::f64::consts::PI - 0.25, 10.0, 1.5, 24.0),
+        2 => (0.40, 11.0, 7.0, 26.0),
+        _ => (std::f64::consts::PI - 0.40, 10.0, 5.0, 26.0),
+    };
+    let far = half + beyond;
+    let target = [centre[0], centre[1], 1.0];
+    let stood = clear_spot(
+        scene,
+        target,
+        &[far, far * 0.8, far * 1.25, far * 0.6],
+        z,
+        a + spot.side * turn,
+    )?;
+    // A slow step toward the spot: the picture lives without leaving its subject.
+    let step = [
+        stood[0] + (target[0] - stood[0]) * 0.12,
+        stood[1] + (target[1] - stood[1]) * 0.12,
+        stood[2],
+    ];
+    Some(camera(stood, target, step, target, lens))
+}
+
+/// How far a camera stands from a thing it shows alone, in metres: far enough that the thing
+/// fits the upright, narrow frame by its length and by its height, and never closer than a
+/// person would stand.
+///
+/// # Complexity
+/// O(1).
+fn close_distance(long: f64, tall: f64) -> f64 {
+    (long * 2.0).max(tall * 1.5).clamp(2.5, 11.0)
+}
+
 /// Vehicles of `kinds` driving along the road nearest to where the camera looks. A stretch
 /// of road the map draws through a building (a gate, a roof over the lane) is left empty:
 /// the next vehicle starts past it.
@@ -1295,6 +1451,10 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
     let mut notes: Vec<String> = Vec::new();
     // Indexed once for the whole film, not once per shot.
     let ground = Ground::of(scene);
+    // A news film is shot at the spot of its event: every street shot is a view of that spot.
+    let news = direction["kind"] == "news";
+    let spot = news.then(|| event_spot(scene, &ground)).flatten();
+    let mut wides = 0;
     let shots: Vec<Value> = direction["shots"]
         .as_array()
         .map(|a| {
@@ -1305,7 +1465,17 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
                     let told = s["narration"].as_str().unwrap_or("");
                     let focus = spoken_landmark(scene, s["focus"].as_str().unwrap_or(""), told);
                     let focus = focus.as_str();
-                    let (cam, name, used, matched) = camera_for(scene, asked, focus, i);
+                    let at_spot = spot.as_ref().filter(|_| asked == "street").and_then(|spot| {
+                        event_view(scene, spot, wides, (spot.here - ROW_BACK, spot.here + ROW_BACK))
+                    });
+                    let wide = at_spot.is_some().then_some(wides);
+                    let (cam, name, used, matched) = match at_spot {
+                        Some(cam) => {
+                            wides += 1;
+                            (cam, String::new(), "street", true)
+                        }
+                        None => camera_for(scene, asked, focus, i),
+                    };
                     if used != asked {
                         notes.push(format!(
                             "shot {}: asked for {asked}, the place has none, so it is {used}",
@@ -1325,13 +1495,19 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
                         ));
                     }
                     let shown = (used == "landmark" && matched).then_some(name.as_str());
-                    let (things, unshown) = show_on(
-                        &ground,
-                        scene,
-                        told,
-                        &cam,
-                        (shown.is_some() || used == "transit", used == "park"),
-                    );
+                    // The words of a report are facts, not a list of things to show: a car
+                    // it names is the one at the spot, not traffic driving past.
+                    let (things, unshown) = if news {
+                        (Vec::new(), Vec::new())
+                    } else {
+                        show_on(
+                            &ground,
+                            scene,
+                            told,
+                            &cam,
+                            (shown.is_some() || used == "transit", used == "park"),
+                        )
+                    };
                     for id in &unshown {
                         notes.push(format!(
                             "shot {}: the sentence names '{id}' but a map film cannot show it; rewrite the sentence",
@@ -1347,6 +1523,7 @@ pub fn plan_spec(direction: &Value, scene: &Value, radius: f64) -> Value {
                         "light": light, "ground": false,
                         "props": props, "unshown": unshown, "tag": shown.unwrap_or(""),
                         "camera": cam, "view_used": used, "view_asked": s["view"], "landmark": name,
+                        "wide": wide,
                     })
                 })
                 .collect()
@@ -1380,6 +1557,68 @@ pub fn without_buildings(scene: &Value, points: &Value) -> Value {
     scene
 }
 
+/// Whether a thing may stand at `at` with its length along the direction `a`: `half` is half
+/// its length and half its width in metres. Its middle, its corners and the middles of its
+/// sides must be off the carriageway and out of every building, and it must not touch what
+/// stands there already. A long thing lying along the kerb is judged by its real footprint,
+/// not by a circle of its length, so a parked car may stand close to the road.
+///
+/// # Complexity
+/// O(1) expected: nine points, each asked of its own square of the map.
+fn footprint_free(ground: &Ground, taken: &Taken, at: [f64; 2], a: f64, half: (f64, f64)) -> bool {
+    let reach = |u: f64, v: f64| {
+        [
+            at[0] + a.cos() * u * half.0 + a.sin() * v * half.1,
+            at[1] + a.sin() * u * half.0 - a.cos() * v * half.1,
+        ]
+    };
+    let radius = half.0.max(half.1).clamp(0.3, 4.0);
+    let clear = [-1.0, 0.0, 1.0]
+        .iter()
+        .flat_map(|u| [-1.0, 0.0, 1.0].map(|v| reach(*u, v)))
+        .all(|p| !ground.inside(p) && !ground.on_road(p, 0.0));
+    clear && taken.touching(at, radius, 1.0).is_empty()
+}
+
+/// A thing that stands at the spot of an event: its name, where it is, the direction of the
+/// road there, and its length, width and height in metres.
+#[derive(Debug, Clone, PartialEq)]
+struct SceneThing {
+    name: String,
+    at: [f64; 2],
+    a: f64,
+    long: f64,
+    wide: f64,
+    tall: f64,
+}
+
+/// The camera that shows one thing of an event's spot alone: from the road, far enough that
+/// it fits the upright frame ([`close_distance`]). A long thing is seen from along the road, a
+/// little toward it, a three-quarter view; a figure, a post or a thin thing that lies along
+/// the kerb (a tape, a fence: from its end it is a line) from the road in front of it.
+/// `end` is the end of the thing the camera stands at (1.0 ahead along the road, -1.0
+/// behind), and a thing shown `again` (times before) is shown a step closer, so no two shots
+/// of one thing are the same picture.
+///
+/// # Complexity
+/// O(1).
+fn close_view(thing: &SceneThing, side: f64, (end, again): (f64, usize)) -> Value {
+    let flat = thing.tall > thing.long * 1.6 || (thing.wide < 0.7 && thing.long > 1.5);
+    let (ahead, out) = if flat { (0.45, 0.9) } else { (0.93, 0.37) };
+    let (at, a) = (thing.at, thing.a);
+    let stand = |d: f64| {
+        let (along, toward) = (d * ahead * end, -side * d * out);
+        [
+            at[0] + a.cos() * along + a.sin() * toward,
+            at[1] + a.sin() * along - a.cos() * toward,
+            1.5,
+        ]
+    };
+    let far = close_distance(thing.long, thing.tall) * (1.0 - 0.18 * again.min(2) as f64);
+    let look = [at[0], at[1], thing.tall * 0.55];
+    camera(stand(far), look, stand(far * 0.82), look, 32.0)
+}
+
 /// One use of a recipe object: where, turned how, and how much larger or smaller.
 ///
 /// # Complexity
@@ -1394,6 +1633,119 @@ fn recipe_prop(item: &Value, at: [f64; 2], turn: f64, grow: f64, role: &str, rad
     }
     json!({"kind": "build", "name": if model { "model" } else { "recipe" }, "role": role,
         "radius_m": radius, "args": args})
+}
+
+/// Points every metre and a half along the line from a camera to what it looks at, when that
+/// is at most 20 m away: where nothing may be stood, so that the subject is seen. A camera
+/// that looks far down a street has no such line: what stands beside the street is its picture.
+///
+/// # Complexity
+/// O(1): at most 14 points.
+fn sight_line(eye: Option<[f64; 2]>, target: Option<[f64; 2]>) -> Vec<[f64; 2]> {
+    let (Some(eye), Some(target)) = (eye, target) else {
+        return Vec::new();
+    };
+    let far = (target[0] - eye[0]).hypot(target[1] - eye[1]);
+    if far > 20.0 {
+        return Vec::new();
+    }
+    let steps = (far / 1.5).ceil().max(1.0);
+    (1..steps as usize)
+        .map(|k| {
+            let u = k as f64 / steps;
+            [
+                eye[0] + (target[0] - eye[0]) * u,
+                eye[1] + (target[1] - eye[1]) * u,
+            ]
+        })
+        .collect()
+}
+
+/// Where the picture of every shot is, in metres: what a close shot looks at, or 14 m ahead
+/// of a camera that looks far down the street. `None` for a shot from the air.
+///
+/// # Complexity
+/// O(s) for s shots.
+fn picture_spots(spec: &Value) -> Vec<Option<[f64; 2]>> {
+    spec["shots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|shot| {
+            let ground = shot["view_used"] != "aerial";
+            let part = |key: &str, i: usize| Some(shot.pointer(key)?.get(i)?.as_f64()? / SCALE);
+            let ahead = || {
+                let (from, look) = (
+                    [part("/camera/from", 0)?, part("/camera/from", 1)?],
+                    [part("/camera/look", 0)?, part("/camera/look", 1)?],
+                );
+                let far = (look[0] - from[0]).hypot(look[1] - from[1]).max(1.0);
+                let k = (14.0 / far).min(1.0);
+                Some([
+                    from[0] + (look[0] - from[0]) * k,
+                    from[1] + (look[1] - from[1]) * k,
+                ])
+            };
+            ground.then(ahead).flatten()
+        })
+        .collect()
+}
+
+/// Sets the cameras of the street shots of a news film, now that the row of things stands at
+/// the spot of the event: a shot whose subject or sentence names one of the things goes close
+/// to it ([`close_view`]), every other one is a wide view of the row as it really is
+/// ([`event_view`]), each from another place than the one before.
+///
+/// # Complexity
+/// O(s * t) for s shots and t things, besides the wide views.
+fn frame_spot(
+    spec: &mut Value,
+    scene: &Value,
+    spot: &Spot,
+    (from, to): (f64, f64),
+    things: &[SceneThing],
+) {
+    // How many close shots and wide shots the film has had, and how often each thing
+    // was already shown close.
+    let (mut close, mut wide) = (0_usize, 0);
+    let mut shown: Vec<(usize, f64)> = vec![(0, 0.0); things.len()];
+    for shot in spec["shots"].as_array_mut().into_iter().flatten() {
+        if shot["wide"].is_null() {
+            continue;
+        }
+        let names = |key: &str| {
+            let text = shot[key].as_str().unwrap_or("");
+            things
+                .iter()
+                .position(|thing| names_thing(text, &thing.name))
+        };
+        let view = match names("subject").or_else(|| names("narration")) {
+            Some(which) => {
+                // The first time from one end or the other, turn about through the
+                // film; every time after that from the end it was not last seen from.
+                let (again, last) = shown.get(which).copied().unwrap_or((0, 0.0));
+                let end = match (again, close.is_multiple_of(2)) {
+                    (0, true) => 1.0,
+                    (0, false) => -1.0,
+                    _ => -last,
+                };
+                if let Some(seen) = shown.get_mut(which) {
+                    *seen = (again + 1, end);
+                }
+                close += 1;
+                things
+                    .get(which)
+                    .map(|thing| close_view(thing, spot.side, (end, again)))
+            }
+            None => {
+                wide += 1;
+                event_view(scene, spot, wide - 1, (from, to))
+            }
+        };
+        if let (Some(view), Some(fields)) = (view, shot.as_object_mut()) {
+            fields.insert("camera".to_owned(), view);
+        }
+    }
 }
 
 /// Where the objects of a library stand in the place. A `landmark` object stands on the map
@@ -1411,31 +1763,25 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
     let mut replaced: Vec<Value> = Vec::new();
     // The shots a kerb object already took the camera of.
     let mut closed: Vec<usize> = Vec::new();
-    let looks: Vec<Option<[f64; 2]>> = spec["shots"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|shot| {
-            let ground = shot["view_used"] != "aerial";
-            let part = |key: &str, i: usize| Some(shot.pointer(key)?.get(i)?.as_f64()? / SCALE);
-            // Where the picture is: what a close shot looks at, or 14 m ahead of a camera
-            // that looks far down the street.
-            let ahead = || {
-                let (from, look) = (
-                    [part("/camera/from", 0)?, part("/camera/from", 1)?],
-                    [part("/camera/look", 0)?, part("/camera/look", 1)?],
-                );
-                let far = (look[0] - from[0]).hypot(look[1] - from[1]).max(1.0);
-                let k = (14.0 / far).min(1.0);
-                Some([
-                    from[0] + (look[0] - from[0]) * k,
-                    from[1] + (look[1] - from[1]) * k,
-                ])
-            };
-            ground.then(ahead).flatten()
-        })
-        .collect();
-    for item in library {
+    // The spot of an event, the things that stand at it, and where their row runs from and
+    // to along the road.
+    let spot = event_spot(scene, &ground);
+    let mut things: Vec<SceneThing> = Vec::new();
+    let mut row: Option<(f64, f64)> = None;
+    let mut looks = picture_spots(spec);
+    // The things of an event's spot first: the cameras of a news film are set to them before
+    // anything is stood beside the road, so that no lamp is put in front of a lens.
+    let (at_spot, others): (Vec<&Value>, Vec<&Value>) =
+        library.iter().partition(|item| item["place"] == "scene");
+    let mut framed = false;
+    for item in at_spot.into_iter().chain(others) {
+        if !framed && item["place"] != "scene" {
+            framed = true;
+            if let (Some(spot), Some(row)) = (&spot, row) {
+                frame_spot(spec, scene, spot, row, &things);
+                looks = picture_spots(spec);
+            }
+        }
         let name = item["name"].as_str().unwrap_or("");
         let mut per_shot: Vec<Vec<Value>> = vec![Vec::new(); looks.len()];
         match item["place"].as_str().unwrap_or("road") {
@@ -1548,6 +1894,58 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                     "object '{name}': stands on its map building, {grow:.2} times its recipe size"
                 ));
             }
+            "scene" => {
+                let size = |i: usize| item["size_m"].get(i).and_then(Value::as_f64).unwrap_or(1.0);
+                let (long, wide, tall) = (size(0).max(size(1)), size(0).min(size(1)), size(2));
+                let radius = (long / 2.0).clamp(0.3, 4.0);
+                let Some(spot) = &spot else {
+                    notes.push(format!(
+                        "object '{name}': the place has no road to stand it beside"
+                    ));
+                    continue;
+                };
+                // It stands at one place in every shot, clear of what any shot holds.
+                let mut taken = Taken::default();
+                for shot in spec["shots"].as_array().into_iter().flatten() {
+                    for (p, r) in standing(shot) {
+                        taken.push(p, r, 0);
+                    }
+                }
+                let begin = row.map_or(spot.here - ROW_BACK, |(_, end)| end + ROW_GAP);
+                let found = (0..10).find_map(|k| {
+                    let d = begin + radius + f64::from(k) * 1.5;
+                    [0.4, 0.9, 1.6, 2.6].iter().find_map(|extra| {
+                        let (at, a) = spot.beside(d, wide / 2.0 + extra)?;
+                        footprint_free(&ground, &taken, at, a, (long / 2.0, wide / 2.0))
+                            .then_some((at, a, d))
+                    })
+                });
+                let Some((at, a, d)) = found else {
+                    notes.push(format!(
+                        "object '{name}': no free place at the spot of the event"
+                    ));
+                    continue;
+                };
+                row = Some((row.map_or(d - radius, |(start, _)| start), d + radius));
+                // A figure or a post looks at the road; anything long lies along it.
+                let turn = if tall > long * 1.6 {
+                    a.to_degrees() + if spot.side > 0.0 { 180.0 } else { 0.0 }
+                } else {
+                    a.to_degrees() + 90.0
+                };
+                for props in &mut per_shot {
+                    props.push(recipe_prop(item, at, turn, 1.0, "scene", radius));
+                }
+                things.push(SceneThing {
+                    name: name.to_owned(),
+                    at,
+                    a,
+                    long,
+                    wide,
+                    tall,
+                });
+                notes.push(format!("object '{name}': stands at the spot of the event"));
+            }
             place => {
                 let every = item["every_m"].as_f64().unwrap_or(25.0).max(4.0);
                 let count = item["count"].as_u64().unwrap_or(2) as usize;
@@ -1569,6 +1967,17 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                         |key: &str| shot.get("camera").and_then(|c| c.get(key)).and_then(metres);
                     for eye in [lens("from"), lens("to")].into_iter().flatten() {
                         taken.push(eye, 6.0, 0);
+                    }
+                    // Nor between the lens and a subject it looks at from near: a lamp post
+                    // across a close shot of a car hides the car.
+                    for (eye, target) in [("from", "look"), ("to", "look_to")] {
+                        for p in sight_line(lens(eye), lens(target)) {
+                            taken.push(p, 1.0, 0);
+                        }
+                    }
+                    // The things of an event's spot keep two steps of room around them.
+                    for thing in &things {
+                        taken.push(thing.at, thing.long / 2.0 + 1.5, 0);
                     }
                     // The first clear place beside the road at `d` metres along it, on `side`.
                     let beside = |d: f64, side: f64, taken: &mut Taken| {
@@ -1648,7 +2057,11 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                                 ]
                             };
                             let look = [at[0], at[1], size(2) * 0.55];
-                            views.push((index, camera(stand(6.5), look, stand(5.0), look, 32.0)));
+                            let far = close_distance(size(0).max(size(1)), size(2));
+                            views.push((
+                                index,
+                                camera(stand(far), look, stand(far * 0.8), look, 32.0),
+                            ));
                         }
                     }
                 }
@@ -1682,6 +2095,9 @@ pub fn place_objects(spec: &mut Value, scene: &Value, library: &[Value]) -> Vec<
                 fields.insert("replaced".to_owned(), json!(replaced));
             }
         }
+    }
+    if let (false, Some(spot), Some(row)) = (framed, &spot, row) {
+        frame_spot(spec, scene, spot, row, &things);
     }
     notes
 }
@@ -1883,6 +2299,284 @@ pub fn unshown_notes(direction: &Value, scene: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cards of three things of a police case, as the library gives them.
+    fn case_things() -> Vec<Value> {
+        vec![
+            json!({"name": "Police patrol car", "place": "scene", "kind": "model",
+                "file": "/lib/car/model.glb", "size_m": [4.5, 1.8, 1.5]}),
+            json!({"name": "Police line", "place": "scene", "file": "/lib/line/recipe.json",
+                "size_m": [4.7, 0.3, 1.1]}),
+            json!({"name": "Police officer", "place": "scene", "kind": "model",
+                "file": "/lib/officer/model.glb", "size_m": [0.6, 0.5, 1.8]}),
+        ]
+    }
+
+    /// A news direction: two aerial shots around five street shots.
+    fn case_direction() -> Value {
+        let shot = |view: &str, subject: &str, told: &str| json!({"view": view, "subject": subject, "focus": "", "narration": told});
+        json!({"place": "Somewhere", "kind": "news", "light": "overcast", "title": ["Kasus"],
+            "objects": [], "shots": [
+                shot("aerial", "", "Peristiwa terjadi di perumahan ini pada hari Rabu."),
+                shot("street", "", "Polisi menyita sebuah mobil dan sepeda motor di lokasi."),
+                shot("street", "Police patrol car", "Polisi menetapkan seorang tersangka."),
+                shot("street", "the police line", "Penyebab kejadian masih diselidiki."),
+                shot("street", "", "Warga diminta tetap tenang."),
+                shot("street", "Police line", "Dua laporan polisi sudah dibuat."),
+                shot("aerial", "", "Kasus ini masih didalami.")]})
+    }
+
+    /// Where the props of a role stand in a shot, in metres.
+    fn stands(shot: &Value, role: &str) -> Vec<[f64; 2]> {
+        shot["props"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["role"] == role)
+            .filter_map(|p| metres(&p["args"]["at"]))
+            .collect()
+    }
+
+    #[test]
+    fn a_news_film_is_shot_at_the_one_spot_where_its_things_stand_together() {
+        let s = scene();
+        let mut spec = plan_spec(&case_direction(), &s, 350.0);
+        let notes = place_objects(&mut spec, &s, &case_things());
+        assert_eq!(
+            notes
+                .iter()
+                .filter(|n| n.contains("stands at the spot"))
+                .count(),
+            3,
+            "{notes:?}"
+        );
+        assert!(
+            layout_faults(&spec, &s).is_empty(),
+            "{:?}",
+            layout_faults(&spec, &s)
+        );
+        let shots = spec["shots"].as_array().cloned().unwrap_or_default();
+        // The things stand once, in a row, at the same places in every shot of the film.
+        let row = stands(shots.first().unwrap_or(&Value::Null), "scene");
+        assert_eq!(row.len(), 3);
+        for shot in &shots {
+            assert_eq!(stands(shot, "scene"), row, "{}", shot["id"]);
+            // A car the report names is the one at the spot, never traffic driving past.
+            let driving = shot["props"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["name"] == "kendaraan")
+                .count();
+            assert_eq!(driving, 0, "{}", shot["id"]);
+        }
+        let ground = Ground::of(&s);
+        for at in &row {
+            assert!(!ground.on_road(*at, 0.0) && !ground.inside(*at), "{at:?}");
+        }
+        for pair in row.windows(2) {
+            let gap = match (pair.first(), pair.get(1)) {
+                (Some(a), Some(b)) => (a[0] - b[0]).hypot(a[1] - b[1]),
+                _ => 0.0,
+            };
+            assert!((1.5..12.0).contains(&gap), "one row, not a heap: {gap}");
+        }
+        // No two street shots of the film are taken from the same place.
+        let eyes: Vec<[f64; 2]> = shots
+            .iter()
+            .filter(|shot| shot["view_used"] == "street")
+            .filter_map(|shot| metres(&shot["camera"]["from"]))
+            .collect();
+        assert_eq!(
+            eyes.len(),
+            5,
+            "also the two shots of the police line differ"
+        );
+        for (i, a) in eyes.iter().enumerate() {
+            for b in eyes.iter().skip(i + 1) {
+                assert!((a[0] - b[0]).hypot(a[1] - b[1]) > 2.0, "{eyes:?}");
+            }
+            assert!(!ground.inside(*a));
+        }
+        // A shot that names a thing looks at that thing, close; the others see the row.
+        let looks_at = |n: usize| metres(&shots.get(n).unwrap_or(&Value::Null)["camera"]["look"]);
+        let near = |p: Option<[f64; 2]>, q: Option<&[f64; 2]>| match (p, q) {
+            (Some(p), Some(q)) => (p[0] - q[0]).hypot(p[1] - q[1]) < 0.01,
+            _ => false,
+        };
+        assert!(near(looks_at(2), row.first()), "the patrol car");
+        assert!(
+            near(looks_at(3), row.get(1)),
+            "the police line, named loosely"
+        );
+        assert!(!near(looks_at(1), row.first()) && !near(looks_at(4), row.first()));
+        assert_eq!(
+            shots.get(2).unwrap_or(&Value::Null)["camera"]["lens"],
+            json!(32.0)
+        );
+    }
+
+    #[test]
+    fn a_film_about_a_place_keeps_its_walk_along_the_main_road() {
+        // The same shots without the word `news`: the street camera is the walker's, and
+        // what a sentence names is put in its picture as before.
+        let s = scene();
+        let mut direction = case_direction();
+        if let Some(fields) = direction.as_object_mut() {
+            fields.insert("kind".to_owned(), json!("place"));
+        }
+        let spec = plan_spec(&direction, &s, 350.0);
+        let shot = &spec["shots"][1];
+        assert_eq!(shot["wide"], Value::Null);
+        assert_eq!(shot["camera"], street(&s, 1).unwrap_or_default());
+        assert!(
+            shot["props"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|p| p["name"] == "kendaraan")),
+            "the sentence names a car and a motorbike"
+        );
+        assert_eq!(
+            clean_direction(&direction).map(|d| d["kind"].clone()),
+            Ok(json!("place"))
+        );
+        assert_eq!(
+            clean_direction(&case_direction()).map(|d| d["kind"].clone()),
+            Ok(json!("news"))
+        );
+    }
+
+    #[test]
+    fn nothing_is_stood_between_a_lens_and_the_thing_it_shows() {
+        // A camera 9 m from its subject: points along the line, neither end.
+        let line = sight_line(Some([0.0, 0.0]), Some([9.0, 0.0]));
+        assert_eq!(line.len(), 5);
+        assert!(line.iter().all(|p| p[0] > 0.0 && p[0] < 9.0 && p[1] == 0.0));
+        // A camera that looks far down the street: what stands beside it is the picture.
+        assert!(sight_line(Some([0.0, 0.0]), Some([70.0, 0.0])).is_empty());
+        assert!(sight_line(None, Some([1.0, 1.0])).is_empty());
+        // In a news film the lamps of the street are put after the cameras are set, and
+        // none of them stands in the line of a close shot.
+        let s = scene();
+        let mut spec = plan_spec(&case_direction(), &s, 350.0);
+        let mut things = case_things();
+        things.insert(
+            0,
+            json!({"name": "Street lamp", "place": "roadside", "kind": "model",
+                "file": "/lib/lamp/model.glb", "size_m": [1.2, 0.3, 5.0], "every_m": 8}),
+        );
+        place_objects(&mut spec, &s, &things);
+        assert!(
+            layout_faults(&spec, &s).is_empty(),
+            "{:?}",
+            layout_faults(&spec, &s)
+        );
+        let mut lamps = 0;
+        for shot in spec["shots"].as_array().into_iter().flatten() {
+            let (Some(eye), Some(look)) = (
+                metres(&shot["camera"]["from"]),
+                metres(&shot["camera"]["look"]),
+            ) else {
+                continue;
+            };
+            let far = (look[0] - eye[0]).hypot(look[1] - eye[1]);
+            for lamp in stands(shot, "roadside") {
+                lamps += 1;
+                if far > 20.0 {
+                    continue;
+                }
+                // The distance of the lamp from the line of sight, between its ends.
+                let u = (((lamp[0] - eye[0]) * (look[0] - eye[0])
+                    + (lamp[1] - eye[1]) * (look[1] - eye[1]))
+                    / (far * far))
+                    .clamp(0.0, 1.0);
+                let off = (lamp[0] - eye[0] - (look[0] - eye[0]) * u)
+                    .hypot(lamp[1] - eye[1] - (look[1] - eye[1]) * u);
+                assert!(
+                    off > 1.0 || u > 0.97,
+                    "{}: a lamp {off:.2} m off the line",
+                    shot["id"]
+                );
+            }
+        }
+        assert!(lamps > 0, "the street still has its lamps");
+    }
+
+    #[test]
+    fn a_thing_shown_alone_fits_the_upright_frame() {
+        // A car needs more room than a table, a standing figure is fitted by its height,
+        // and no camera stands closer than a person would.
+        assert!(close_distance(4.5, 1.5) > close_distance(1.5, 0.8));
+        assert!((close_distance(4.5, 1.5) - 9.0).abs() < 1e-9);
+        assert!((close_distance(0.6, 1.8) - 2.7).abs() < 1e-9);
+        assert!((close_distance(0.2, 0.2) - 2.5).abs() < 1e-9);
+        assert!((close_distance(40.0, 3.0) - 11.0).abs() < 1e-9);
+        // Every other close shot of a film is taken from the other end of the thing.
+        let car = SceneThing {
+            name: "car".to_owned(),
+            at: [10.0, 0.0],
+            a: 0.0,
+            long: 4.5,
+            wide: 1.8,
+            tall: 1.5,
+        };
+        // A tape along the kerb is a line from its end: it is filmed from the road, square on.
+        let tape = SceneThing {
+            name: "tape".to_owned(),
+            wide: 0.3,
+            tall: 1.1,
+            ..car.clone()
+        };
+        let square = metres(&close_view(&tape, 1.0, (1.0, 0))["from"]).unwrap_or_default();
+        assert!((square[1] - 0.0).abs() > (square[0] - 10.0).abs());
+        let eye = |end: f64, again: usize| {
+            metres(&close_view(&car, 1.0, (end, again))["from"]).unwrap_or_default()
+        };
+        assert!(eye(1.0, 0)[0] > 10.0 && eye(-1.0, 0)[0] < 10.0);
+        // From the road's side of the kerb (the left of a thing at the right-hand kerb).
+        assert!(eye(1.0, 0)[1] > 0.0 && eye(-1.0, 0)[1] > 0.0);
+        // Shown again, it is seen from closer.
+        assert!(eye(1.0, 1)[0] > 10.0 && eye(1.0, 1)[0] < eye(1.0, 0)[0]);
+    }
+
+    #[test]
+    fn a_parked_car_stands_close_to_the_kerb_but_never_on_the_road_or_in_a_wall() {
+        let s = scene();
+        let ground = Ground::of(&s);
+        let nothing = Taken::default();
+        // The main road runs along x at y = 5, 11 m wide: its edges are y = -0.5 and 10.5.
+        let half = (2.25, 0.9);
+        assert!(footprint_free(&ground, &nothing, [100.0, 11.9], 0.0, half));
+        assert!(
+            !footprint_free(&ground, &nothing, [100.0, 11.0], 0.0, half),
+            "a wheel on the road"
+        );
+        // Turned across the road it reaches into it.
+        assert!(!footprint_free(
+            &ground,
+            &nothing,
+            [100.0, 11.9],
+            std::f64::consts::FRAC_PI_2,
+            half
+        ));
+        // A building stands at x 40..60, y 20..40: a car beside it, not through its wall.
+        assert!(!footprint_free(&ground, &nothing, [50.0, 19.5], 0.0, half));
+        assert!(footprint_free(&ground, &nothing, [50.0, 18.5], 0.0, half));
+        let mut taken = Taken::default();
+        taken.push([100.0, 11.9], 2.25, 0);
+        assert!(
+            !footprint_free(&ground, &taken, [103.0, 11.9], 0.0, half),
+            "two cars in one place"
+        );
+        assert!(names_thing(
+            "Shot of the police patrol car",
+            "Police patrol car"
+        ));
+        assert!(
+            names_thing("the police line", "Police line")
+                && !names_thing("police car", "Police line")
+        );
+        assert!(names_thing("a car at the kerb", "Car") && !names_thing("anything", " "));
+    }
 
     #[test]
     fn a_park_far_outside_the_place_is_not_filmed() {
