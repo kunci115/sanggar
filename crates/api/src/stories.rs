@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use sanggar_app::ads::Error;
+use sanggar_app::ads::{Error, Render};
 use sanggar_app::elevenclip::Clip;
 use sanggar_app::stories::{Moving, Online, Scene, Story};
 use sanggar_app::studio::Studio;
@@ -150,10 +150,10 @@ fn one(
     }
 }
 
-/// Every film with how far it is.
+/// Every film with how far it is, and what is being made for it now.
 ///
 /// # Complexity
-/// O(n s) for n films of size s.
+/// O(n s log m) for n films of s scenes among m jobs.
 fn list(studio: &Studio) -> Result<Outgoing, Error> {
     let stories = studio.stories();
     let found: Vec<Value> = stories
@@ -161,18 +161,85 @@ fn list(studio: &Studio) -> Result<Outgoing, Error> {
         .into_iter()
         .filter_map(|(id, name)| {
             let story = stories.get(id).ok()?;
-            let drawn = story.scenes.iter().filter(|s| s.still.is_some()).count();
+            let Headway {
+                drawn,
+                moved,
+                making,
+            } = headway(studio, id, &story);
             Some(json!({
                 "id": id,
                 "name": name,
                 "scenes": story.scenes.len(),
                 "drawn": drawn,
+                "moved": moved,
+                "making": making,
                 "picture": story.anchor,
                 "video": stories.video(id).is_some(),
             }))
         })
         .collect();
     Ok(reply(200, &json!({ "stories": found })))
+}
+
+/// How far a film has come.
+struct Headway {
+    /// Scenes whose picture is made, not merely asked for.
+    drawn: usize,
+    /// Scenes whose clip is made, in the queue or outside it.
+    moved: usize,
+    /// What is being made for it right now.
+    making: Option<&'static str>,
+}
+
+/// Counts what is made of film `id` and says what is still being made.
+///
+/// # Complexity
+/// O(s log m) for s scenes among m jobs.
+fn headway(studio: &Studio, id: u32, story: &Story) -> Headway {
+    let stories = studio.stories();
+    let state = |job: Option<u64>| {
+        job.and_then(|number| studio.job(JobId::new(number)).ok().flatten())
+            .map(|job| job.state)
+    };
+    let live = |state: Option<State>| state.is_some_and(|state| !state.is_terminal());
+    let mut found = Headway {
+        drawn: 0,
+        moved: 0,
+        making: None,
+    };
+    let mut pictures = live(state(story.anchor));
+    let mut clips = stories
+        .moving(id)
+        .values()
+        .any(|how| *how == Moving::Working);
+    for (number, scene) in story.scenes.iter().enumerate() {
+        // The first scene is drawn from nothing: its picture is the one the others start from.
+        let own = if number == 0 {
+            scene.still.or(story.anchor)
+        } else {
+            scene.still
+        };
+        let (still, clip) = (state(own), state(scene.clip));
+        found.drawn += usize::from(still == Some(State::Done));
+        found.moved +=
+            usize::from(clip == Some(State::Done) || stories.moved_file(id, scene).is_some());
+        pictures |= live(still);
+        clips |= live(clip);
+    }
+    let film = matches!(stories.rendering(id), Some(Render::Working(..)));
+    found.making = making(film, clips, pictures);
+    found
+}
+
+/// What is being made, the latest stage first: a film is joined from clips, which move
+/// pictures.
+///
+/// # Complexity
+/// O(1).
+fn making(film: bool, clips: bool, pictures: bool) -> Option<&'static str> {
+    [(film, "film"), (clips, "clips"), (pictures, "pictures")]
+        .into_iter()
+        .find_map(|(now, what)| now.then_some(what))
 }
 
 /// A new film.
@@ -536,6 +603,7 @@ mod tests {
 
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use sanggar_ad::raster::Picture;
@@ -566,6 +634,31 @@ mod tests {
             Ok(Report::Completed(vec![
                 b"\x89PNG\r\n\x1a\n\0\0\0\0IHDR\0\0\0\0\0\0\0\0IEND\0\0\0\0".to_vec(),
             ]))
+        }
+        fn cancel(&mut self, _: &str) -> Result<(), BackendError> {
+            Ok(())
+        }
+    }
+
+    /// Keeps every job working until the gate is opened, then finishes it at once.
+    struct Held(Arc<AtomicBool>);
+
+    impl Backend for Held {
+        fn ensure_running(&mut self) -> Result<(), BackendError> {
+            Instantly.ensure_running()
+        }
+        fn restart(&mut self) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn submit(&mut self, request: &Request, hd: bool) -> Result<String, BackendError> {
+            Instantly.submit(request, hd)
+        }
+        fn poll(&mut self, id: &str) -> Result<Report, BackendError> {
+            if self.0.load(Ordering::SeqCst) {
+                Instantly.poll(id)
+            } else {
+                Ok(Report::Working(None))
+            }
         }
         fn cancel(&mut self, _: &str) -> Result<(), BackendError> {
             Ok(())
@@ -615,6 +708,10 @@ mod tests {
 
     impl Bench {
         fn new(name: &str) -> Self {
+            Self::with(name, Instantly)
+        }
+
+        fn with(name: &str, backend: impl Backend + Send + 'static) -> Self {
             let dir = std::env::temp_dir()
                 .join(format!("sanggar-api-story-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -627,7 +724,7 @@ mod tests {
             let mut studio = Studio::start(
                 Layout::new(&dir),
                 manifest,
-                Instantly,
+                backend,
                 Duration::from_millis(2),
             )
             .unwrap();
@@ -673,6 +770,51 @@ mod tests {
                 "scenes": [{"text": "a bridge", "moves": "riding under it"}, {"text": "a bus", "change": 88}]});
             assert_eq!(self.call("PUT", "1", &story).0, 200);
         }
+    }
+
+    #[test]
+    fn the_stage_in_the_making_is_the_latest_one() {
+        assert_eq!(making(true, true, true), Some("film"));
+        assert_eq!(making(false, true, true), Some("clips"));
+        assert_eq!(making(false, false, true), Some("pictures"));
+        assert_eq!(making(false, false, false), None);
+    }
+
+    #[test]
+    fn the_list_counts_only_what_is_made_and_says_what_is_being_made() {
+        let gate = Arc::new(AtomicBool::new(false));
+        let bench = Bench::with("headway", Held(gate.clone()));
+        bench.started();
+        let film = || bench.call("GET", "", &json!(null)).1["stories"][0].clone();
+        let seen = |film: &Value| {
+            (
+                film["drawn"].as_u64().unwrap(),
+                film["moved"].as_u64().unwrap(),
+                film["making"].clone(),
+            )
+        };
+        assert_eq!(seen(&film()), (0, 0, json!(null)), "nothing asked for yet");
+
+        // Asked for is not made: a person watching the list must not be told it is done.
+        assert_eq!(bench.call("POST", "1/anchor", &json!({})).0, 202);
+        assert_eq!(seen(&film()), (0, 0, json!("pictures")));
+        gate.store(true, Ordering::SeqCst);
+        bench.settled();
+        assert_eq!(seen(&film()), (1, 0, json!(null)));
+
+        gate.store(false, Ordering::SeqCst);
+        assert_eq!(bench.call("POST", "1/stills", &json!({})).0, 202);
+        assert_eq!(seen(&film()), (1, 0, json!("pictures")));
+        gate.store(true, Ordering::SeqCst);
+        bench.settled();
+        assert_eq!(seen(&film()), (2, 0, json!(null)));
+
+        gate.store(false, Ordering::SeqCst);
+        assert_eq!(bench.call("POST", "1/clips", &json!({})).0, 202);
+        assert_eq!(seen(&film()), (2, 0, json!("clips")));
+        gate.store(true, Ordering::SeqCst);
+        bench.settled();
+        assert_eq!(seen(&film()), (2, 2, json!(null)));
     }
 
     #[test]

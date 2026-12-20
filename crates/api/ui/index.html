@@ -2018,11 +2018,22 @@ document.querySelectorAll("[data-step]").forEach((node) => (node.onclick = () =>
 
 // ---------- home ----------
 
-async function home(target = "home") {
-  show(target);
+// The list of projects, and whether it was opened in full. A film being made keeps the list
+// fresh, and that must not close it again.
+let listTimer;
+let listOpen = false;
+let listRun = 0;
+async function home(target = "home", fresh = true) {
+  clearTimeout(listTimer);
+  const run = ++listRun;
+  if (fresh) {
+    show(target);
+    listOpen = false;
+  }
   const [{ ads }, { stories }, { explainers }, { films }] = await Promise.all(
     [api("GET", "/api/ads"), api("GET", "/api/stories"), api("GET", "/api/explainers"), api("GET", "/api/places")]);
-  if (screen !== target) return;
+  // Another look at the list was asked for, or the person went elsewhere, while this one loaded.
+  if (screen !== target || run !== listRun) return;
   const cards = [...films.slice(0, 12).map(placer.card), ...explainers.slice(0, 12).map(explain.card),
     ...stories.slice(0, 12).map(story.card)];
   for (const { id, name, step, photo, working, video } of ads.slice(0, 24)) {
@@ -2054,6 +2065,7 @@ async function home(target = "home") {
   // Only the first few are shown, so a long history does not bury the tools above it.
   const SHOWN = 6;
   const draw = (all) => {
+    listOpen = all;
     $("workList").replaceChildren(...(all ? cards : cards.slice(0, SHOWN)));
     $("work").querySelector(".more")?.remove();
     if (cards.length > SHOWN && !all) {
@@ -2062,12 +2074,15 @@ async function home(target = "home") {
       $("work").append(more);
     }
   };
+  if (stories.some((s) => s.making) || films.some((f) => f.state === "working")) {
+    listTimer = setTimeout(() => home(target, false).catch(() => {}), 5000);
+  }
   if (target === "home") {
     $("recentList").replaceChildren(...cards.slice(0, 5));
     $("recent").hidden = !cards.length;
     return;
   }
-  draw(false);
+  draw(listOpen);
   $("work").hidden = !cards.length;
   $("noWork").hidden = !!cards.length;
 }
@@ -3212,7 +3227,19 @@ const story = {
     }
   },
 
-  card({ id, name, scenes, drawn, picture, video }) {
+  // What a film is doing, in a few words, and how far along that is (0 to 1, or none).
+  headway({ scenes, drawn, moved, making, video }) {
+    if (making === "film") return ["Making the film…", null];
+    if (making === "clips") return [`Making clips · ${moved} of ${scenes}`, moved / scenes];
+    if (making === "pictures") return [`Drawing pictures · ${drawn} of ${scenes}`, drawn / scenes];
+    if (video) return ["Ready", null];
+    if (drawn < scenes) return [`${drawn} of ${scenes} drawn`, null];
+    if (moved < scenes) return [`Pictures drawn · ${moved} of ${scenes} moving`, null];
+    return ["Clips made · the film is next", null];
+  },
+
+  card(film) {
+    const { id, name, picture, video } = film;
     const card = element("div", undefined, "work-card");
     const art = element("div", undefined, "art");
     if (picture) {
@@ -3224,13 +3251,21 @@ const story = {
     } else {
       art.append(element("span", "No picture yet", "meta"));
     }
+    const [say, share] = story.headway(film);
     const text = element("div", undefined, "txt");
-    text.append(element("b", name), element("span", `Story video · ${video ? "Ready" : `${drawn} of ${scenes} drawn`}`, "meta"),
-      button(video ? "Watch" : "Continue", "btn", () => {
-        story.reset();
-        story.id = id;
-        go("project");
-      }));
+    text.append(element("b", name), element("span", `Story video · ${say}`, "meta"));
+    if (share !== null) {
+      const bar = element("progress");
+      bar.max = 1;
+      bar.value = share;
+      bar.setAttribute("aria-label", say);
+      text.append(bar);
+    }
+    text.append(button(film.making ? "See it being made" : video ? "Watch" : "Continue", "btn", () => {
+      story.reset();
+      story.id = id;
+      go("project");
+    }));
     card.append(art, text);
     return card;
   },
