@@ -769,16 +769,38 @@ fn take32(bytes: &[u8]) -> [u8; 32] {
     out
 }
 
-/// The first line of what a browser sent.
+/// The first line of what a browser sent. A request may arrive in pieces, so this reads up to
+/// the blank line that ends its head, not just once: the first piece alone can look like a
+/// stray request, and hanging up with part of the head unread resets the connection under the
+/// page that was just sent.
 ///
 /// # Complexity
-/// O(1): at most 4 KiB are read.
+/// O(1): at most 4 KiB are read, in at most 5 seconds.
 fn first_line(stream: &mut TcpStream) -> String {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let until = Instant::now() + Duration::from_secs(5);
     let mut buffer = [0u8; 4096];
-    let read = stream.read(&mut buffer).unwrap_or(0);
-    let text = String::from_utf8_lossy(buffer.get(..read).unwrap_or(&[])).into_owned();
+    let mut have = 0;
+    while let Some(room) = buffer.get_mut(have..).filter(|room| !room.is_empty()) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+        let read = stream.read(room).unwrap_or(0);
+        if read == 0 {
+            break;
+        }
+        // The end of the head may straddle two reads: look from three bytes before the new ones.
+        let from = have.saturating_sub(3);
+        have += read;
+        if buffer
+            .get(from..have)
+            .is_some_and(|new| new.windows(4).any(|w| w == b"\r\n\r\n"))
+        {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(buffer.get(..have).unwrap_or(&[])).into_owned();
     text.lines().next().unwrap_or("").to_owned()
 }
 
@@ -1098,8 +1120,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_browser_coming_back_finishes_the_sign_in() {
+    /// A sign-in waiting for the browser: the account, the folder it keeps its file in, the
+    /// loopback address the browser must come back to and the state its answer must carry. A
+    /// stand-in for Google's token address answers the code with a token.
+    fn sign_in_waiting() -> (Arc<Account>, tempdir::Dir, String, String) {
         let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
         let port = server.server_addr().to_ip().map_or(0, |a| a.port());
         std::thread::spawn(move || {
@@ -1133,14 +1157,35 @@ mod tests {
         };
         let redirect = find("redirect_uri");
         let state = find("state");
-        // A stray request is ignored; one with the wrong state is refused; the right one signs in.
         let host = redirect.trim_start_matches("http://").to_owned();
+        (account, dir, host, state)
+    }
+
+    /// What the listener at `host` answers to a request sent in `pieces`, one `pause` after the
+    /// other. Once it has answered and hung up, a later piece has nowhere to go.
+    fn knock(host: &str, pieces: &[&str], pause: Duration) -> String {
+        let mut s = TcpStream::connect(host).expect("connect");
+        for (i, piece) in pieces.iter().enumerate() {
+            if i > 0 {
+                std::thread::sleep(pause);
+            }
+            let wrote = s.write_all(piece.as_bytes());
+            if i == 0 {
+                wrote.expect("write");
+            }
+        }
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out
+    }
+
+    #[test]
+    fn the_browser_coming_back_finishes_the_sign_in() {
+        let (account, dir, host, state) = sign_in_waiting();
+        // A stray request is ignored; the right one signs in. Each goes out in one piece.
         let go = |path: &str| {
-            let mut s = TcpStream::connect(&host).expect("connect");
-            write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").expect("write");
-            let mut out = String::new();
-            let _ = s.read_to_string(&mut out);
-            out
+            let head = format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n");
+            knock(&host, &[&head], Duration::ZERO)
         };
         assert!(go("/favicon.ico").contains("Waiting"));
         assert!(!account.connected());
@@ -1154,6 +1199,24 @@ mod tests {
         assert!(account.connected(), "{:?}", account.problem());
         let saved = std::fs::read_to_string(dir.path().join("youtube.json")).expect("saved");
         assert!(saved.contains("\"refresh\": \"R\""));
+    }
+
+    #[test]
+    fn a_browser_request_that_comes_in_pieces_is_still_read_whole() {
+        let (account, _dir, host, state) = sign_in_waiting();
+        // The listener looks every 100 ms, so it meets the first piece alone and has to wait for
+        // the rest before it can tell a stray request from the browser's return.
+        let first = "GET /?co";
+        let rest = format!("de=4%2Fx&state={state} HTTP/1.1\r\nHost: x\r\n\r\n");
+        let page = knock(&host, &[first, &rest], Duration::from_millis(350));
+        assert!(page.contains("Signed in"), "{page:?}");
+        for _ in 0..50 {
+            if account.connected() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(account.connected(), "{:?}", account.problem());
     }
 
     #[test]
