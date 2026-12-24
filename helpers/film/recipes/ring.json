@@ -1,0 +1,678 @@
+{
+ "object": "engagement ring, oval stone in six claws, circuit strands",
+ "units": "mm",
+ "params": {
+  "inner_diameter": 16.5,
+  "r": "=inner_diameter / 2",
+  "cz": "=r + 1.5",
+  "top": "=cz + r",
+  "pave_gap": 1.22
+ },
+ "guessed": ["inner diameter 16.5 mm (set it with the parameter inner_diameter)", "stone 5.6 x 8.0 mm", "strand heights"],
+ "materials": [
+  {
+   "name": "rose_gold",
+   "color": [0.86, 0.56, 0.48],
+   "rough": 0.18,
+   "metal": 1.0,
+   "glow": 0.0
+  },
+  {
+   "name": "diamond",
+   "color": [0.96, 0.98, 1.0],
+   "rough": 0.03,
+   "metal": 0.0,
+   "glow": 0.0
+  }
+ ],
+ "groups": [
+  {
+   "id": "shoulder",
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "mirror": "",
+   "repeat": {
+    "count": 2,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 180.0]
+   }
+  }
+ ],
+ "parts": [
+  {
+   "id": "band",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, "=cz"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "y",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "coords": "polar",
+   "taper": [1.0, 1.0],
+   "closed": true,
+   "smooth": false,
+   "profile": {
+    "kind": "dome",
+    "width": 2.2,
+    "height": 1.5
+   },
+   "path": [
+    [0.0, "=r + 0.75", 0.0],
+    [120.0, "=r + 0.75", 0.0],
+    [240.0, "=r + 0.75", 0.0]
+   ]
+  },
+  {
+   "id": "pave_strand",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, "=cz"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "y",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "shoulder",
+   "coords": "polar",
+   "taper": [1.0, 1.0],
+   "closed": false,
+   "smooth": false,
+   "profile": {
+    "kind": "rect",
+    "width": 1.55,
+    "height": 1.0
+   },
+   "path": [
+    [80.0, "=r + 0.75", 0.0],
+    [60.0, "=r + 0.9", 0.0],
+    [52.0, "=r + 1.7", 0.0],
+    [31.0, "=r + 1.95", 0.0],
+    [24.0, "=r + 3.018", 0.0],
+    [10.616, "=r + 3.368", 0.0]
+   ]
+  },
+  {
+   "id": "front_strand",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, "=cz"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "y",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "shoulder",
+   "coords": "polar",
+   "taper": [1.0, 1.0],
+   "closed": false,
+   "smooth": false,
+   "profile": {
+    "kind": "rect",
+    "width": 0.75,
+    "height": 0.8
+   },
+   "path": [
+    [84.0, "=r + 0.75", 0.55],
+    [64.0, "=r + 0.85", 0.75],
+    [56.0, "=r + 1.2", 1.85],
+    [38.0, "=r + 1.5", 1.85],
+    [31.0, "=r + 2.518", 1.35],
+    [10.116, "=r + 3.318", 1.3]
+   ]
+  },
+  {
+   "id": "back_strand",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, "=cz"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "y",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "shoulder",
+   "coords": "polar",
+   "taper": [1.0, 1.0],
+   "closed": false,
+   "smooth": false,
+   "profile": {
+    "kind": "rect",
+    "width": 0.75,
+    "height": 0.8
+   },
+   "path": [
+    [82.0, "=r + 0.75", -0.55],
+    [68.0, "=r + 0.85", -0.75],
+    [60.0, "=r + 1.15", -1.85],
+    [45.0, "=r + 1.35", -1.85],
+    [38.0, "=r + 2.2", -1.4],
+    [27.0, "=r + 2.45", -1.4],
+    [21.0, "=r + 3.068", -1.3],
+    [10.116, "=r + 3.318", -1.3]
+   ]
+  },
+  {
+   "id": "node_1",
+   "shape": "sphere",
+   "size": [1.04, 1.04, 1.04],
+   "at": ["=(r + 1.2996) * sin(56.0004)", 1.85, "=cz + (r + 1.2996) * cos(56.0004)"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "shoulder"
+  },
+  {
+   "id": "node_2",
+   "shape": "sphere",
+   "size": [1.04, 1.04, 1.04],
+   "at": ["=(r + 2.3002) * sin(37.9974)", -1.4, "=cz + (r + 2.3002) * cos(37.9974)"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "shoulder"
+  },
+  {
+   "id": "node_3",
+   "shape": "sphere",
+   "size": [1.04, 1.04, 1.04],
+   "at": ["=(r + 2.5501) * sin(26.9992)", -1.4, "=cz + (r + 2.5501) * cos(26.9992)"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "shoulder"
+  },
+  {
+   "id": "via",
+   "shape": "torus",
+   "size": [1.72, 1.72, 0.48],
+   "at": ["=(r + 2.7679) * sin(31.0021)", 1.5, "=cz + (r + 2.7679) * cos(31.0021)"],
+   "rot": [0.0, 31.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "shoulder"
+  },
+  {
+   "id": "upper_rail",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "coords": "xyz",
+   "taper": [1.0, 1.0],
+   "closed": true,
+   "smooth": true,
+   "profile": {
+    "kind": "round",
+    "width": 0.72,
+    "height": 0.72
+   },
+   "path": [
+    [0.0, 3.2, "=top + 3.15"],
+    [1.12, 2.771, "=top + 3.15"],
+    [1.94, 1.6, "=top + 3.15"],
+    [2.24, 0.0, "=top + 3.15"],
+    [1.94, -1.6, "=top + 3.15"],
+    [1.12, -2.771, "=top + 3.15"],
+    [0.0, -3.2, "=top + 3.15"],
+    [-1.12, -2.771, "=top + 3.15"],
+    [-1.94, -1.6, "=top + 3.15"],
+    [-2.24, -0.0, "=top + 3.15"],
+    [-1.94, 1.6, "=top + 3.15"],
+    [-1.12, 2.771, "=top + 3.15"]
+   ]
+  },
+  {
+   "id": "lower_rail",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "coords": "xyz",
+   "taper": [1.0, 1.0],
+   "closed": true,
+   "smooth": true,
+   "profile": {
+    "kind": "round",
+    "width": 0.72,
+    "height": 0.72
+   },
+   "path": [
+    [0.0, 1.84, "=top + 1.75"],
+    [0.644, 1.593, "=top + 1.75"],
+    [1.115, 0.92, "=top + 1.75"],
+    [1.288, 0.0, "=top + 1.75"],
+    [1.115, -0.92, "=top + 1.75"],
+    [0.644, -1.593, "=top + 1.75"],
+    [0.0, -1.84, "=top + 1.75"],
+    [-0.644, -1.593, "=top + 1.75"],
+    [-1.115, -0.92, "=top + 1.75"],
+    [-1.288, -0.0, "=top + 1.75"],
+    [-1.115, 0.92, "=top + 1.75"],
+    [-0.644, 1.593, "=top + 1.75"]
+   ]
+  },
+  {
+   "id": "prong_1",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "coords": "xyz",
+   "taper": [1.0, 1.0],
+   "closed": false,
+   "smooth": true,
+   "profile": {
+    "kind": "round",
+    "width": 0.8,
+    "height": 0.8
+   },
+   "path": [
+    [0.0, 1.84, "=top + 1.6"],
+    [0.0, 3.3, "=top + 3.15"],
+    [0.0, 4.3, "=top + 4.16"],
+    [0.0, 4.3, "=top + 4.76"],
+    [0.0, 4.02, "=top + 5.03"]
+   ]
+  },
+  {
+   "id": "claw_1",
+   "shape": "sphere",
+   "size": [1.0, 1.0, 0.85],
+   "at": [0.0, 3.95, "=top + 5.03"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": ""
+  },
+  {
+   "id": "prong_2",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "coords": "xyz",
+   "taper": [1.0, 1.0],
+   "closed": false,
+   "smooth": true,
+   "profile": {
+    "kind": "round",
+    "width": 0.8,
+    "height": 0.8
+   },
+   "path": [
+    [1.08, 1.002, "=top + 1.6"],
+    [1.97, 1.784, "=top + 3.15"],
+    [2.621, 2.303, "=top + 4.16"],
+    [2.621, 2.303, "=top + 4.76"],
+    [2.366, 2.187, "=top + 5.03"]
+   ]
+  },
+  {
+   "id": "claw_2",
+   "shape": "sphere",
+   "size": [1.0, 1.0, 0.85],
+   "at": [2.303, 2.158, "=top + 5.03"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": ""
+  },
+  {
+   "id": "prong_3",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "coords": "xyz",
+   "taper": [1.0, 1.0],
+   "closed": false,
+   "smooth": true,
+   "profile": {
+    "kind": "round",
+    "width": 0.8,
+    "height": 0.8
+   },
+   "path": [
+    [1.08, -1.002, "=top + 1.6"],
+    [1.97, -1.784, "=top + 3.15"],
+    [2.621, -2.303, "=top + 4.16"],
+    [2.621, -2.303, "=top + 4.76"],
+    [2.366, -2.187, "=top + 5.03"]
+   ]
+  },
+  {
+   "id": "claw_3",
+   "shape": "sphere",
+   "size": [1.0, 1.0, 0.85],
+   "at": [2.303, -2.158, "=top + 5.03"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": ""
+  },
+  {
+   "id": "prong_4",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "coords": "xyz",
+   "taper": [1.0, 1.0],
+   "closed": false,
+   "smooth": true,
+   "profile": {
+    "kind": "round",
+    "width": 0.8,
+    "height": 0.8
+   },
+   "path": [
+    [0.0, -1.84, "=top + 1.6"],
+    [0.0, -3.3, "=top + 3.15"],
+    [0.0, -4.3, "=top + 4.16"],
+    [0.0, -4.3, "=top + 4.76"],
+    [0.0, -4.02, "=top + 5.03"]
+   ]
+  },
+  {
+   "id": "claw_4",
+   "shape": "sphere",
+   "size": [1.0, 1.0, 0.85],
+   "at": [0.0, -3.95, "=top + 5.03"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": ""
+  },
+  {
+   "id": "prong_5",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "coords": "xyz",
+   "taper": [1.0, 1.0],
+   "closed": false,
+   "smooth": true,
+   "profile": {
+    "kind": "round",
+    "width": 0.8,
+    "height": 0.8
+   },
+   "path": [
+    [-1.08, -1.002, "=top + 1.6"],
+    [-1.97, -1.784, "=top + 3.15"],
+    [-2.621, -2.303, "=top + 4.16"],
+    [-2.621, -2.303, "=top + 4.76"],
+    [-2.366, -2.187, "=top + 5.03"]
+   ]
+  },
+  {
+   "id": "claw_5",
+   "shape": "sphere",
+   "size": [1.0, 1.0, 0.85],
+   "at": [-2.303, -2.158, "=top + 5.03"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": ""
+  },
+  {
+   "id": "prong_6",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "coords": "xyz",
+   "taper": [1.0, 1.0],
+   "closed": false,
+   "smooth": true,
+   "profile": {
+    "kind": "round",
+    "width": 0.8,
+    "height": 0.8
+   },
+   "path": [
+    [-1.08, 1.002, "=top + 1.6"],
+    [-1.97, 1.784, "=top + 3.15"],
+    [-2.621, 2.303, "=top + 4.16"],
+    [-2.621, 2.303, "=top + 4.76"],
+    [-2.366, 2.187, "=top + 5.03"]
+   ]
+  },
+  {
+   "id": "claw_6",
+   "shape": "sphere",
+   "size": [1.0, 1.0, 0.85],
+   "at": [-2.303, 2.158, "=top + 5.03"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "rose_gold",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": ""
+  },
+  {
+   "id": "centre_stone",
+   "shape": "gem",
+   "size": [5.6, 8.0, 3.37],
+   "at": [0.0, 0.0, "=top + 3.635"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "diamond",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "cut": "brilliant"
+  },
+  {
+   "id": "pave",
+   "shape": "gem",
+   "size": [1.12, 1.12, 0.69],
+   "at": [0.0, 0.0, "=cz"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "diamond",
+   "text": "",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0],
+    "along": {
+     "coords": "polar",
+     "axis": "y",
+     "closed": false,
+     "smooth": false,
+     "path": [
+      [63.6, "=r + 1.173", 0.0],
+      [60.0, "=r + 1.2", 0.0],
+      [52.0, "=r + 2", 0.0],
+      [31.0, "=r + 2.25", 0.0],
+      [24.0, "=r + 3.318", 0.0],
+      [18.86, "=r + 3.4524", 0.0]
+     ],
+     "spacing": "=pave_gap",
+     "count": 1
+    }
+   },
+   "mirror": "",
+   "group": "shoulder",
+   "cut": "brilliant"
+  }
+ ]
+}

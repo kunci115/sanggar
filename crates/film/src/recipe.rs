@@ -1,5 +1,5 @@
 //! Objects made from a recipe: a thing a film needs is first described as data (its parts,
-//! sizes in metres, materials, any text written on it), built from that data, rendered, looked
+//! sizes in metres or, for a small piece, millimetres, materials, any text written on it), built from that data, rendered, looked
 //! at next to its reference picture and corrected by changing the recipe, never the mesh.
 //!
 //! The recipe is the only thing that changes per object. The model writes it; this module
@@ -10,10 +10,22 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-/// The shapes the builder can make.
+/// The shapes the builder of a film's objects can make.
 pub const SHAPES: [&str; 5] = ["box", "cylinder", "sphere", "cone", "text"];
+/// The shapes a piece may be made of (see [`crate::solid`], which builds them).
+pub const PIECE_SHAPES: [&str; 8] = [
+    "box", "cylinder", "sphere", "cone", "torus", "sweep", "lathe", "gem",
+];
+/// The outlines a swept part may have.
+pub const PROFILES: [&str; 4] = ["rect", "round", "dome", "points"];
 /// The most parts one object may have.
 pub const MOST_PARTS: usize = 80;
+/// The most points the path of one swept part may have.
+pub const MOST_POINTS: usize = 64;
+/// The most groups of parts a piece may have.
+pub const MOST_GROUPS: usize = 16;
+/// The most copies of a part that are set along a path.
+pub const MOST_COPIES: usize = 200;
 
 /// What the model is told before it writes a recipe.
 pub const RECIPE_SKILL: &str = "You design one real-world object as a recipe of simple 3D parts \
@@ -33,6 +45,48 @@ shapes, proportions and colours. Write on the object only what its description a
 for a named building, the words of its own signs. Never copy from the picture the name, \
 initials, flag or badge of a force, company, city or country the description does not name: \
 the picture may be of another country than the film's. Do not copy logos you cannot read.";
+
+/// What the model is told before it writes the recipe of a piece: a thing that is made to
+/// its true size (a ring, a small product, a component) and not a prop of a film.
+pub const PIECE_SKILL: &str = "You design one object as a recipe of 3D parts that is built to \
+its true size: a piece of jewellery, a small product, a component. Set `units` to \"mm\" \
+(millimetres) for anything that fits in a hand, else \"m\". Z is up, the piece stands on z = 0 \
+centred on the origin and its front faces -Y. Use real sizes: a ring has an inner diameter of \
+15 to 21 mm, a band 1.5 to 2.5 mm thick, claws of wire 0.7 to 1 mm thick. Each part is a box, \
+cylinder, sphere, cone, torus, sweep, lathe or gem. `size` is the full extent on x, y, z before \
+rotation; a cylinder or cone runs along `axis` and its other two sizes are its diameter. A \
+torus is a ring about `axis`: its size along the axis is the thickness of the ring, the other \
+two its outer diameter. A sweep draws a `profile` (rect, round or dome, with a width and a \
+height; a dome is flat on the inside and rounded on the outside, as a ring's band; or \
+`points` with a list of [across, up] points that go round an outline that does not cross \
+itself, without repeating the first point at the end, for a bracket or a plate) along a \
+`path` of points measured from `at`; `closed` joins the last point to the first and `smooth` \
+rounds the corners; `taper` is [start, end], the factors the profile is scaled by at the \
+first and the last point (a leg that thins is [1, 0.6]), and a closed sweep has none. With `coords` \"polar\" every point is an angle in degrees about `axis`, \
+a radius and a distance along the axis, and the path runs in arcs between the points: two \
+points make a curved strand, a closed path a band. The angle starts at +z and turns towards \
++x about the y axis, at +x towards +y about z, at +y towards +z about x. A lathe turns an `outline` of [radius, height] points about `axis` through `at`, heights \
+measured from `at`: an open outline is closed to the axis at both ends (a vase, a knob, a \
+bottle), a `closed` one is a ring with that section (the wall of a cup); `smooth` rounds it, \
+and `size` is not used. A gem is a cut stone \
+with facets, its flat table facing +z before rotation and `size` its width, length and depth. \
+`at` is the centre of a part (the point a path is measured from, for a sweep). `rot` is \
+degrees about x, y, z. Use `repeat` for equal parts: the count, the step between them and, \
+to set them around the piece, a `turn` in degrees about x, y, z at every step (two copies \
+half a turn apart make the two shoulders of a ring). `mirror` copies a part to the other side \
+of the x or y axis. Parts that belong together (the four legs of a stool, the claws of a \
+setting) may be put in a group: list `groups` once, each with an `id`, and name it in the \
+`group` of every part that belongs to it. A group has `at`, `rot`, `repeat` (with `turn`) and \
+`mirror` like a part, and places all its parts together after the parts have been placed \
+themselves, so one part and a group of four turned 90 degrees make four legs. For many equal \
+parts in a row or round a curve (the small stones of a shoulder, the studs of a rim) give the \
+part `repeat.along`: a `path` like a sweep's (with `coords`, `axis`, `closed`, `smooth`) and \
+either the `spacing` between the copies, which fills the path from end to end, or their \
+`count`; each copy stands on the path with its z pointing away from it. Parts of one material that belong together must overlap a little, so that \
+they join into one body. Name every visible part of the reference. Colours are red, green, \
+blue from 0 to 1; a metal has `metal` 1 and a low `rough`. List in `guessed` every size you \
+could not read from the reference or the description (the finger size, the size of a stone). \
+Build only the piece itself: no hand, box, stand or background.";
 
 /// What the model is told when it compares renders with the reference.
 pub const REVIEW_SKILL: &str = "You are checking a 3D object built from a recipe. The first \
@@ -91,13 +145,14 @@ pub fn reference_serves(score: u64, named_place: bool) -> bool {
     score >= if named_place { USABLE } else { GOOD_ENOUGH }
 }
 
-/// The JSON schema of a recipe.
+/// The JSON schema of a recipe made of `shapes`. A piece may also name its unit, sweep a
+/// profile along a path, set a cut on a gem and turn its repeated parts.
 ///
 /// # Complexity
 /// O(1).
-pub fn recipe_schema() -> Value {
+fn schema_of(shapes: &[&str], piece: bool) -> Value {
     let triple = json!({"type": "array", "items": {"type": "number"}});
-    json!({"type": "object", "additionalProperties": false,
+    let mut schema = json!({"type": "object", "additionalProperties": false,
     "required": ["object", "materials", "parts"],
     "properties": {
         "object": {"type": "string"},
@@ -108,14 +163,86 @@ pub fn recipe_schema() -> Value {
                 "rough": {"type": "number"}, "metal": {"type": "number"}, "glow": {"type": "number"}}}},
         "parts": {"type": "array", "items": {"type": "object", "additionalProperties": false,
             "required": ["id", "shape", "size", "at", "material"],
-            "properties": {"id": {"type": "string"}, "shape": {"type": "string", "enum": SHAPES},
+            "properties": {"id": {"type": "string"}, "shape": {"type": "string", "enum": shapes},
                 "size": triple, "at": triple, "rot": triple,
                 "axis": {"type": "string", "enum": ["x", "y", "z"]},
                 "material": {"type": "string"}, "text": {"type": "string"},
                 "repeat": {"type": "object", "additionalProperties": false, "required": ["count", "step"],
                     "properties": {"count": {"type": "integer"}, "step": triple}},
                 "mirror": {"type": "string", "enum": ["", "x", "y"]}}}}
-    }})
+    }});
+    if !piece {
+        return schema;
+    }
+    let more = json!({"group": {"type": "string"},
+        "path": {"type": "array", "items": triple},
+        "coords": {"type": "string", "enum": ["xyz", "polar"]},
+        "closed": {"type": "boolean"}, "smooth": {"type": "boolean"},
+        "profile": {"type": "object", "additionalProperties": false, "required": ["kind", "width", "height"],
+            "properties": {"kind": {"type": "string", "enum": PROFILES},
+                "width": {"type": "number"}, "height": {"type": "number"},
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}}},
+        "taper": {"type": "array", "items": {"type": "number"}},
+        "outline": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+        "cut": {"type": "string", "enum": ["brilliant"]}});
+    if let (Some(part), Some(more)) = (
+        schema
+            .pointer_mut("/properties/parts/items/properties")
+            .and_then(Value::as_object_mut),
+        more.as_object(),
+    ) {
+        part.remove("text");
+        part.extend(more.clone());
+    }
+    let along = json!({"type": "object", "additionalProperties": false, "required": ["path"],
+            "properties": {"path": {"type": "array", "items": triple.clone()},
+                "coords": {"type": "string", "enum": ["xyz", "polar"]},
+                "axis": {"type": "string", "enum": ["x", "y", "z"]},
+                "closed": {"type": "boolean"}, "smooth": {"type": "boolean"},
+                "spacing": {"type": "number"}, "count": {"type": "integer"}}});
+    if let Some(repeat) = schema
+        .pointer_mut("/properties/parts/items/properties/repeat/properties")
+        .and_then(Value::as_object_mut)
+    {
+        repeat.insert("turn".to_owned(), triple.clone());
+        repeat.insert("along".to_owned(), along.clone());
+    }
+    if let Some(top) = schema
+        .pointer_mut("/properties")
+        .and_then(Value::as_object_mut)
+    {
+        top.insert(
+            "units".to_owned(),
+            json!({"type": "string", "enum": ["m", "mm"]}),
+        );
+        let repeat = json!({"type": "object", "additionalProperties": false, "required": ["count", "step"],
+            "properties": {"count": {"type": "integer"}, "step": triple.clone(), "turn": triple.clone(),
+                "along": along.clone()}});
+        top.insert(
+            "groups".to_owned(),
+            json!({"type": "array", "items": {"type": "object", "additionalProperties": false,
+                "required": ["id"],
+                "properties": {"id": {"type": "string"}, "at": triple.clone(), "rot": triple, "repeat": repeat,
+                    "mirror": {"type": "string", "enum": ["", "x", "y"]}}}}),
+        );
+    }
+    schema
+}
+
+/// The JSON schema of a film object's recipe.
+///
+/// # Complexity
+/// O(1).
+pub fn recipe_schema() -> Value {
+    schema_of(&SHAPES, false)
+}
+
+/// The JSON schema of a piece's recipe.
+///
+/// # Complexity
+/// O(1).
+pub fn piece_schema() -> Value {
+    schema_of(&PIECE_SHAPES, true)
 }
 
 /// The JSON schema of a review.
@@ -146,13 +273,303 @@ fn triple(value: Option<&Value>, (low, high): (f64, f64), usual: f64) -> Value {
     json!([part(0), part(1), part(2)])
 }
 
-/// One part the builder can make, or `None` when it is of no known shape or has no size.
+/// What the numbers of a recipe are held within, by the unit it is written in.
+struct Limits {
+    /// Whether the recipe is a piece's: it has more shapes and may turn its repeated parts.
+    piece: bool,
+    /// The unit, as the cleaned recipe names it.
+    units: &'static str,
+    /// The smallest and the largest extent of a part.
+    size: (f64, f64),
+    /// How far from the origin a part may be.
+    reach: f64,
+    /// The extent of a part that gives none.
+    usual: f64,
+}
+
+/// The limits of a recipe. A film object is always in metres, and so is a piece that names
+/// no unit or one not known; a small piece (a ring) is in millimetres, where a wire of half
+/// a millimetre must not be thickened to the 5 mm a street lamp's bolt may have.
 ///
 /// # Complexity
 /// O(1).
-fn clean_part(part: &Value, materials: &[String]) -> Option<Value> {
+fn limits(units: Option<&str>, piece: bool) -> Limits {
+    if piece && units == Some("mm") {
+        Limits {
+            piece,
+            units: "mm",
+            size: (0.05, 500.0),
+            reach: 500.0,
+            usual: 1.0,
+        }
+    } else {
+        Limits {
+            piece,
+            units: "m",
+            size: (0.005, 80.0),
+            reach: 80.0,
+            usual: 0.1,
+        }
+    }
+}
+
+/// The path of a swept part: the points that are three numbers, each held within reach, the
+/// first [`MOST_POINTS`] of them. A polar point is an angle, a radius and a distance along
+/// the axis, so its angle is held to ten turns and its radius is not negative.
+///
+/// # Complexity
+/// O(p) for p points given.
+fn clean_path(path: Option<&Value>, polar: bool, limits: &Limits) -> Vec<Value> {
+    let far = (-limits.reach, limits.reach);
+    let bounds = if polar {
+        [(-3600.0, 3600.0), (0.0, limits.reach), far]
+    } else {
+        [far, far, far]
+    };
+    path.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|point| {
+            let point = point.as_array().filter(|p| p.len() == 3)?;
+            let held: Vec<f64> = point
+                .iter()
+                .zip(bounds)
+                .filter_map(|(n, (low, high))| {
+                    n.as_f64()
+                        .filter(|n| n.is_finite())
+                        .map(|n| n.clamp(low, high))
+                })
+                .collect();
+            (held.len() == 3).then(|| json!(held))
+        })
+        .take(MOST_POINTS)
+        .collect()
+}
+
+/// The outline a swept part is drawn with: a known kind (round when it is not) and a width
+/// and height within what a part may measure. A `points` outline keeps its first
+/// [`MOST_POINTS`] points that are two numbers, and is round when fewer than three are left.
+///
+/// # Complexity
+/// O(p) for the p points of the outline given.
+fn clean_profile(profile: Option<&Value>, limits: &Limits) -> Value {
+    let kind = profile
+        .and_then(|p| p.get("kind"))
+        .and_then(Value::as_str)
+        .filter(|k| PROFILES.contains(k))
+        .unwrap_or("round");
+    let side = |key: &str| {
+        profile
+            .and_then(|p| p.get(key))
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite())
+            .unwrap_or(limits.usual)
+            .clamp(limits.size.0, limits.size.1)
+    };
+    let points: Vec<Value> = if kind == "points" {
+        profile
+            .and_then(|p| p.get("points"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let p = p.as_array().filter(|p| p.len() == 2)?;
+                let held: Vec<f64> = p
+                    .iter()
+                    .filter_map(Value::as_f64)
+                    .filter(|n| n.is_finite())
+                    .map(|n| n.clamp(-limits.reach, limits.reach))
+                    .collect();
+                (held.len() == 2).then(|| json!(held))
+            })
+            .take(MOST_POINTS)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut points = points;
+    points.dedup();
+    if points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
+    if kind == "points" && points.len() < 3 {
+        return json!({"kind": "round", "width": side("width"), "height": side("height")});
+    }
+    let mut clean = json!({"kind": kind, "width": side("width"), "height": side("height")});
+    if let (Some(fields), true) = (clean.as_object_mut(), kind == "points") {
+        fields.insert("points".to_owned(), Value::Array(points));
+    }
+    clean
+}
+
+/// What only one shape has: the path and outline of a sweep, the outline of a lathe, the cut of a gem. `None` for a
+/// sweep whose path has fewer than two points, which cannot be drawn.
+///
+/// # Complexity
+/// O(p) for the p points of a sweep's path or of a lathe's outline, O(1) for any other shape.
+fn shape_fields(part: &Value, shape: &str, limits: &Limits) -> Option<Value> {
+    match shape {
+        "sweep" => {
+            let polar = part.get("coords").and_then(Value::as_str) == Some("polar");
+            let path = clean_path(part.get("path"), polar, limits);
+            let flag = |key: &str| part.get(key).and_then(Value::as_bool) == Some(true);
+            (path.len() >= 2).then(|| {
+                let taper: Vec<f64> = part
+                    .get("taper")
+                    .and_then(Value::as_array)
+                    .filter(|t| t.len() == 2)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_f64)
+                    .filter(|n| n.is_finite())
+                    .map(|n| n.clamp(0.05, 20.0))
+                    .collect();
+                let taper = if taper.len() == 2 {
+                    taper
+                } else {
+                    vec![1.0, 1.0]
+                };
+                json!({"coords": if polar { "polar" } else { "xyz" }, "taper": taper,
+                    "closed": flag("closed"), "smooth": flag("smooth"),
+                    "profile": clean_profile(part.get("profile"), limits), "path": path})
+            })
+        }
+        "lathe" => {
+            let outline: Vec<Value> = part
+                .get("outline")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|p| {
+                    let p = p.as_array().filter(|p| p.len() == 2)?;
+                    let (r, h) = (p.first()?.as_f64()?, p.get(1)?.as_f64()?);
+                    (r.is_finite() && h.is_finite()).then(|| {
+                        json!([
+                            r.clamp(0.0, limits.reach),
+                            h.clamp(-limits.reach, limits.reach)
+                        ])
+                    })
+                })
+                .take(MOST_POINTS)
+                .collect();
+            let flag = |key: &str| part.get(key).and_then(Value::as_bool) == Some(true);
+            (outline.len() >= 2).then(
+                || json!({"outline": outline, "closed": flag("closed"), "smooth": flag("smooth")}),
+            )
+        }
+        "gem" => Some(json!({"cut": "brilliant"})),
+        _ => Some(json!({})),
+    }
+}
+
+/// The `repeat` of a part or a group: a count made whole and held to 1 to 40, the step between
+/// copies and, for a piece, the `turn` about the piece at every step and the path it may be set
+/// along.
+///
+/// # Complexity
+/// O(p) for the p points of an `along` path given, O(1) without one.
+fn repeat_of(holder: &Value, limits: &Limits) -> Value {
+    let count = holder
+        .pointer("/repeat/count")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(1, |n| n.round().clamp(1.0, 40.0) as u64);
+    let half = limits.reach / 2.0;
+    let mut repeat = json!({"count": count,
+        "step": triple(holder.pointer("/repeat/step"), (-half, half), 0.0)});
+    if let (true, Some(fields)) = (limits.piece, repeat.as_object_mut()) {
+        let turn = triple(holder.pointer("/repeat/turn"), (-360.0, 360.0), 0.0);
+        fields.insert("turn".to_owned(), turn);
+        if let Some(along) = clean_along(holder.pointer("/repeat/along"), limits) {
+            fields.insert("along".to_owned(), along);
+        }
+    }
+    repeat
+}
+
+/// Where a repeated part is set along a path: the path (cleaned like a sweep's), how its points
+/// are read, and either the `spacing` between copies (0, or within a size) or their `count`
+/// (1 to [`MOST_COPIES`]). `None` when it is not an object or its path has fewer than two points.
+///
+/// # Complexity
+/// O(p) for the p points of the path given.
+fn clean_along(along: Option<&Value>, limits: &Limits) -> Option<Value> {
+    let along = along.filter(|a| a.is_object())?;
+    let polar = along.get("coords").and_then(Value::as_str) == Some("polar");
+    let path = clean_path(along.get("path"), polar, limits);
+    if path.len() < 2 {
+        return None;
+    }
+    let flag = |key: &str| along.get(key).and_then(Value::as_bool) == Some(true);
+    let spacing = along
+        .get("spacing")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .map_or(0.0, |n| n.clamp(limits.size.0, limits.size.1));
+    let count = along
+        .get("count")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(1, |n| n.round().clamp(1.0, MOST_COPIES as f64) as u64);
+    let axis = along
+        .get("axis")
+        .and_then(Value::as_str)
+        .filter(|a| ["x", "y", "z"].contains(a))
+        .unwrap_or("z");
+    Some(
+        json!({"coords": if polar { "polar" } else { "xyz" }, "axis": axis,
+        "closed": flag("closed"), "smooth": flag("smooth"), "path": path,
+        "spacing": spacing, "count": count}),
+    )
+}
+
+/// The groups of a piece: each with an id (not empty, the first of that id), a place, a
+/// turn about x, y, z, a repeat and a mirror, at most [`MOST_GROUPS`] of them.
+///
+/// # Complexity
+/// O(g log g) for g groups given: the ids seen are kept in a `BTreeSet`.
+fn clean_groups(raw: &Value, limits: &Limits) -> Vec<Value> {
+    let mut seen = std::collections::BTreeSet::new();
+    raw.get("groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            let id = g.get("id")?.as_str()?.trim();
+            (!id.is_empty() && seen.insert(id.to_owned())).then(|| {
+                let mirror = g
+                    .get("mirror")
+                    .and_then(Value::as_str)
+                    .filter(|m| ["x", "y"].contains(m))
+                    .unwrap_or("");
+                json!({"id": id, "at": triple(g.get("at"), (-limits.reach, limits.reach), 0.0),
+                    "rot": triple(g.get("rot"), (-360.0, 360.0), 0.0),
+                    "repeat": repeat_of(g, limits), "mirror": mirror})
+            })
+        })
+        .take(MOST_GROUPS)
+        .collect()
+}
+
+/// One part the builder can make, or `None` when it is of no known shape, has no size or is
+/// a sweep without a path. In a piece, its `group` is kept when it is one of `groups`.
+///
+/// # Complexity
+/// O(p + g) for the p points of a part's path, outline or `along` path, and the g groups its
+/// `group` is looked for among.
+fn clean_part(
+    part: &Value,
+    materials: &[String],
+    groups: &[String],
+    limits: &Limits,
+) -> Option<Value> {
     let shape = part.get("shape")?.as_str()?;
-    if !SHAPES.contains(&shape) {
+    let known = if limits.piece {
+        PIECE_SHAPES.contains(&shape)
+    } else {
+        SHAPES.contains(&shape)
+    };
+    if !known {
         return None;
     }
     let text: String = part
@@ -176,34 +593,60 @@ fn clean_part(part: &Value, materials: &[String]) -> Option<Value> {
         .and_then(Value::as_str)
         .filter(|a| ["x", "y", "z"].contains(a))
         .unwrap_or("z");
-    let count = part
-        .pointer("/repeat/count")
-        .and_then(Value::as_u64)
-        .unwrap_or(1)
-        .clamp(1, 40);
     let mirror = part
         .get("mirror")
         .and_then(Value::as_str)
         .filter(|m| ["x", "y"].contains(m))
         .unwrap_or("");
-    Some(json!({
+    let own = shape_fields(part, shape, limits)?;
+    let far = limits.reach;
+    let mut clean = json!({
         "id": part.get("id").and_then(Value::as_str).unwrap_or("part"),
         "shape": shape,
-        "size": triple(part.get("size"), (0.005, 80.0), 0.1),
-        "at": triple(part.get("at"), (-80.0, 80.0), 0.0),
+        "size": triple(part.get("size"), limits.size, limits.usual),
+        "at": triple(part.get("at"), (-far, far), 0.0),
         "rot": triple(part.get("rot"), (-360.0, 360.0), 0.0),
         "axis": axis, "material": material, "text": text.trim(),
-        "repeat": {"count": count, "step": triple(part.pointer("/repeat/step"), (-40.0, 40.0), 0.0)},
+        "repeat": repeat_of(part, limits),
         "mirror": mirror,
-    }))
+    });
+    if let (true, Some(clean)) = (limits.piece, clean.as_object_mut()) {
+        let own = groups
+            .iter()
+            .any(|g| Some(g.as_str()) == part.get("group").and_then(Value::as_str));
+        let group = part.get("group").and_then(Value::as_str).filter(|_| own);
+        clean.insert("group".to_owned(), json!(group.unwrap_or("")));
+    }
+    if let (Some(clean), Some(own)) = (clean.as_object_mut(), own.as_object()) {
+        clean.extend(own.clone());
+    }
+    Some(clean)
 }
 
-/// A recipe the builder can trust: known shapes only, sizes and places within reason, every
-/// part with a material that exists, colours from 0 to 1. Fails when nothing can be built.
+/// A film object's recipe the builder can trust: known shapes only, sizes and places within
+/// reason, every part with a material that exists, colours from 0 to 1. Fails when nothing
+/// can be built.
 ///
 /// # Complexity
 /// O(p + m) for p parts and m materials.
 pub fn clean_recipe(raw: &Value) -> Result<Value, String> {
+    clean(raw, false)
+}
+
+/// A piece's recipe [`crate::solid`] can trust: as [`clean_recipe`], with the shapes of a
+/// piece, in the unit the recipe names, every path within reach.
+///
+/// # Complexity
+/// O(p + m + q) for p parts, m materials and q points on the paths of the swept parts.
+pub fn clean_piece(raw: &Value) -> Result<Value, String> {
+    clean(raw, true)
+}
+
+/// The recipe of a film object or of a piece, cleaned.
+///
+/// # Complexity
+/// O(p + m + q) for p parts, m materials and q points on the paths of the swept parts.
+fn clean(raw: &Value, piece: bool) -> Result<Value, String> {
     let mut materials: Vec<Value> = raw
         .get("materials")
         .and_then(Value::as_array)
@@ -231,12 +674,22 @@ pub fn clean_recipe(raw: &Value) -> Result<Value, String> {
         .iter()
         .filter_map(|m| m.get("name")?.as_str().map(str::to_owned))
         .collect();
+    let limits = limits(raw.get("units").and_then(Value::as_str), piece);
+    let groups = if piece {
+        clean_groups(raw, &limits)
+    } else {
+        Vec::new()
+    };
+    let group_ids: Vec<String> = groups
+        .iter()
+        .filter_map(|g| g.get("id")?.as_str().map(str::to_owned))
+        .collect();
     let parts: Vec<Value> = raw
         .get("parts")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|p| clean_part(p, &names))
+        .filter_map(|p| clean_part(p, &names, &group_ids, &limits))
         .take(MOST_PARTS)
         .collect();
     if parts.is_empty() {
@@ -246,9 +699,13 @@ pub fn clean_recipe(raw: &Value) -> Result<Value, String> {
         .get("object")
         .and_then(Value::as_str)
         .unwrap_or("object");
-    Ok(json!({"object": object.trim(), "units": "m",
+    let mut clean = json!({"object": object.trim(), "units": limits.units,
         "guessed": raw.get("guessed").cloned().unwrap_or_else(|| json!([])),
-        "materials": materials, "parts": parts}))
+        "materials": materials, "parts": parts});
+    if let (true, Some(fields)) = (piece, clean.as_object_mut()) {
+        fields.insert("groups".to_owned(), Value::Array(groups));
+    }
+    Ok(clean)
 }
 
 /// What the model is told when it picks a reference among pictures found on the internet.
@@ -699,6 +1156,389 @@ mod tests {
         let bare = json!({"parts": [{"id": "a", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0.5], "material": "?"}]});
         let clean = clean_recipe(&bare).unwrap_or_default();
         assert_eq!(clean["parts"][0]["material"], "plain");
+    }
+
+    #[test]
+    fn a_small_piece_is_measured_in_millimetres() {
+        let part = |size: Value, at: Value| json!({"id": "p", "shape": "box", "size": size, "at": at, "material": "gold"});
+        let gold = json!([{"name": "gold", "color": [0.9, 0.7, 0.3]}]);
+        let ring = json!({"object": "ring", "units": "mm", "materials": gold,
+            "parts": [part(json!([2.2, 0.8, 300.0]), json!([0, 0, 300.0])),
+                part(json!([0.001, 9000.0, 1.0]), json!([0, -9000.0, 0]))]});
+        let piece = clean_piece(&ring).unwrap_or_default();
+        assert_eq!(piece["units"], "mm");
+        assert_eq!(
+            piece["parts"][0]["size"],
+            json!([2.2, 0.8, 300.0]),
+            "a wire of 0.8 mm and a length of 300 mm are both kept"
+        );
+        assert_eq!(piece["parts"][0]["at"], json!([0.0, 0.0, 300.0]));
+        assert_eq!(piece["parts"][1]["size"], json!([0.05, 500.0, 1.0]));
+        assert_eq!(piece["parts"][1]["at"], json!([0.0, -500.0, 0.0]));
+        // A piece that names no unit, or one not known, is in metres with the limits of a prop.
+        for units in [json!("m"), json!("inch"), Value::Null] {
+            let large = clean_piece(&json!({"object": "lamp", "units": units, "materials": gold,
+                "parts": [part(json!([0.0015, 0.1, 300.0]), json!([0, 0, 2.0]))]}))
+            .unwrap_or_default();
+            assert_eq!(large["units"], "m");
+            assert_eq!(large["parts"][0]["size"], json!([0.005, 0.1, 80.0]));
+        }
+        // A film object is in metres whatever it says: its builder knows no other unit.
+        let prop = clean_recipe(&ring).unwrap_or_default();
+        assert_eq!(prop["units"], "m");
+        assert_eq!(prop["parts"][0]["size"], json!([2.2, 0.8, 80.0]));
+        assert_eq!(
+            piece_schema()["properties"]["units"]["enum"],
+            json!(["m", "mm"])
+        );
+    }
+
+    #[test]
+    fn a_part_of_a_piece_may_be_swept_along_a_path_or_be_a_ring_or_a_cut_stone() {
+        let many: Vec<Value> = (0..70).map(|i| json!([i, 0, 0])).collect();
+        let sweep = |id: &str, more: Value| {
+            let mut part = json!({"id": id, "shape": "sweep", "size": [1, 1, 1], "at": [0, 0, 9.75], "material": "gold"});
+            if let (Some(part), Some(more)) = (part.as_object_mut(), more.as_object()) {
+                part.extend(more.clone());
+            }
+            part
+        };
+        let raw = json!({"object": "ring", "units": "mm", "materials": [{"name": "gold", "color": [0.9, 0.7, 0.3]}],
+            "parts": [
+                sweep("band", json!({"axis": "y", "coords": "polar", "closed": true,
+                    "profile": {"kind": "dome", "width": 2.2, "height": 1.5},
+                    "path": [[0, 9.0, 0], [120, 9.0, 0], [9000, 9000.0, "x"], [240, 9.0, 0]]})),
+                sweep("claw", json!({"smooth": true, "profile": {"kind": "star", "width": 0.001},
+                    "path": [[0, 0, 0], [0, 0, 2], [0.5, 0, 3]]})),
+                sweep("point", json!({"path": [[0, 0, 0]]})),
+                sweep("long", json!({"path": many})),
+                {"id": "via", "shape": "torus", "size": [1.72, 1.72, 0.48], "at": [0, 0, 20], "material": "gold"},
+                {"id": "stone", "shape": "gem", "size": [5.6, 8.0, 3.37], "at": [0, 0, 21.5], "material": "gold", "cut": "pear"},
+                {"id": "name", "shape": "text", "text": "A", "size": [1, 1, 1], "at": [0, 0, 1], "material": "gold"}]});
+        let clean = clean_piece(&raw).unwrap_or_default();
+        let parts = clean["parts"].as_array().cloned().unwrap_or_default();
+        let ids: Vec<&str> = parts.iter().filter_map(|p| p["id"].as_str()).collect();
+        assert_eq!(
+            ids,
+            ["band", "claw", "long", "via", "stone"],
+            "a path of one point cannot be swept, and a piece has no text"
+        );
+        let band = &parts[0];
+        assert_eq!(
+            (&band["coords"], &band["closed"], &band["smooth"]),
+            (&json!("polar"), &json!(true), &json!(false))
+        );
+        assert_eq!(
+            band["path"],
+            json!([[0.0, 9.0, 0.0], [120.0, 9.0, 0.0], [240.0, 9.0, 0.0]]),
+            "a point that is not three numbers is left out"
+        );
+        assert_eq!(
+            band["profile"],
+            json!({"kind": "dome", "width": 2.2, "height": 1.5})
+        );
+        let claw = &parts[1];
+        assert_eq!(
+            (&claw["coords"], &claw["closed"], &claw["smooth"]),
+            (&json!("xyz"), &json!(false), &json!(true))
+        );
+        assert_eq!(
+            claw["profile"],
+            json!({"kind": "round", "width": 0.05, "height": 1.0}),
+            "an unknown profile is round, a missing side has the usual size, a hair is thickened"
+        );
+        assert_eq!(parts[2]["path"].as_array().map(Vec::len), Some(MOST_POINTS));
+        assert_eq!(parts[4]["cut"], "brilliant", "the one cut there is");
+        assert!(parts[3].get("path").is_none() && parts[3].get("cut").is_none());
+        // The film's builder makes none of these: its recipe keeps only the text.
+        let film = clean_recipe(&raw).unwrap_or_default();
+        let kept: Vec<&str> = film["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["id"].as_str())
+            .collect();
+        assert_eq!(kept, ["name"]);
+    }
+
+    #[test]
+    fn a_repeated_part_of_a_piece_may_turn_about_it_at_every_step() {
+        let raw = json!({"object": "ring", "units": "mm", "materials": [{"name": "gold", "color": [0.9, 0.7, 0.3]}],
+            "parts": [
+                {"id": "shoulder", "shape": "box", "size": [1, 1, 1], "at": [5, 0, 9], "material": "gold",
+                 "repeat": {"count": 2, "step": [0, 0, 0], "turn": [0, 0, 180]}},
+                {"id": "plain", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 1], "material": "gold",
+                 "repeat": {"count": 3, "step": [1, 0, 0], "turn": [0, 9000, "x"]}}]});
+        let clean = clean_piece(&raw).unwrap_or_default();
+        assert_eq!(
+            clean["parts"][0]["repeat"]["turn"],
+            json!([0.0, 0.0, 180.0])
+        );
+        assert_eq!(
+            clean["parts"][1]["repeat"]["turn"],
+            json!([0.0, 360.0, 0.0])
+        );
+        let film = clean_recipe(&raw).unwrap_or_default();
+        assert!(film["parts"][0]["repeat"].get("turn").is_none());
+    }
+
+    #[test]
+    fn the_model_is_told_every_shape_a_piece_may_have_and_the_film_only_its_own() {
+        for shape in PIECE_SHAPES {
+            assert!(PIECE_SKILL.contains(shape), "{shape} is not explained");
+        }
+        for word in ["polar", "profile", "turn", "millimetres", "guessed"] {
+            assert!(PIECE_SKILL.contains(word), "{word} is not explained");
+        }
+        let part = |schema: &Value| schema["properties"]["parts"]["items"]["properties"].clone();
+        let (piece, film) = (part(&piece_schema()), part(&recipe_schema()));
+        for field in ["path", "coords", "closed", "smooth", "profile", "cut"] {
+            assert!(piece.get(field).is_some(), "{field} is not in the schema");
+            assert!(
+                film.get(field).is_none(),
+                "{field} is not for a film object"
+            );
+        }
+        assert_eq!(piece["shape"]["enum"], json!(PIECE_SHAPES));
+        assert!(piece["repeat"]["properties"].get("turn").is_some());
+        assert!(piece.get("text").is_none() && film.get("text").is_some());
+        assert_eq!(film["shape"]["enum"], json!(SHAPES));
+        assert!(!RECIPE_SKILL.contains("sweep") && !RECIPE_SKILL.contains("torus"));
+    }
+
+    #[test]
+    fn the_ring_that_ships_as_an_example_is_a_recipe_the_builder_takes_whole() {
+        let ring: Value =
+            serde_json::from_str(include_str!("../../../helpers/film/recipes/ring.json"))
+                .unwrap_or_default();
+        let ring = crate::formula::resolved(&ring, &[]).unwrap_or_default();
+        let clean = clean_piece(&ring).unwrap_or_default();
+        assert_eq!(clean["units"], "mm");
+        assert_eq!(
+            clean["parts"], ring["parts"],
+            "cleaning changes nothing: every part, size and path is within what the builder makes"
+        );
+        assert_eq!(clean["materials"], ring["materials"]);
+    }
+
+    #[test]
+    fn a_count_may_be_any_number_and_is_made_whole() {
+        let part = |count: Value| {
+            json!({"object": "row", "units": "mm", "parts": [{"id": "p", "shape": "box",
+                "size": [1, 1, 1], "at": [0, 0, 0], "repeat": {"count": count, "step": [2, 0, 0]}}]})
+        };
+        for (given, kept) in [
+            (json!(7.6), 8),
+            (json!(3.0), 3),
+            (json!(-3), 1),
+            (json!(1e9), 40),
+            (json!("many"), 1),
+        ] {
+            let clean = clean_piece(&part(given.clone())).unwrap_or_default();
+            assert_eq!(clean["parts"][0]["repeat"]["count"], kept, "{given}");
+        }
+    }
+
+    #[test]
+    fn a_swept_part_may_be_drawn_with_an_outline_of_its_own() {
+        let sweep = |profile: Value| {
+            json!({"object": "bar", "units": "mm", "parts": [{"id": "b", "shape": "sweep",
+                "size": [1, 1, 1], "at": [0, 0, 0], "path": [[0, 0, 0], [0, 0, 5]], "profile": profile}]})
+        };
+        let kept = |profile: Value| {
+            clean_piece(&sweep(profile)).unwrap_or_default()["parts"][0]["profile"].clone()
+        };
+        assert_eq!(
+            kept(json!({"kind": "points", "points": [[0, 0], [4, 0], [9000, "x"], [1, "y"]]})),
+            json!({"kind": "round", "width": 1.0, "height": 1.0}),
+            "two usable points are not an outline"
+        );
+        let good = kept(json!({"kind": "points", "points": [[0, 0], [4, 0], [4, 9000.0], [0, 1]]}));
+        assert_eq!(good["kind"], "points");
+        assert_eq!(
+            good["points"],
+            json!([[0.0, 0.0], [4.0, 0.0], [4.0, 500.0], [0.0, 1.0]])
+        );
+        let many: Vec<Value> = (0..70).map(|i| json!([i, i % 3])).collect();
+        let long = kept(json!({"kind": "points", "points": many}));
+        assert_eq!(long["points"].as_array().map(Vec::len), Some(MOST_POINTS));
+        assert!(
+            piece_schema()["properties"]["parts"]["items"]["properties"]["profile"]["properties"]
+                .get("points")
+                .is_some()
+        );
+        assert!(PIECE_SKILL.contains("points"));
+    }
+
+    #[test]
+    fn a_turned_shape_is_kept_with_its_outline_and_a_film_has_none() {
+        let raw = |outline: Value| {
+            json!({"object": "vase", "units": "mm", "parts": [
+                {"id": "v", "shape": "lathe", "size": [1, 1, 1], "at": [0, 0, 0], "outline": outline,
+                 "closed": true},
+                {"id": "b", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0]}]})
+        };
+        assert!(PIECE_SHAPES.contains(&"lathe") && PIECE_SKILL.contains("lathe"));
+        let clean = clean_piece(&raw(json!([
+            [-2, 0],
+            [30, 9000],
+            [5, "x"],
+            [1, 2, 3],
+            [4, 10]
+        ])))
+        .unwrap_or_default();
+        assert_eq!(
+            clean["parts"][0]["outline"],
+            json!([[0.0, 0.0], [30.0, 500.0], [4.0, 10.0]])
+        );
+        assert_eq!(clean["parts"][0]["closed"], true);
+        assert_eq!(clean["parts"][0]["smooth"], false);
+        let alone = clean_piece(&raw(json!([[1, 2]]))).unwrap_or_default();
+        assert_eq!(
+            alone["parts"].as_array().map(Vec::len),
+            Some(1),
+            "one point is no outline"
+        );
+        let film = clean_recipe(&raw(json!([[1, 2], [3, 4]]))).unwrap_or_default();
+        assert_eq!(film["parts"].as_array().map(Vec::len), Some(1));
+        let part = |schema: &Value| schema["properties"]["parts"]["items"]["properties"].clone();
+        assert!(part(&piece_schema()).get("outline").is_some());
+        assert!(part(&recipe_schema()).get("outline").is_none());
+    }
+
+    #[test]
+    fn a_taper_is_two_factors_held_within_reason() {
+        let taper = |given: Value| {
+            let raw = json!({"object": "leg", "units": "mm", "parts": [{"id": "l", "shape": "sweep",
+                "size": [1, 1, 1], "at": [0, 0, 0], "path": [[0, 0, 0], [0, 0, 5]], "taper": given}]});
+            clean_piece(&raw).unwrap_or_default()["parts"][0]["taper"].clone()
+        };
+        assert_eq!(taper(json!([1, 0.5])), json!([1.0, 0.5]));
+        assert_eq!(taper(json!([0, 900])), json!([0.05, 20.0]));
+        for bad in [json!("thin"), json!([1]), json!([1, "x"]), Value::Null] {
+            assert_eq!(taper(bad), json!([1.0, 1.0]));
+        }
+        assert!(
+            piece_schema()["properties"]["parts"]["items"]["properties"]
+                .get("taper")
+                .is_some()
+        );
+        assert!(PIECE_SKILL.contains("taper"));
+    }
+
+    #[test]
+    fn parts_of_a_piece_may_belong_to_groups_that_are_cleaned_like_parts() {
+        let group = |id: Value, count: Value| {
+            json!({"id": id, "at": [0, 0, 9000], "rot": [0, 0, 720], "mirror": "z",
+                "repeat": {"count": count, "step": [1, 0, 0], "turn": [0, 0, 90]}})
+        };
+        let mut groups: Vec<Value> = (0..20)
+            .map(|i| group(json!(format!("g{i}")), json!(4)))
+            .collect();
+        groups.insert(1, group(json!("g0"), json!(9)));
+        groups.insert(0, group(json!(""), json!(4)));
+        let raw = json!({"object": "stool", "units": "mm", "groups": groups, "parts": [
+            {"id": "a", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0], "group": "g3"},
+            {"id": "b", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0], "group": "nope"},
+            {"id": "c", "shape": "box", "size": [1, 1, 1], "at": [0, 0, 0], "group": "g17"}]});
+        let clean = clean_piece(&raw).unwrap_or_default();
+        let kept = clean["groups"].as_array().cloned().unwrap_or_default();
+        assert_eq!(kept.len(), MOST_GROUPS);
+        assert_eq!(kept[0]["id"], "g0");
+        assert_eq!(
+            kept[0]["repeat"]["count"], 4,
+            "the first of two of one id is kept"
+        );
+        assert_eq!(kept[0]["at"], json!([0.0, 0.0, 500.0]));
+        assert_eq!(kept[0]["rot"], json!([0.0, 0.0, 360.0]));
+        assert_eq!(kept[0]["mirror"], "");
+        assert_eq!(kept[0]["repeat"]["turn"], json!([0.0, 0.0, 90.0]));
+        let owners: Vec<&str> = clean["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["group"].as_str())
+            .collect();
+        assert_eq!(owners, ["g3", "", ""], "g17 is past the sixteenth group");
+        let film = clean_recipe(&raw).unwrap_or_default();
+        assert!(film.get("groups").is_none() && film["parts"][0].get("group").is_none());
+        assert!(piece_schema()["properties"].get("groups").is_some());
+        assert!(
+            piece_schema()["properties"]["parts"]["items"]["properties"]
+                .get("group")
+                .is_some()
+        );
+        assert!(recipe_schema()["properties"].get("groups").is_none());
+        assert!(PIECE_SKILL.contains("group"));
+    }
+
+    #[test]
+    fn copies_along_a_path_are_cleaned_like_a_path() {
+        let along = |value: Value| {
+            let raw = json!({"object": "r", "units": "mm", "parts": [{"id": "s", "shape": "cone",
+                "size": [1, 1, 1], "at": [0, 0, 0], "repeat": {"count": 1, "step": [0, 0, 0], "along": value}}]});
+            clean_piece(&raw).unwrap_or_default()["parts"][0]["repeat"]["along"].clone()
+        };
+        let good = along(
+            json!({"coords": "polar", "axis": "y", "closed": true, "path": [[0, 10, 0], [90, 10, 0], [9000, 10, "x"]],
+            "spacing": 0.001, "count": 9000}),
+        );
+        assert_eq!(good["coords"], "polar");
+        assert_eq!(good["axis"], "y");
+        assert_eq!(good["closed"], true);
+        assert_eq!(good["smooth"], false);
+        assert_eq!(good["path"], json!([[0.0, 10.0, 0.0], [90.0, 10.0, 0.0]]));
+        assert_eq!(good["spacing"], 0.05, "a spacing is held within a size");
+        assert_eq!(good["count"], MOST_COPIES);
+        let counted =
+            along(json!({"path": [[0, 0, 0], [1, 0, 0]], "spacing": "wide", "count": 2.6}));
+        assert_eq!(
+            (
+                &counted["coords"],
+                &counted["axis"],
+                &counted["spacing"],
+                &counted["count"]
+            ),
+            (&json!("xyz"), &json!("z"), &json!(0.0), &json!(3))
+        );
+        assert!(
+            along(json!({"path": [[0, 0, 0]], "count": 3})).is_null(),
+            "one point is no path"
+        );
+        assert!(along(json!("far")).is_null());
+        assert!(
+            piece_schema()["properties"]["parts"]["items"]["properties"]["repeat"]["properties"]
+                .get("along")
+                .is_some()
+        );
+        assert!(PIECE_SKILL.contains("along"));
+    }
+
+    #[test]
+    fn a_free_outline_has_no_repeated_points() {
+        let kept = |points: Value| {
+            let raw = json!({"object": "bar", "units": "mm", "parts": [{"id": "b", "shape": "sweep",
+                "size": [1, 1, 1], "at": [0, 0, 0], "path": [[0, 0, 0], [0, 0, 5]],
+                "profile": {"kind": "points", "points": points}}]});
+            clean_piece(&raw).unwrap_or_default()["parts"][0]["profile"].clone()
+        };
+        let square = json!([[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]]);
+        assert_eq!(
+            kept(json!([[0, 0], [4, 0], [4, 3], [0, 3], [0, 0]]))["points"],
+            square,
+            "closed by repeating the first"
+        );
+        assert_eq!(
+            kept(json!([[0, 0], [4, 0], [4, 0], [4, 3], [0, 3]]))["points"],
+            square,
+            "a point twice running"
+        );
+        assert_eq!(
+            kept(json!([[0, 0], [4, 0], [0, 0]]))["kind"],
+            "round",
+            "two different points are no outline"
+        );
+        assert!(PIECE_SKILL.contains("first point"));
     }
 
     #[test]

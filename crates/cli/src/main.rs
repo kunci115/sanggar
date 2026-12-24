@@ -1515,6 +1515,56 @@ fn make(args: &[String]) -> Result<String, String> {
     Ok(format!("{}{said}", out.join("film.mp4").display()))
 }
 
+/// `film piece <recipe.json> <out>`: a piece (a ring, a small product) built in Rust from its
+/// recipe. Writes the cleaned recipe, what was measured, the glTF binary with its materials
+/// and the STL in the recipe's unit; then Blender draws it from three sides, unless
+/// `--no-pictures` is given. Blender only draws: the shapes are made here. `--set name=number`
+/// gives a parameter of the recipe another value (`--set inner_diameter=18`).
+///
+/// # Complexity
+/// O(t * d) for t triangles and d faces around a vertex, plus one run of Blender.
+fn piece(args: &[String]) -> Result<String, String> {
+    let word = |i: usize| {
+        args.get(i)
+            .ok_or("usage: film piece <recipe.json> <out> [--set name=number] [--no-pictures]")
+    };
+    let (file, out) = (PathBuf::from(word(1)?), PathBuf::from(word(2)?));
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let raw: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let set = sanggar_film::formula::settings(args)?;
+    let made = sanggar_film::solid::files(&raw, &set)?;
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut said = out.join("piece.glb").display().to_string();
+    for (name, bytes) in &made {
+        std::fs::write(out.join(name), bytes).map_err(|e| format!("{name}: {e}"))?;
+        if *name == "measured.json" {
+            said = format!("{said}\n{}", String::from_utf8_lossy(bytes));
+        }
+    }
+    if args.iter().any(|a| a == "--no-pictures") {
+        return Ok(said);
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../helpers/film/recipe_build.py");
+    let blender = std::env::var("BLENDER")
+        .unwrap_or_else(|_| "/Applications/Blender.app/Contents/MacOS/Blender".to_owned());
+    let ran = Command::new(&blender)
+        .args(["-b", "--python"])
+        .arg(&script)
+        .arg("--")
+        .arg(out.join("piece.glb"))
+        .arg(&out)
+        .output();
+    if !out.join("front.png").is_file() {
+        let why = match ran {
+            Ok(ran) => String::from_utf8_lossy(&ran.stderr).into_owned(),
+            Err(e) => format!("{blender}: {e}"),
+        };
+        said = format!("{said}\nThe piece was built but not drawn: {why}");
+    }
+    Ok(said)
+}
+
 /// Runs a film command and prints what it made.
 ///
 /// # Complexity
@@ -1523,6 +1573,7 @@ fn film(args: Vec<String>) -> Result<(), String> {
     let said = match args.first().map(String::as_str) {
         Some("direct") => direct(&args)?,
         Some("object") => object(&args)?,
+        Some("piece") => piece(&args)?,
         Some("grade") => grade(&args)?,
         Some("shoot") => shoot(&args)?,
         Some("make") => make(&args)?,

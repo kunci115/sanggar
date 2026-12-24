@@ -1,0 +1,145 @@
+{
+ "object": "round stool, four tapered legs, a ring between them, a bracket under the seat",
+ "units": "mm",
+ "params": {
+  "seat": 320.0,
+  "height": 450.0,
+  "thick": 30.0,
+  "top": "=height - thick"
+ },
+ "guessed": ["seat 320 mm across", "height 450 mm", "legs 32 mm square"],
+ "materials": [
+  {
+   "name": "wood",
+   "color": [0.55, 0.38, 0.22],
+   "rough": 0.8,
+   "metal": 0.0,
+   "glow": 0.0
+  },
+  {
+   "name": "iron",
+   "color": [0.2, 0.2, 0.22],
+   "rough": 0.4,
+   "metal": 1.0,
+   "glow": 0.0
+  }
+ ],
+ "groups": [
+  {
+   "id": "legs",
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "mirror": "",
+   "repeat": {
+    "count": 4,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 90.0]
+   }
+  }
+ ],
+ "parts": [
+  {
+   "id": "seat",
+   "shape": "lathe",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "wood",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "",
+   "closed": false,
+   "smooth": false,
+   "outline": [
+    [0.0, "=top"],
+    ["=seat / 2", "=top"],
+    ["=seat / 2", "=height"],
+    [0.0, "=height"]
+   ]
+  },
+  {
+   "id": "leg",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "wood",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "legs",
+   "coords": "xyz",
+   "closed": false,
+   "smooth": false,
+   "taper": [1.0, 0.6],
+   "profile": {
+    "kind": "rect",
+    "width": 32.0,
+    "height": 32.0
+   },
+   "path": [
+    ["=seat * 0.3", 0.0, "=top + 2"],
+    ["=seat * 0.3", 0.0, 0.0]
+   ]
+  },
+  {
+   "id": "brace",
+   "shape": "sweep",
+   "size": [1.0, 1.0, 1.0],
+   "at": [0.0, 0.0, 0.0],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "iron",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": "legs",
+   "coords": "xyz",
+   "closed": false,
+   "smooth": false,
+   "taper": [1.0, 1.0],
+   "profile": {
+    "kind": "points",
+    "width": 1.0,
+    "height": 1.0,
+    "points": [
+     [0.0, 0.0],
+     [-45.0, 0.0],
+     [0.0, -45.0]
+    ]
+   },
+   "path": [
+    ["=seat * 0.3 - 14", -20.0, "=top + 2"],
+    ["=seat * 0.3 - 14", 20.0, "=top + 2"]
+   ]
+  },
+  {
+   "id": "stretcher",
+   "shape": "torus",
+   "size": ["=seat * 0.6 + 14", "=seat * 0.6 + 14", 14.0],
+   "at": [0.0, 0.0, "=height * 0.3"],
+   "rot": [0.0, 0.0, 0.0],
+   "axis": "z",
+   "material": "iron",
+   "repeat": {
+    "count": 1,
+    "step": [0.0, 0.0, 0.0],
+    "turn": [0.0, 0.0, 0.0]
+   },
+   "mirror": "",
+   "group": ""
+  }
+ ]
+}
